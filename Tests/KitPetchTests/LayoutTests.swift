@@ -54,11 +54,17 @@ final class LayoutTests: XCTestCase {
         var fixture = Preferences()
         fixture.completeOnboarding(history: true)
         fixture.save(defaults)
-        let controller = AppController(defaults: defaults, store: store)
+        let controller = AppController(defaults: defaults, store: store,
+                                       updates: AppUpdates(defaults: defaults, installedBuild: 42))
         for tab in [SettingsSection.screenshot, .hotkeys, .updates, .general, .clipboard, .island] {
             controller.section = tab
             try await render(SettingsView(controller: controller, readClipboardNote: { _ in nil }), tab.rawValue, standard.width, standard.height)
         }
+        controller.section = .updates
+        controller.updates.found(build: "43", version: "0.6.3")
+        try await render(SettingsView(controller: controller), "UpdatePending", SettingsStyle.minimumSize.width,
+                         SettingsStyle.minimumSize.height)
+        controller.updates.skipped(build: "43")
         controller.section = .island
         try await render(SettingsView(controller: controller), "IslandMinimum", SettingsStyle.minimumSize.width, SettingsStyle.minimumSize.height)
         controller.prefs.playbackSource = .appleMusic

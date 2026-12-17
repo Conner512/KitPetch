@@ -6,14 +6,40 @@ import Sparkle
 @MainActor
 final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconcurrency SPUStandardUserDriverDelegate {
     static let releases = URL(string: "https://github.com/Conner512/KitPetch/releases")!
+    private let windowPlacement = UpdateWindowPlacement()
     private var controller: SPUStandardUpdaterController?
     private var subscriptions = Set<AnyCancellable>()
     private weak var owner: AppController?
     @Published private(set) var canCheck = false
     @Published private(set) var automatic = true
-    @Published private(set) var reminder = false
+    // Only persist the identity of a validated offer, never a download URL.
+    // An explicit check still goes through Sparkle and its signature checks.
+    struct Offer: Codable, Equatable {
+        let build: Int
+        let version: String
+    }
+
+    private static let offerKey = "updates.pending.v1"
+    private let defaults: UserDefaults
+    private let installedBuild: Int
+    @Published private(set) var offer: Offer?
+    var reminder: Bool { offer != nil }
     @Published private(set) var unavailable: String?
     @Published private(set) var lastCheck: Date?
+
+    init(defaults: UserDefaults = .standard,
+         installedBuild: Int = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0) {
+        self.defaults = defaults
+        self.installedBuild = installedBuild
+        super.init()
+        if let data = defaults.data(forKey: Self.offerKey) {
+            if let saved = try? JSONDecoder().decode(Offer.self, from: data), saved.build > installedBuild {
+                offer = saved
+            } else {
+                defaults.removeObject(forKey: Self.offerKey)
+            }
+        }
+    }
 
     func start(for app: AppController) {
         guard controller == nil else { return }
@@ -23,6 +49,7 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
             return
         }
         owner = app
+        windowPlacement.observe { [weak app] in app?.settings }
         let driver = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
         let updater = driver.updater
         do {
@@ -47,8 +74,12 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
     func check() {
         guard canCheck, let controller else { return }
         NSApp.activate()
+        windowPlacement.prepareForCheck()
         controller.checkForUpdates(nil)
     }
+
+    func standardUserDriverWillShowModalAlert() { windowPlacement.willShowModalAlert() }
+    func standardUserDriverDidShowModalAlert() { windowPlacement.didShowModalAlert() }
 
     var supportsGentleScheduledUpdateReminders: Bool { true }
 
@@ -59,12 +90,44 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         false
     }
 
-    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
-                                                   state: SPUUserUpdateState) {
-        reminder = true
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        found(build: item.versionString, version: item.displayVersionString)
     }
 
-    func standardUserDriverWillFinishUpdateSession() { reminder = false }
+    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
+                                                   state: SPUUserUpdateState) {
+        // Sparkle can also resume a previously downloaded update.
+        found(build: update.versionString, version: update.displayVersionString)
+    }
+
+    func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate item: SUAppcastItem,
+                 state: SPUUserUpdateState) {
+        if choice == .skip { skipped(build: item.versionString) }
+    }
+
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: Error) {
+        clearOffer()
+    }
+
+    // Dismissal, "remind me later", connection errors, and cancelled installs
+    // all finish a presentation session without resolving the offered update.
+    func found(build: String, version: String) {
+        guard let number = Int(build), number > installedBuild else { return }
+        let value = Offer(build: number, version: version.isEmpty ? build : version)
+        guard offer != value else { return }
+        defaults.set(try? JSONEncoder().encode(value), forKey: Self.offerKey)
+        offer = value
+    }
+
+    func skipped(build: String) {
+        guard let number = Int(build), offer?.build == number else { return }
+        clearOffer()
+    }
+
+    private func clearOffer() {
+        defaults.removeObject(forKey: Self.offerKey)
+        offer = nil
+    }
 
     func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
         guard let owner else { return false }

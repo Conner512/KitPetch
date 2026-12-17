@@ -9,6 +9,44 @@ private final class TrackingMenu: NSMenu {
 }
 
 final class StatusMenuTests: XCTestCase {
+    @MainActor func testMenuKeepsNativeCommandsWithRoomierRowsOnTallScreens() async throws {
+        _ = NSApplication.shared
+        func menu(height: CGFloat) -> NSMenu {
+            let result = NSMenu()
+            result.showsStateColumn = false
+            result.autoenablesItems = false
+            for i in 0..<17 {
+                if [1, 9, 13, 16].contains(i) { result.addItem(.separator()) }
+                let command = result.addItem(withTitle: "截图工具栏", action: nil, keyEquivalent: "s")
+                command.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: nil)
+                command.keyEquivalentModifierMask = [.option, .shift]
+            }
+            StatusMenuLayout.apply(to: result, availableHeight: height, fullMenu: true)
+            return result
+        }
+        let regular = menu(height: 820)
+        let small = menu(height: 544)
+        let short = menu(height: 480)
+        XCTAssertGreaterThanOrEqual(regular.font.pointSize, 16)
+        XCTAssertGreaterThanOrEqual(small.font.pointSize, 15)
+        XCTAssertEqual(regular.minimumWidth, 300)
+        XCTAssertGreaterThanOrEqual(regular.size.width, 300)
+        XCTAssertGreaterThan(regular.size.height, small.size.height)
+        XCTAssertLessThanOrEqual(small.size.height, 544)
+        XCTAssertLessThanOrEqual(short.size.height, 480)
+        XCTAssertGreaterThanOrEqual(short.font.pointSize, 14)
+        for item in regular.items where !item.isSeparatorItem {
+            XCTAssertNil(item.view)
+            XCTAssertEqual(item.image?.size, CGSize(width: 26, height: 26))
+            XCTAssertTrue(item.image?.isTemplate == true)
+            XCTAssertEqual(item.keyEquivalent, "s")
+            XCTAssertEqual(item.keyEquivalentModifierMask, [.option, .shift])
+        }
+        let height = regular.size.height
+        regular.removeItem(at: regular.numberOfItems - 1)
+        XCTAssertGreaterThanOrEqual(height - regular.size.height, 30)
+    }
+
     @MainActor func testRecordingCommandFollowsCurrentStateAndHasNoShortcut() async throws {
         _ = NSApplication.shared
         let suite = "KitPetch.StatusMenu.Tests." + UUID().uuidString
@@ -23,6 +61,8 @@ final class StatusMenuTests: XCTestCase {
             prefs.save(defaults)
             let controller = AppController(defaults: defaults)
             controller.menuNeedsUpdate(menu)
+            XCTAssertEqual(menu.minimumWidth, 300)
+            XCTAssertGreaterThanOrEqual(menu.font.pointSize, 14)
             let commands = menu.items.filter { $0.action == #selector(AppController.toggleHistory) }
             XCTAssertEqual(commands.map(\.title), [title])
             XCTAssertEqual(commands.first?.keyEquivalent, "")

@@ -559,16 +559,33 @@ struct SettingsView: View {
                 }.buttonStyle(.plain).help("在访达中显示").accessibilityLabel("在访达中显示")
             }
             divider
-            row("在线更新", updateStatus) {
-                Button(controller.updates.reminder ? "查看新版本…" : "检查更新…") { controller.updates.check() }
-                    .disabled(!controller.updates.canCheck)
+            if let offer = controller.updates.offer {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 7) {
+                            Circle().fill(.red).frame(width: 8, height: 8).accessibilityHidden(true)
+                            Text("有可用更新").fontWeight(.semibold)
+                        }
+                        hint("KitPetch \(offer.version)（构建 \(offer.build)）")
+                    }
+                    Spacer(minLength: 0)
+                    Button("查看新版本…") { controller.updates.check() }
+                        .buttonStyle(KPPrimaryButtonStyle())
+                        .disabled(!controller.updates.canCheck)
+                }
+                .padding(.vertical, 12)
+            } else {
+                row("在线更新", updateStatus) {
+                    Button("检查更新…") { controller.updates.check() }
+                        .disabled(!controller.updates.canCheck)
+                }
             }
             divider
             toggle("自动检查更新", "每天检查一次。发现新版时，菜单栏图标会显示红点。", Binding(
                 get: { controller.updates.automatic }, set: { controller.updates.setAutomatic($0) }
             )).disabled(controller.updates.unavailable != nil)
             divider
-            row("测试版", "本机签名，未经 Apple 公证。更新包会在解压前验证签名。") {
+            row("发布记录", "查看每次更新的功能和修复说明。") {
                 Button("查看发布记录") { NSWorkspace.shared.open(AppUpdates.releases) }
             }
         }
@@ -576,7 +593,6 @@ struct SettingsView: View {
 
     private var updateStatus: String {
         if let reason = controller.updates.unavailable { return reason }
-        if controller.updates.reminder { return "有可用的新版本。" }
         if let date = controller.updates.lastCheck {
             return "上次检查于 " + date.formatted(date: .abbreviated, time: .shortened)
         }

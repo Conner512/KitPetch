@@ -21,7 +21,7 @@ final class KeyPanel: NSPanel {
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, ObservableObject {
     let defaults: UserDefaults
-    let updates = AppUpdates()
+    let updates: AppUpdates
     @Published var prefs: Preferences {
         didSet {
             prefs.save(defaults)
@@ -106,9 +106,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var hideToast: DispatchWorkItem?
 
     init(defaults: UserDefaults = .standard, store: HistoryStore? = nil, clipboard: ClipboardService? = nil,
-         imageText: HistoryImageText? = nil, comparisons: ComparisonService? = nil) {
+         imageText: HistoryImageText? = nil, comparisons: ComparisonService? = nil,
+         updates: AppUpdates? = nil) {
         self.comparisons = comparisons ?? ComparisonService()
         self.defaults = defaults
+        self.updates = updates ?? AppUpdates(defaults: defaults)
         self.shelf = TopShelfController(defaults: defaults)
         self.prefs = Preferences.load(defaults)
         self.keys = HotKeys(defaults: defaults)
@@ -132,7 +134,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.status = status
         if let button = status.button { updateBadge.attach(to: button) }
-        updates.$reminder.removeDuplicates().sink { [weak self] available in
+        updates.$offer.map { $0 != nil }.removeDuplicates().sink { [weak self] available in
             self?.refreshStatusIcon(updateAvailable: available)
         }.store(in: &events)
         let menu = NSMenu()
@@ -334,15 +336,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard statusMenuSession == nil || menu.items.isEmpty else { return }
         menu.removeAllItems()
-        menu.minimumWidth = prefs.onboarded ? 252 : 180
         menu.showsStateColumn = false
         menu.autoenablesItems = false
+        // Size the actual set of commands, including the short recording menu.
+        defer {
+            StatusMenuLayout.apply(to: menu, availableHeight: screen?.visibleFrame.height ?? .infinity,
+                                   fullMenu: prefs.onboarded && advancedCapture == nil)
+        }
         @discardableResult
         func add(_ name: String, _ icon: String, _ action: Selector, localKey: String = "") -> NSMenuItem {
             let item = NSMenuItem(title: name, action: action, keyEquivalent: localKey)
             item.target = self
-            item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+            item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
             #if compiler(>=6.4)
             if #available(macOS 27, *) { item.preferredImageVisibility = .visible }
             #endif

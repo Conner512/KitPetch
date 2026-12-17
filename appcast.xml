@@ -5,22 +5,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.6.1</title>
-      <sparkle:version>41</sparkle:version>
-      <sparkle:shortVersionString>0.6.1</sparkle:shortVersionString>
+      <title>KitPetch 0.6.2</title>
+      <sparkle:version>42</sparkle:version>
+      <sparkle:shortVersionString>0.6.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[截图对照优化
+      <description sparkle:format="plain-text"><![CDATA[更新提醒和菜单栏
 
-• 减少仅因一行文字、相同栏位或表格样式而推荐无关历史截图的情况。
-• 保留局部截图、不同缩放比例和少量内容变化的匹配。
-• 找不到可靠结果时显示“没找到相似截图”，已有对照缓存可继续使用。
-
-测试版，采用本机签名，未经 Apple 公证。适用于 Apple 芯片和 macOS 14 及以上。
+• 在设置里检查更新时，更新窗口会在设置窗口中央打开，并跟随设置窗口移动。
+• 关闭弹窗或选择「稍后提醒我」后，菜单栏红点会保留。重启后仍可从「设置 › 版本与更新」查看可用版本。
+• 菜单栏菜单加大了字号、图标和行距，屏幕高度有限时会自动调整。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.6.1/KitPetch-0.6.1.dmg" type="application/octet-stream" length="6590461" sparkle:edSignature="uFD7rw8K7KBnvsz33aKS3fe3VNrNfUJsePTCCebfqpT76kNnYulwOIhzEDAefXzEXTlF98wz7Di0DniKJ/s9Bw=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.6.2/KitPetch-0.6.2.dmg" type="application/octet-stream" length="6621795" sparkle:edSignature="7HhY0hPkn6khnIwUUwC+HPBMkIdT1aXIOvllpUJhqfcdg7ItvPRw2PyO6tlOHZmue3xnRBQEvIfW+hQeKmV4Dg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: uQlNnywP6rVYjHFfbzJmk+Il7inRaF02nmxXdsp08XZ0dC7JG68WmCgk51OLVw5nd3dwOV/jOniW64ZS5GlFAQ==
-length: 1511
+edSignature: BAnJ3Kau25Ig5ZMimiC2U/OA2z3XFqeiT2MbixKYkrEiWo4PyaUX7LxBvgpi2AHJQMu1uLqLI17dmaJYVXg7Ag==
+length: 1493
 -->
