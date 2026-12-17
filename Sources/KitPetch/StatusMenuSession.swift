@@ -12,17 +12,18 @@ enum StatusMenuLayout {
             reserved += 16 * CGFloat(commands.filter { $0.subtitle != nil }.count)
         }
         let rowBudget = floor((availableHeight - reserved) / CGFloat(commands.count))
-        let tile = NSSize(width: 26, height: min(26, max(18, rowBudget - 6)))
-        let points: CGFloat = rowBudget >= 30 ? 16 : (rowBudget >= 26 ? 15 : 14)
-        menu.minimumWidth = fullMenu ? 300 : 216
-        menu.font = .menuFont(ofSize: max(NSFont.menuFont(ofSize: 0).pointSize, points))
+        // AppKit adds six points around the image. Tighten that column's
+        // vertical padding on short displays while keeping the type readable.
+        let tile = NSSize(width: 20, height: min(24, max(18, rowBudget - 6)))
+        menu.minimumWidth = fullMenu ? 280 : 216
+        menu.font = .systemFont(ofSize: 14, weight: .regular)
         for item in commands {
-            guard let glyph = item.image?.withSymbolConfiguration(.init(pointSize: 18, weight: .regular)) else { continue }
+            guard let glyph = item.image?.withSymbolConfiguration(.init(pointSize: 16, weight: .regular)) else { continue }
             // AppKit scales unwrapped symbols down to the menu's default icon
             // size. A template tile keeps consistent row height, tint, keyboard
             // navigation and native highlighting without custom menu views.
             let image = NSImage(size: tile, flipped: false) { rect in
-                let scale = min(1, rect.width / glyph.size.width, rect.height / glyph.size.height)
+                let scale = min(1, rect.width / glyph.size.width, min(rect.width, rect.height) / glyph.size.height)
                 let size = CGSize(width: glyph.size.width * scale, height: glyph.size.height * scale)
                 glyph.draw(in: CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2,
                                       width: size.width, height: size.height))

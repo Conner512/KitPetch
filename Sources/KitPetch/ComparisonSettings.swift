@@ -144,7 +144,7 @@ struct ComparisonSettings: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("启用截图对照").fontWeight(.medium)
-                    note("从悬浮预览对照旧图。编辑前的原图独立保存在本机，清空剪贴板不会移除。")
+                    note("在截图浮窗点「对照」，或右键选择「截图对照」。编辑前的原图单独保存在本机，清空剪贴板不会移除。")
                     if policy.enabled && !prefs.showPreview {
                         note("请开启「显示悬浮预览」以使用对照入口。")
                     }

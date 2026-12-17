@@ -36,8 +36,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if isCapturing && prefs.hideIslandDuringCapture != oldValue.hideIslandDuringCapture {
                 shelf.setCapturing(true, hide: prefs.hideIslandDuringCapture)
             }
+            panels.comparisonEnabled = prefs.comparison.enabled
             if servicesStarted {
-                panels.comparisonEnabled = prefs.comparison.enabled
                 comparisons.configure(prefs)
                 if prefs.fileTray != oldValue.fileTray || prefs.musicControls != oldValue.musicControls ||
                     prefs.playbackSource != oldValue.playbackSource {
@@ -117,6 +117,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         self.clipboard = clipboard ?? ClipboardService()
         self.imageText = imageText ?? HistoryImageText()
         super.init()
+        panels.comparisonEnabled = prefs.comparison.enabled
+        panels.comparisonBlocked = { [weak self] in
+            self?.toast("截图来源已被隐私设置排除，无法对照这张截图。", warning: true)
+        }
         if let store { self.store = store }
     }
 
@@ -156,7 +160,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func start() {
         guard !servicesStarted else { return }
         servicesStarted = true
-        panels.comparisonEnabled = prefs.comparison.enabled
         comparisons.closeWindow = { [weak self] in self?.comparisonWindow?.close() }
         comparisons.onFailure = { [weak self] message in self?.toast(message, warning: true) }
         comparisons.configure(prefs)
@@ -359,6 +362,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             item.representedObject = action.rawValue
             keys.configureMenuShortcut(item, for: action)
         }
+        func capture(_ tool: CaptureTool) {
+            add(tool.title, tool.icon, #selector(menuTool(_:))).representedObject = tool.rawValue
+        }
 
         if !prefs.onboarded {
             add("开始使用…", "hand.wave", #selector(openSettings))
@@ -378,12 +384,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             shortcut(.area)
             shortcut(.window)
             shortcut(.screen)
+            capture(.scroll)
             if screenText.active {
                 add("取消屏幕取字", "xmark.circle", #selector(cancelScreenText))
             } else { shortcut(.screenText) }
-            for tool in [CaptureTool.scroll, .gif, .video] {
-                add(tool.title, tool.icon, #selector(menuTool(_:))).representedObject = tool.rawValue
-            }
+            menu.addItem(.separator())
+            capture(.gif)
+            capture(.video)
             menu.addItem(.separator())
             shortcut(.history)
             if prefs.fileTray || prefs.musicControls {

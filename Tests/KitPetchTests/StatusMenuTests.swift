@@ -16,7 +16,7 @@ final class StatusMenuTests: XCTestCase {
             result.showsStateColumn = false
             result.autoenablesItems = false
             for i in 0..<17 {
-                if [1, 9, 13, 16].contains(i) { result.addItem(.separator()) }
+                if [1, 7, 9, 13, 16].contains(i) { result.addItem(.separator()) }
                 let command = result.addItem(withTitle: "截图工具栏", action: nil, keyEquivalent: "s")
                 command.image = NSImage(systemSymbolName: "viewfinder", accessibilityDescription: nil)
                 command.keyEquivalentModifierMask = [.option, .shift]
@@ -27,24 +27,54 @@ final class StatusMenuTests: XCTestCase {
         let regular = menu(height: 820)
         let small = menu(height: 544)
         let short = menu(height: 480)
-        XCTAssertGreaterThanOrEqual(regular.font.pointSize, 16)
-        XCTAssertGreaterThanOrEqual(small.font.pointSize, 15)
-        XCTAssertEqual(regular.minimumWidth, 300)
-        XCTAssertGreaterThanOrEqual(regular.size.width, 300)
+        for menu in [regular, small, short] {
+            XCTAssertEqual(menu.font, NSFont.systemFont(ofSize: 14, weight: .regular))
+        }
+        XCTAssertEqual(regular.minimumWidth, 280)
+        XCTAssertEqual(regular.size.width, 280)
         XCTAssertGreaterThan(regular.size.height, small.size.height)
         XCTAssertLessThanOrEqual(small.size.height, 544)
         XCTAssertLessThanOrEqual(short.size.height, 480)
-        XCTAssertGreaterThanOrEqual(short.font.pointSize, 14)
         for item in regular.items where !item.isSeparatorItem {
             XCTAssertNil(item.view)
-            XCTAssertEqual(item.image?.size, CGSize(width: 26, height: 26))
+            XCTAssertEqual(item.image?.size, CGSize(width: 20, height: 24))
             XCTAssertTrue(item.image?.isTemplate == true)
             XCTAssertEqual(item.keyEquivalent, "s")
             XCTAssertEqual(item.keyEquivalentModifierMask, [.option, .shift])
         }
         let height = regular.size.height
         regular.removeItem(at: regular.numberOfItems - 1)
-        XCTAssertGreaterThanOrEqual(height - regular.size.height, 30)
+        XCTAssertEqual(height - regular.size.height, 30)
+    }
+
+    @MainActor func testSettingsFirstAndRecordingSeparatedFromCaptureWithUpdateAvailable() async throws {
+        _ = NSApplication.shared
+        let suite = "KitPetch.StatusMenu.Groups." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var prefs = Preferences()
+        prefs.completeOnboarding(history: true)
+        prefs.fileTray = true
+        prefs.save(defaults)
+        let updates = AppUpdates(defaults: defaults, installedBuild: 1)
+        updates.found(build: "2", version: "1.1")
+        let controller = AppController(defaults: defaults, updates: updates)
+        let menu = NSMenu()
+        controller.menuNeedsUpdate(menu)
+        let groups = menu.items.split(whereSeparator: \.isSeparatorItem).map { $0.map(\.title) }
+        XCTAssertEqual(groups, [
+            ["设置…"],
+            ["截图工具栏", "区域截图", "窗口截图", "全屏截图", "滚动截图", "屏幕取字"],
+            ["GIF 录制", "屏幕录制"],
+            ["打开剪贴板", "打开文件托盘", "暂停记录", "关闭全部贴图"],
+            ["发现新版本…", "版本与更新…", "使用帮助"],
+            ["退出 KitPetch"]
+        ])
+        for tool in [CaptureTool.scroll, .gif, .video] {
+            let item = try XCTUnwrap(menu.item(withTitle: tool.title))
+            XCTAssertEqual(item.representedObject as? String, tool.rawValue)
+            XCTAssertNotNil(item.action)
+        }
     }
 
     @MainActor func testRecordingCommandFollowsCurrentStateAndHasNoShortcut() async throws {
@@ -61,8 +91,8 @@ final class StatusMenuTests: XCTestCase {
             prefs.save(defaults)
             let controller = AppController(defaults: defaults)
             controller.menuNeedsUpdate(menu)
-            XCTAssertEqual(menu.minimumWidth, 300)
-            XCTAssertGreaterThanOrEqual(menu.font.pointSize, 14)
+            XCTAssertEqual(menu.minimumWidth, 280)
+            XCTAssertEqual(menu.font.pointSize, 14)
             let commands = menu.items.filter { $0.action == #selector(AppController.toggleHistory) }
             XCTAssertEqual(commands.map(\.title), [title])
             XCTAssertEqual(commands.first?.keyEquivalent, "")

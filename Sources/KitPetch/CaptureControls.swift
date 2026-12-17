@@ -157,7 +157,7 @@ private final class ControlHost<Content: View>: NSHostingView<Content> {
 /// These windows cover the *physical* display, including the menu bar.
 /// AppKit normally constrains a panel below it when ordering the panel in.
 /// Moving just the top strip creates a dark band across the selected pixels.
-private final class CaptureOverlayPanel: NSPanel {
+class CaptureOverlayPanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect
     }

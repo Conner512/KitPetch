@@ -64,7 +64,7 @@ final class DesignSystemTests: XCTestCase {
         XCTAssertEqual(area.keyEquivalentModifierMask, [.control, .command, .option])
         XCTAssertEqual(menu.item(withTitle: "设置…")?.keyEquivalent, ",")
         XCTAssertEqual(menu.item(withTitle: "退出 KitPetch")?.keyEquivalent, "q")
-        XCTAssertEqual(menu.items.filter(\.isSeparatorItem).count, 4)
+        XCTAssertEqual(menu.items.filter(\.isSeparatorItem).count, 5)
         for item in menu.items where !item.isSeparatorItem {
             XCTAssertNotNil(item.image, item.title)
             XCTAssertNil(item.view, item.title)

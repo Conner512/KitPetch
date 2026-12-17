@@ -143,20 +143,7 @@ final class RegionPicker: NSObject {
         }
         for screen in NSScreen.screens {
             let frame = screen.frame
-            let panel = RegionPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
-                                    backing: .buffered, defer: false, screen: screen)
-            panel.level = .screenSaver
-            panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-            panel.hidesOnDeactivate = false
-            panel.isReleasedWhenClosed = false
-            panel.isRestorable = false
-            panel.isExcludedFromWindowsMenu = true
-            panel.acceptsMouseMovedEvents = true
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
-            panel.animationBehavior = .none
-            panel.hasShadow = false
-            panel.setFrame(frame, display: false)
+            let panel = RegionPanel(displayFrame: frame, screen: screen)
             let localVisible = screen.visibleFrame.offsetBy(dx: -frame.minX, dy: -frame.minY)
             let surface = RegionSelectionView(size: frame.size, visible: localVisible,
                                               scale: screen.backingScaleFactor, state: state)
@@ -169,12 +156,10 @@ final class RegionPicker: NSObject {
             surface.onConfirm = { [weak self, weak surface] rect, action in
                 self?.capture(rect: rect, screen: screen, action: action, toolbar: surface?.recordingToolbar, hud: hud)
             }
-            panel.contentView = surface
             panels.append(panel)
-            panel.orderFrontRegardless()
-            panel.makeFirstResponder(surface)
+            panel.present(surface)
         }
-        let focused = panels.first { $0.frame.contains(NSEvent.mouseLocation) } ?? panels.first
+        let focused = panels.first { CaptureGeometry.containsMouse(NSEvent.mouseLocation, in: $0.frame) } ?? panels.first
         focused?.makeKey()
     }
 
@@ -247,10 +232,8 @@ final class RegionPicker: NSObject {
     }
 }
 
-private final class RegionPanel: NSPanel {
+final class RegionPanel: PickerPanel {
     var resolving = false
-    override var canBecomeMain: Bool { false }
-    override var canBecomeKey: Bool { true }
 
     override func sendEvent(_ event: NSEvent) {
         // Intercept even when a width/height field editor is first responder.
@@ -269,7 +252,6 @@ private final class RegionPanel: NSPanel {
         if resolving, [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown].contains(event.type) { return }
         super.sendEvent(event)
     }
-    override func cancelOperation(_ sender: Any?) { (contentView as? RegionSelectionView)?.onCancel?() }
 }
 
 /// Pure display-local selection UI. No screen content is read by this view.
@@ -306,6 +288,7 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
     override var acceptsFirstResponder: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
     override var needsPanelToBecomeKey: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func cancelOperation(_ sender: Any?) { onCancel?() }

@@ -5,20 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.6.2</title>
-      <sparkle:version>42</sparkle:version>
-      <sparkle:shortVersionString>0.6.2</sparkle:shortVersionString>
+      <title>KitPetch 0.6.3</title>
+      <sparkle:version>43</sparkle:version>
+      <sparkle:shortVersionString>0.6.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[更新提醒和菜单栏
+      <description sparkle:format="plain-text"><![CDATA[菜单栏与截图体验
 
-• 在设置里检查更新时，更新窗口会在设置窗口中央打开，并跟随设置窗口移动。
-• 关闭弹窗或选择「稍后提醒我」后，菜单栏红点会保留。重启后仍可从「设置 › 版本与更新」查看可用版本。
-• 菜单栏菜单加大了字号、图标和行距，屏幕高度有限时会自动调整。
+• 「设置」置顶，菜单文字改用 14 pt 常规字重，截图和录制分组排列。
+• 修复从屏幕顶部菜单栏开始拖动时，选区可能无法建立或位置偏移的问题。
+• 开启截图对照后，悬停截图浮窗可直接点击「对照」，也可右键选择「截图对照」。
+• 命中隐私排除的截图显示锁形提示，不会进入对照缓存。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.6.2/KitPetch-0.6.2.dmg" type="application/octet-stream" length="6621795" sparkle:edSignature="7HhY0hPkn6khnIwUUwC+HPBMkIdT1aXIOvllpUJhqfcdg7ItvPRw2PyO6tlOHZmue3xnRBQEvIfW+hQeKmV4Dg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.6.3/KitPetch-0.6.3.dmg" type="application/octet-stream" length="6630049" sparkle:edSignature="Oov4Byc0DVJkctYkfeWWeramRYxdp7Q9mW+JX/zjaqkREtlGDF657U7XPrImSsoCoTRMnaGfBI+UXlgxkfWJAg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: BAnJ3Kau25Ig5ZMimiC2U/OA2z3XFqeiT2MbixKYkrEiWo4PyaUX7LxBvgpi2AHJQMu1uLqLI17dmaJYVXg7Ag==
-length: 1493
+edSignature: QrVBv6ui/N/+hxsERXKiScw5VGDXtQDJjNvwVoNUJKdyNGYIqyWM3UB201KmxBa9TZVzXcp7oyk6HhzUurzFDQ==
+length: 1533
 -->

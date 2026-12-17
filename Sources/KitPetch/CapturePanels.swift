@@ -31,9 +31,21 @@ struct CaptureOutcome {
     }
 }
 
+// The option is visible even on a protected screenshot. Never dispatch a
+// comparison for such a preview, including from an already open context menu.
+private enum PreviewComparison {
+    case hidden, available, excluded
+    static let restrictedTitle = "截图对照（来源已排除）"
+
+    static func entry(enabled: Bool, excluded: Bool, recording: Bool) -> Self {
+        guard enabled, !recording else { return .hidden }
+        return excluded ? .excluded : .available
+    }
+}
+
 private final class CaptureCardState: ObservableObject {
     @Published var hovered = false
-    @Published var canCompare = false
+    @Published var comparison = PreviewComparison.hidden
     @Published var recording: RecordingInfo?
     @Published var poster: NSImage?
     @Published var playback: RecordingPlayback?
@@ -63,6 +75,7 @@ final class ImagePanels {
         var restoreEditor: ((ClipRecord?) -> Void)?
         var timer: Task<Void, Never>?
         var acting = false
+        var showingMenu = false
         var depth = 0
         var deadline: TimeInterval?
         var remaining: TimeInterval?
@@ -89,11 +102,13 @@ final class ImagePanels {
     }
 
     private var previews: [Preview] = []
+    var comparisonBlocked: (() -> Void)?
     var comparisonEnabled = false {
         didSet {
             guard comparisonEnabled != oldValue else { return }
             for preview in previews {
-                preview.state.canCompare = comparisonEnabled && !preview.reference.excluded && preview.recording == nil
+                preview.state.comparison = .entry(enabled: comparisonEnabled, excluded: preview.reference.excluded,
+                                                  recording: preview.recording != nil)
             }
         }
     }
@@ -180,7 +195,7 @@ final class ImagePanels {
                  drag: @escaping () -> NSItemProvider, action: @escaping (PreviewAction) -> Bool) {
         self.seconds = seconds
         let state = CaptureCardState(outcome: outcome)
-        state.canCompare = comparisonEnabled && !reference.excluded && recording == nil
+        state.comparison = .entry(enabled: comparisonEnabled, excluded: reference.excluded, recording: recording != nil)
         let display = slot?.display ?? (screen ?? NSScreen.main).map(displayID) ?? 0
         let backingScale = availableScreens().first { displayID($0) == display }?.backingScaleFactor
             ?? screen?.backingScaleFactor ?? 2
@@ -282,28 +297,68 @@ final class ImagePanels {
         }
     }
 
+    // Recheck the current state, even if the menu was opened before the
+    // capture was retired, protected, or sent to the editor.
+    private func perform(_ kind: PreviewAction, on item: Preview) {
+        guard item.depth == 0, !item.state.editing, !item.acting, !capturing,
+              previews.contains(where: { $0 === item }) else { return }
+        if kind == .compare {
+            guard item.state.comparison != .hidden else { return }
+            guard !item.reference.excluded else { comparisonBlocked?(); return }
+        }
+        if let recording = item.recording {
+            guard !recording.busy, kind.availableForRecording(recording.info.phase) else { return }
+        }
+        item.acting = true
+        pauseTimer(item)
+        let success = item.action(kind)
+        item.acting = false
+        guard previews.contains(where: { $0 === item }) else { return }
+        if success && kind != .edit && kind != .compare && !(item.recording != nil && kind == .copy) {
+            remove { $0 === item }
+        } else {
+            if item.recording == nil, kind == .copy, item.state.outcome.copyStatus == nil {
+                item.state.outcome.copyFailed = true
+            }
+            schedule(item)
+        }
+    }
+
+    func screenshotMenu(for id: UUID) -> NSMenu? {
+        guard !capturing, let item = previews.first(where: { $0.reference.sessionID == id }),
+              item.depth == 0, !item.state.editing, !item.acting, item.recording == nil else { return nil }
+        let menu = ScreenshotMenu()
+        menu.autoenablesItems = false
+        menu.choose = { [weak self, weak item] command in
+            if let item { self?.perform(command, on: item) }
+        }
+        menu.add(.edit, "编辑截图", "pencil", "e")
+        switch item.state.comparison {
+        case .available: menu.add(.compare, "截图对照", "rectangle.split.2x1", "d")
+        case .excluded: menu.add(.compare, PreviewComparison.restrictedTitle, "lock", "", enabled: false)
+        case .hidden: break
+        }
+        menu.addItem(.separator())
+        menu.add(.copy, "复制截图", "doc.on.doc", "c")
+        menu.add(.save, "保存图片…", "square.and.arrow.down", "s")
+        menu.add(.pin, "置顶贴图", "pin", "p")
+        return menu
+    }
+
     private func makeWindow(for item: Preview, frame: CGRect) -> FloatingImagePanel {
         let panel = FloatingImagePanel(frame: frame)
         item.panel = panel
         let run: (PreviewAction) -> Void = { [weak self, weak item] kind in
-            guard let self, let item, item.depth == 0, !item.state.editing, !item.acting, !capturing,
-                  previews.contains(where: { $0 === item }) else { return }
-            if kind == .compare && !item.state.canCompare { return }
-            if let recording = item.recording {
-                guard !recording.busy, kind.availableForRecording(recording.info.phase) else { return }
-            }
-            item.acting = true
+            if let item { self?.perform(kind, on: item) }
+        }
+        panel.showScreenshotMenu = { [weak self, weak item] event, view in
+            guard let self, let item, let menu = screenshotMenu(for: item.reference.sessionID) else { return false }
+            item.showingMenu = true
             pauseTimer(item)
-            let success = item.action(kind)
-            item.acting = false
-            guard previews.contains(where: { $0 === item }) else { return }
-            if success && kind != .edit && kind != .compare && !(item.recording != nil && kind == .copy) { remove { $0 === item } }
-            else {
-                if item.recording == nil, kind == .copy, item.state.outcome.copyStatus == nil {
-                    item.state.outcome.copyFailed = true
-                }
-                schedule(item)
-            }
+            NSMenu.popUpContextMenu(menu, with: event, for: view)
+            item.showingMenu = false
+            if previews.contains(where: { $0 === item }) { schedule(item) }
+            return true
         }
         let dismiss: () -> Void = { [weak self, weak item] in
             guard let item else { return }
@@ -336,7 +391,7 @@ final class ImagePanels {
             switch key {
             case "c": run(.copy)
             case "e": run(.edit)
-            case "d" where item?.state.canCompare == true: run(.compare)
+            case "d" where item?.state.comparison == .available: run(.compare)
             case "s": run(.save)
             case "p": run(.pin)
             default: return false
@@ -389,7 +444,7 @@ final class ImagePanels {
 
     private func schedule(_ item: Preview) {
         guard item.state.outcome.shouldTimeOut(seconds: seconds,
-                    interacting: capturing || item.acting || item.state.editing ||
+                    interacting: capturing || item.acting || item.showingMenu || item.state.editing ||
                         item.state.hovered || item.panel?.isKeyWindow == true) else {
             pauseTimer(item)
             return
@@ -503,7 +558,32 @@ private final class FloatingHost<Content: View>: NSHostingView<Content> {
     }
 }
 
+private final class ScreenshotMenu: NSMenu {
+    var choose: ((PreviewAction) -> Void)?
+
+    func add(_ command: PreviewAction, _ name: String, _ icon: String, _ key: String, enabled: Bool = true) {
+        let item = addItem(withTitle: name, action: #selector(chooseItem(_:)), keyEquivalent: key)
+        item.target = self
+        item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+        item.representedObject = command
+        item.isEnabled = enabled
+    }
+
+    @objc private func chooseItem(_ sender: NSMenuItem) {
+        guard sender.isEnabled, let command = sender.representedObject as? PreviewAction else { return }
+        choose?(command)
+    }
+}
+
 private final class FloatingImagePanel: NSPanel {
+    var showScreenshotMenu: ((NSEvent, NSView) -> Bool)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
+           let contentView, showScreenshotMenu?(event, contentView) == true { return }
+        super.sendEvent(event)
+    }
+
     var dismiss: (() -> Void)?
     var command: ((String) -> Bool)?
     var keyboardFocus: (() -> Void)?
@@ -540,6 +620,7 @@ private final class FloatingImagePanel: NSPanel {
 
     func dispose() {
         keyboardFocus = nil
+        showScreenshotMenu = nil
         command = nil
         dismiss = nil
         orderOut(nil)
@@ -569,7 +650,7 @@ struct CaptureCard: View {
          recording: RecordingInfo? = nil, playback: RecordingPlayback? = nil, action: @escaping (PreviewAction) -> Void, dismiss: @escaping () -> Void) {
         let outcome = CaptureOutcome(copyStatus: copyStatus, copyFailed: copyFailed)
         let state = CaptureCardState(outcome: outcome)
-        state.canCompare = canCompare && recording == nil
+        state.comparison = .entry(enabled: canCompare, excluded: copyStatus == .excluded, recording: recording != nil)
         state.editing = editing
         state.hovered = hovered && !editing
         state.stackCount = stackCount
@@ -655,7 +736,7 @@ struct CaptureCard: View {
                 .accessibilityAction(named: "复制") { action(.copy) }
                 .accessibilityAction(named: "保存") { action(.save) }
                 .accessibilityActions {
-                    if state.canCompare { Button("截图对照") { action(.compare) } }
+                    if state.comparison == .available { Button("截图对照") { action(.compare) } }
                 }
                 .accessibilityAction(named: "置顶贴图") { action(.pin) }
                 .accessibilityAction(named: "关闭预览", dismiss)
@@ -780,7 +861,7 @@ struct CaptureCard: View {
         let compact = vertical || size.height < 94
         // Square, contiguous hit areas place the first and last icon exactly
         // at the centres of the capsule's end caps, in either orientation.
-        let count = (state.canCompare ? 5 : 4) + (compact ? 1 : 0)
+        let count = (state.comparison != .hidden ? 5 : 4) + (compact ? 1 : 0)
         let margin: CGFloat = compact ? 6 : 8
         let length = (vertical ? size.height : size.width) - 2 * margin
         let side = min(34, max(1, floor(length / CGFloat(count))))
@@ -801,10 +882,18 @@ struct CaptureCard: View {
             }
             layout {
                 editTool(side: side)
-                if state.canCompare {
+                if state.comparison == .available {
                     tool(.compare, "截图对照", shortcut: "D", side: side) {
-                        Image(systemName: "rectangle.split.2x1")
+                        ViewThatFits(in: .horizontal) {
+                            Text("对照").font(.system(size: 12, weight: .medium)).fixedSize()
+                            Image(systemName: "rectangle.split.2x1")
+                        }.frame(width: max(1, side - 6))
                     }
+                } else if state.comparison == .excluded {
+                    Button { action(.compare) } label: { Image(systemName: "lock") }
+                        .buttonStyle(PreviewToolStyle(side: side))
+                        .accessibilityLabel(PreviewComparison.restrictedTitle)
+                        .help(PreviewComparison.restrictedTitle)
                 }
                 tool(.copy, retry ? "重试复制" : "复制截图", shortcut: "C", side: side) {
                     Image(systemName: retry ? "arrow.clockwise" : "doc.on.doc")

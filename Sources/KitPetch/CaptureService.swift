@@ -31,6 +31,12 @@ enum CaptureMode {
 }
 
 enum CaptureGeometry {
+    // AppKit mouse positions include the top edge of a nonflipped view.
+    // CGRect.contains instead assigns that row to the display above it.
+    static func containsMouse(_ point: CGPoint, in frame: CGRect) -> Bool {
+        NSMouseInRect(point, frame, false)
+    }
+
     // AppKit uses a bottom-left origin, ScreenCaptureKit a top-left origin.
     // Keep everything in points until converting the final output dimensions.
     static func flipped(_ rect: CGRect, height: CGFloat) -> CGRect {
@@ -250,31 +256,19 @@ private final class CapturePicker: NSObject {
                                                                   name: event, object: nil)
             }
             for output in screens {
-                let frame = output.screen.frame
-                let panel = PickerPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
-                                        backing: .buffered, defer: false, screen: output.screen)
-                panel.level = .screenSaver
-                panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-                panel.hidesOnDeactivate = false
-                panel.acceptsMouseMovedEvents = true
-                panel.isOpaque = false
-                panel.backgroundColor = .clear
-                panel.hasShadow = false
-                panel.animationBehavior = .none
-                panel.isReleasedWhenClosed = false
-                panel.isRestorable = false
-                panel.isExcludedFromWindowsMenu = true
-                panel.setFrame(frame, display: false)
-                let overlay = SelectionSurface(mode: mode, target: output, windows: windows,
-                                               includesBackground: includesBackground) { [weak self] choice in
-                    self?.finish(choice)
+                let screen = output.screen
+                let panel = PickerPanel(displayFrame: screen.frame, screen: screen)
+                let overlay = SelectionSurface(mode: mode, displayFrame: screen.frame, scale: screen.backingScaleFactor,
+                                               displayName: screen.localizedName, windows: windows,
+                                               includesBackground: includesBackground)
+                overlay.onCancel = { [weak self] in self?.finish(nil) }
+                overlay.onConfirm = { [weak self] window, area, modifiers in
+                    self?.finish(CaptureChoice(target: output, window: window, area: area, modifiers: modifiers))
                 }
-                panel.contentView = overlay
                 panels.append(panel)
-                panel.orderFrontRegardless()
-                panel.makeFirstResponder(overlay)
+                panel.present(overlay)
             }
-            let focused = panels.first { $0.frame.contains(NSEvent.mouseLocation) } ?? panels.first
+            let focused = panels.first { CaptureGeometry.containsMouse(NSEvent.mouseLocation, in: $0.frame) } ?? panels.first
             focused?.makeKey()
         }
     }
@@ -296,43 +290,77 @@ private final class CapturePicker: NSObject {
     }
 }
 
-private final class PickerPanel: NSPanel {
+/// Both pickers must receive the initial press over the menu bar or Dock.
+/// Reserve the visible frame for the controls, never for the input surface.
+class PickerPanel: CaptureOverlayPanel {
+    convenience init(displayFrame: CGRect, screen: NSScreen?) {
+        self.init(contentRect: CGRect(origin: .zero, size: displayFrame.size),
+                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false, screen: screen)
+        level = .screenSaver
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        hidesOnDeactivate = false
+        isMovable = false
+        ignoresMouseEvents = false
+        acceptsMouseMovedEvents = true
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        animationBehavior = .none
+        isReleasedWhenClosed = false
+        isRestorable = false
+        isExcludedFromWindowsMenu = true
+        setFrame(displayFrame, display: false)
+    }
+
+    func present(_ surface: NSView) {
+        let displayFrame = frame
+        contentView = surface
+        orderFrontRegardless()
+        // AppKit may adjust the frame during the initial Space/display handoff.
+        if frame != displayFrame { setFrame(displayFrame, display: true) }
+        makeFirstResponder(surface)
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { contentView?.cancelOperation(sender) }
 }
 
-private final class SelectionSurface: NSView {
+final class SelectionSurface: NSView {
+    var onCancel: (() -> Void)?
+    var onConfirm: ((SCWindow?, CGRect?, NSEvent.ModifierFlags) -> Void)?
     private let mode: CaptureMode
-    private let target: CaptureDisplay
+    private let displayFrame: CGRect
+    private let displayName: String
+    private let scale: CGFloat
     private let windows: [SCWindow]
     private let includesBackground: Bool
-    private let finish: (CaptureChoice?) -> Void
     private var start: CGPoint?
     private var selected: SCWindow?
     private var area: CGRect?
     private var inside = false
     private var tracking: NSTrackingArea?
-    private var scale: CGFloat { target.screen.backingScaleFactor }
 
-    init(mode: CaptureMode, target: CaptureDisplay, windows: [SCWindow], includesBackground: Bool,
-         finish: @escaping (CaptureChoice?) -> Void) {
+    init(mode: CaptureMode, displayFrame: CGRect, scale: CGFloat, displayName: String,
+         windows: [SCWindow], includesBackground: Bool) {
         self.mode = mode
-        self.target = target
+        self.displayFrame = displayFrame
+        self.displayName = displayName
+        self.scale = scale
         self.windows = windows
         self.includesBackground = includesBackground
-        self.finish = finish
-        super.init(frame: CGRect(origin: .zero, size: target.screen.frame.size))
+        super.init(frame: CGRect(origin: .zero, size: displayFrame.size))
         update(NSEvent.mouseLocation)
     }
 
     required init?(coder: NSCoder) { fatalError() }
     override var acceptsFirstResponder: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func cancelOperation(_ sender: Any?) { finish(nil) }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 || (event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == ".") {
-            finish(nil)
+            onCancel?()
         }
     }
 
@@ -347,8 +375,8 @@ private final class SelectionSurface: NSView {
     }
 
     private func update(_ position: CGPoint) {
-        let frame = target.screen.frame
-        inside = frame.contains(position)
+        let frame = displayFrame
+        inside = CaptureGeometry.containsMouse(position, in: frame)
         if mode == .window {
             let top = NSScreen.screens.first?.frame.maxY ?? frame.maxY
             let quartzPoint = CGPoint(x: position.x, y: top - position.y)
@@ -366,7 +394,7 @@ private final class SelectionSurface: NSView {
     override func mouseEntered(with event: NSEvent) { update(NSEvent.mouseLocation) }
     override func mouseExited(with event: NSEvent) { update(NSEvent.mouseLocation) }
     override func mouseMoved(with event: NSEvent) { if !mode.usesArea { update(NSEvent.mouseLocation) } }
-    override func rightMouseDown(with event: NSEvent) { finish(nil) }
+    override func rightMouseDown(with event: NSEvent) { onCancel?() }
     override func mouseDown(with event: NSEvent) {
         start = convert(event.locationInWindow, from: nil)
         update(NSEvent.mouseLocation)
@@ -389,11 +417,11 @@ private final class SelectionSurface: NSView {
                 needsDisplay = true
                 return
             }
-            finish(CaptureChoice(target: target, window: nil, area: area, modifiers: event.modifierFlags))
+            onConfirm?(nil, area, event.modifierFlags)
         } else {
             update(NSEvent.mouseLocation)
             guard inside, mode != .window || selected != nil else { return }
-            finish(CaptureChoice(target: target, window: selected, area: nil, modifiers: event.modifierFlags))
+            onConfirm?(selected, nil, event.modifierFlags)
         }
     }
 
@@ -413,7 +441,7 @@ private final class SelectionSurface: NSView {
                 "点击截取  \(selected?.owningApplication?.applicationName ?? "窗口")"
             title = instruction + (includesBackground ? "  ·  ⇧ 透明背景" : "") + "  ·  Esc 取消"
         case .screen:
-            title = "点击截取  \(target.screen.localizedName)  ·  Esc 取消"
+            title = "点击截取  \(displayName)  ·  Esc 取消"
         }
         let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
         let style: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
