@@ -1,0 +1,497 @@
+import AppKit
+import Combine
+import SwiftUI
+import ServiceManagement
+
+@main
+enum KitPetchMain {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let delegate = AppController()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+final class KeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+@MainActor
+final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, ObservableObject {
+    let defaults: UserDefaults
+    let updates = AppUpdates()
+    @Published var prefs: Preferences {
+        didSet {
+            prefs.save(defaults)
+            if prefs.previewOnLeft != oldValue.previewOnLeft { panels.previewOnLeft = prefs.previewOnLeft }
+            if prefs.previewSeconds != oldValue.previewSeconds {
+                panels.changeDuration(to: prefs.previewSeconds)
+            }
+            if oldValue.appearance != prefs.appearance { NSApp.appearance = prefs.appearance.value }
+            if oldValue.recording != prefs.recording || oldValue.excluded != prefs.excluded {
+                updateMonitor()
+            }
+            if isCapturing && prefs.hideIslandDuringCapture != oldValue.hideIslandDuringCapture {
+                shelf.setCapturing(true, hide: prefs.hideIslandDuringCapture)
+            }
+            if servicesStarted {
+                panels.comparisonEnabled = prefs.comparison.enabled
+                comparisons.configure(prefs)
+                if prefs.fileTray != oldValue.fileTray || prefs.musicControls != oldValue.musicControls ||
+                    prefs.playbackSource != oldValue.playbackSource {
+                    shelf.configure(files: prefs.fileTray, music: prefs.musicControls, source: prefs.playbackSource)
+                }
+                if prefs.recognizeImages != oldValue.recognizeImages || prefs.recording != oldValue.recording ||
+                    prefs.excluded != oldValue.excluded {
+                    configureImageText()
+                }
+            }
+        }
+    }
+
+    // Resolve a just-picked app while Launch Services is still indexing it.
+    // Paths live only in memory. The stored exclusion is its bundle ID.
+    var preferredExclusionURLs = [String: URL]()
+    let keys: HotKeys
+    let clipboard: ClipboardService
+    let pasteSelectedText = PassthroughSubject<Void, Never>()
+    let captureService = CaptureService()
+    let capturePalette = CapturePalette()
+    var advancedCapture: AdvancedCapture?
+    var pendingRecordingUpdates = 0
+    var pendingStillExports = 0
+    let imageText: HistoryImageText
+    let screenText = ScreenTextSession()
+    let shelf: TopShelfController
+    private var servicesStarted = false
+    let panels = ImagePanels()
+    let comparisons: ComparisonService
+    var comparisonWindow: NSWindow?
+    lazy var store = HistoryStore(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("KitPetch", isDirectory: true), days: prefs.days,
+        byteLimit: HistoryStore.bytes(forMB: prefs.storageLimitMB) ?? HistoryStore.defaultByteLimit)
+    private var status: NSStatusItem?
+    private let updateBadge = UpdateBadge(frame: .zero)
+    private var statusMenuSession: StatusMenuSession?
+    private var timer: Timer?
+    private var events = Set<AnyCancellable>()
+    let historyMotion = HistoryMotion()
+    var panel: NSPanel?
+    var quickLook: NSPanel?
+    var quickItem: ClipRecord?
+    var historyTarget: String?
+    var editor: NSWindow?
+    var editorDirty = false
+    var editorReference: ShotReference?
+    var editorRecord: UUID? { editorReference?.recordID }
+    var settings: NSWindow?
+    var welcome: NSWindow?
+    @Published var isCapturing = false {
+        didSet {
+            if servicesStarted && isCapturing && screenText.active {
+                keys.setScreenTextCancel(nil)
+                screenText.cancel()
+            }
+            shelf.setCapturing(isCapturing, hide: prefs.hideIslandDuringCapture)
+        }
+    }
+    var presentationDepth = 0
+    @Published var section = SettingsSection.general
+    @Published var settingsSearch = ""
+    @Published var showingSettingsHelp = false
+    var onToast: ((String) -> Void)?
+    var toastPanel: NSPanel?
+    var hideToast: DispatchWorkItem?
+
+    init(defaults: UserDefaults = .standard, store: HistoryStore? = nil, clipboard: ClipboardService? = nil,
+         imageText: HistoryImageText? = nil, comparisons: ComparisonService? = nil) {
+        self.comparisons = comparisons ?? ComparisonService()
+        self.defaults = defaults
+        self.shelf = TopShelfController(defaults: defaults)
+        self.prefs = Preferences.load(defaults)
+        self.keys = HotKeys(defaults: defaults)
+        self.clipboard = clipboard ?? ClipboardService()
+        self.imageText = imageText ?? HistoryImageText()
+        super.init()
+        if let store { self.store = store }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let id = Bundle.main.bundleIdentifier, let other = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .first(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) {
+            other.activate(options: [])
+            NSApp.terminate(nil)
+            return
+        }
+        NSApp.appearance = prefs.appearance.value
+        updates.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &events)
+        updates.start(for: self)
+        installMainMenu()
+        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        self.status = status
+        if let button = status.button { updateBadge.attach(to: button) }
+        updates.$reminder.removeDuplicates().sink { [weak self] available in
+            self?.refreshStatusIcon(updateAvailable: available)
+        }.store(in: &events)
+        let menu = NSMenu()
+        menu.delegate = self
+        status.menu = menu
+        keys.onAction = { [weak self] action in
+            guard let self else { return }
+            if action == .allInOne, let session = self.advancedCapture { session.finishIfRunning() }
+            else { self.handle(action) }
+        }
+        clipboard.onNew = { [weak self] clip, source in
+            guard let self, self.prefs.recording else { return }
+            self.store.add(clip, source: source)
+        }
+        clipboard.onError = { [weak self] in self?.toast($0, warning: true) }
+        if prefs.onboarded { start() } else { showWelcome() }
+    }
+
+    func start() {
+        guard !servicesStarted else { return }
+        servicesStarted = true
+        panels.comparisonEnabled = prefs.comparison.enabled
+        comparisons.closeWindow = { [weak self] in self?.comparisonWindow?.close() }
+        comparisons.onFailure = { [weak self] message in self?.toast(message, warning: true) }
+        comparisons.configure(prefs)
+        shelf.onCopy = { [weak self] names in
+            guard let self, clipboard.write(.text(names)) else { return }
+            toast("已复制文件名")
+        }
+        shelf.onError = { [weak self] in self?.toast($0, warning: true) }
+        shelf.configure(files: prefs.fileTray, music: prefs.musicControls, source: prefs.playbackSource)
+        imageText.onChange = { [weak self] in self?.refreshPanel() }
+        configureImageText()
+        store.onError = { [weak self] in self?.toast($0, warning: true) }
+        store.$records.dropFirst().receive(on: RunLoop.main).sink { [weak self] _ in
+            guard let self else { return }
+            self.imageText.sync(with: self.store)
+            self.validateOpenRecords()
+        }.store(in: &events)
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.shelf.reposition()
+                self?.panels.arrange()
+                self?.closeHistory(animated: false)
+            }.store(in: &events)
+        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.store.purge()
+                self?.comparisons.purgeIfNeeded()
+            }
+        }
+        timer?.tolerance = 8
+        keys.start()
+        updateMonitor()
+        if let issue = keys.issue { toast(issue, warning: true) }
+    }
+
+    func updateMonitor() {
+        clipboard.monitor(enabled: prefs.recording, excluding: prefs.excluded)
+        refreshStatusIcon(updateAvailable: updates.reminder)
+    }
+
+    private func refreshStatusIcon(updateAvailable: Bool) {
+        guard let button = status?.button else { return }
+        let title = prefs.recording ? "KitPetch" : (prefs.history ? "KitPetch · 记录已暂停" : "KitPetch · 历史已关闭")
+        let description = updateAvailable ? title + " · 有新版本可用" : title
+        button.image = KitPetchBrand.statusIcon(paused: !prefs.recording)
+        button.toolTip = description
+        button.setAccessibilityLabel(description)
+        updateBadge.isHidden = !updateAvailable
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let welcome { focus(welcome) } else if let editor { focus(editor) } else { showSettings() }
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let session = advancedCapture {
+            session.requestEnd()
+            return .terminateCancel
+        }
+        if pendingStillExports > 0 {
+            toast("图片副本正在导出，完成后再退出。", warning: true)
+            return .terminateCancel
+        }
+        if panels.hasBusyRecording || pendingRecordingUpdates > 0 {
+            toast("录制正在导出，完成后再退出。", warning: true)
+            return .terminateCancel
+        }
+        if (editorDirty || panels.hasPendingPreview) && !confirmDiscard() { return .terminateCancel }
+        if comparisons.hasPendingWrites {
+            Task { @MainActor [comparisons] in
+                await comparisons.finishPendingWrites()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
+        return .terminateNow
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        closeHistory(animated: false)
+        capturePalette.close()
+        panels.closeAllPreviews()
+        statusMenuSession?.dismiss()
+        statusMenuSession = nil
+        timer?.invalidate()
+        comparisonWindow?.close()
+        shelf.stop()
+        screenText.cancel()
+        imageText.reset()
+        clipboard.shutdown()
+        keys.stop()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        sender !== editor || !editorDirty || confirmDiscard()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        if window === welcome {
+            welcome = nil
+            if !prefs.onboarded { DispatchQueue.main.async { NSApp.terminate(nil) } }
+        }
+        if window === comparisonWindow {
+            comparisons.session?.close()
+            window.contentView = nil
+            comparisonWindow = nil
+        }
+        if window === settings {
+            showingSettingsHelp = false
+            settingsSearch = ""
+            settings = nil
+        }
+        if window === panel { panel = nil; historyTarget = nil; quickLook?.close() }
+        if window === editor {
+            let reference = editorReference
+            editor = nil
+            editorReference = nil
+            editorDirty = false
+            if let reference {
+                // A completed edit already retired the old pixels. On cancel,
+                // restore only a still-accessible preview that has not been closed.
+                panels.removeInvalidPreviews { store.isCurrentAndAccessible($0) }
+                panels.endEditing(reference)
+            }
+        }
+        if window === quickLook {
+            window.parent?.removeChildWindow(window)
+            window.contentView = nil
+            quickLook = nil
+            quickItem = nil
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === panel else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.panel === window, !window.isKeyWindow, self.presentationDepth == 0,
+                  self.quickLook == nil, window.attachedSheet == nil else { return }
+            self.closeHistory()
+        }
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        statusMenuSession?.dismiss()
+        if presentationDepth == 0 && !isCapturing { closeHistory() }
+    }
+
+    private func installMainMenu() {
+        let main = NSMenu()
+        let app = main.addItem(withTitle: "KitPetch", action: nil, keyEquivalent: "")
+        app.submenu = NSMenu()
+        app.submenu?.addItem(withTitle: "设置…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        app.submenu?.addItem(withTitle: "退出 KitPetch", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let edit = main.addItem(withTitle: "编辑", action: nil, keyEquivalent: "")
+        edit.submenu = NSMenu(title: "编辑")
+        for (title, action, key) in [("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"),
+                                     ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
+            edit.submenu?.addItem(withTitle: title, action: NSSelectorFromString(action), keyEquivalent: key)
+        }
+        let window = main.addItem(withTitle: "窗口", action: nil, keyEquivalent: "")
+        window.submenu = NSMenu(title: "窗口")
+        window.submenu?.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        NSApp.mainMenu = main
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        statusMenuSession = StatusMenuSession(menu: menu)
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        statusMenuSession = nil
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard statusMenuSession == nil || menu.items.isEmpty else { return }
+        menu.removeAllItems()
+        menu.minimumWidth = prefs.onboarded ? 252 : 180
+        menu.showsStateColumn = false
+        menu.autoenablesItems = false
+        @discardableResult
+        func add(_ name: String, _ icon: String, _ action: Selector, localKey: String = "") -> NSMenuItem {
+            let item = NSMenuItem(title: name, action: action, keyEquivalent: localKey)
+            item.target = self
+            item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
+            #if compiler(>=6.4)
+            if #available(macOS 27, *) { item.preferredImageVisibility = .visible }
+            #endif
+            menu.addItem(item)
+            return item
+        }
+        func shortcut(_ action: ShortcutAction) {
+            let item = add(action.title, action.icon, #selector(menuShortcut(_:)))
+            item.representedObject = action.rawValue
+            keys.configureMenuShortcut(item, for: action)
+        }
+
+        if !prefs.onboarded {
+            add("开始使用…", "hand.wave", #selector(openSettings))
+        } else if let session = advancedCapture {
+            if let pause = session.pauseTitle {
+                add(pause, pause == "暂停录制" ? "pause.circle" : "play.circle", #selector(pauseAdvanced(_:)))
+                    .representedObject = session
+            }
+            let item = add(session.menuTitle, "stop.circle", #selector(endAdvanced(_:)))
+            item.representedObject = session
+            item.isEnabled = session.canEnd
+            return
+        } else {
+            add("设置…", "gearshape", #selector(openSettings), localKey: ",")
+            menu.addItem(.separator())
+            shortcut(.allInOne)
+            shortcut(.area)
+            shortcut(.window)
+            shortcut(.screen)
+            if screenText.active {
+                add("取消屏幕取字", "xmark.circle", #selector(cancelScreenText))
+            } else { shortcut(.screenText) }
+            for tool in [CaptureTool.scroll, .gif, .video] {
+                add(tool.title, tool.icon, #selector(menuTool(_:))).representedObject = tool.rawValue
+            }
+            menu.addItem(.separator())
+            shortcut(.history)
+            if prefs.fileTray || prefs.musicControls {
+                let playback = prefs.playbackSource == .system ? "播放控制" : "Apple Music 控制"
+                add(prefs.fileTray ? "打开文件托盘" : playback, prefs.fileTray ? "tray" : "play.circle", #selector(openShelf))
+            }
+            add(prefs.recording ? "暂停记录" : (prefs.history ? "恢复记录" : "开启历史记录"),
+                prefs.recording ? "pause.circle" : "play.circle", #selector(toggleHistory))
+            add("关闭全部贴图", "pin.slash", #selector(closePins)).isEnabled = panels.hasPins
+            menu.addItem(.separator())
+            if updates.reminder {
+                add("发现新版本…", "arrow.down.circle.fill", #selector(showUpdate))
+            }
+            add("版本与更新…", "arrow.triangle.2.circlepath", #selector(openVersion))
+            add("使用帮助", "questionmark.circle", #selector(help))
+        }
+        menu.addItem(.separator())
+        add("退出 KitPetch", "power", #selector(quit), localKey: "q")
+    }
+
+    @objc private func pauseAdvanced(_ sender: NSMenuItem) {
+        guard let session = sender.representedObject as? AdvancedCapture, session === advancedCapture,
+              session.pauseTitle == sender.title else { return }
+        session.togglePause()
+    }
+
+    @objc private func endAdvanced(_ sender: NSMenuItem) {
+        guard let session = sender.representedObject as? AdvancedCapture, session === advancedCapture else { return }
+        session.requestEnd()
+    }
+
+    @objc private func menuTool(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let tool = CaptureTool(rawValue: raw) else { return }
+        DispatchQueue.main.async { [weak self] in self?.launch(tool) }
+    }
+
+    @objc private func menuShortcut(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let action = ShortcutAction(rawValue: raw) else { return }
+        DispatchQueue.main.async { [weak self] in self?.handle(action) }
+    }
+    @objc func openSettings() { openSettingsAfterMenu(nil) }
+    @objc private func showUpdate() {
+        DispatchQueue.main.async { [weak self] in self?.updates.check() }
+    }
+    @objc private func openVersion() { openSettingsAfterMenu(.updates) }
+
+    private func openSettingsAfterMenu(_ section: SettingsSection?) {
+        // Let AppKit finish restoring focus from the status menu first.
+        DispatchQueue.main.async { [weak self] in
+            self?.showingSettingsHelp = false
+            self?.showSettings(section)
+        }
+    }
+
+    @objc private func openShelf() {
+        DispatchQueue.main.async { [weak self] in self?.shelf.openFromMenu() }
+    }
+    @objc private func closePins() { panels.closePins() }
+    @objc private func quit() { NSApp.terminate(nil) }
+    @objc func toggleHistory() {
+        var updated = prefs
+        updated.paused = prefs.recording
+        updated.history = true
+        prefs = updated
+        refreshPanel()
+    }
+    @objc func help() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.showSettings()
+            if self.settings != nil { self.showingSettingsHelp = true }
+        }
+    }
+
+    func handle(_ action: ShortcutAction) {
+        guard prefs.onboarded, presentationDepth == 0, NSApp.modalWindow == nil else { return }
+        statusMenuSession?.dismiss()
+        guard !isCapturing else { return }
+        let isOpen = capturePalette.isVisible
+        capturePalette.close()
+        switch action {
+        case .allInOne:
+            guard !isOpen, let screen else { return }
+            closeHistory(animated: false)
+            toastPanel?.orderOut(nil)
+            capturePalette.present(on: screen, select: { [weak self] tool in
+                DispatchQueue.main.async { self?.launch(tool) }
+            }, dismiss: {})
+        case .screenText: captureScreenText()
+        case .history: togglePanel()
+        case .plainText: pasteAsPlainText()
+        case .area: capture(.area)
+        case .window: capture(.window)
+        case .screen: capture(.screen)
+        }
+    }
+
+    private func launch(_ tool: CaptureTool) {
+        guard prefs.onboarded, presentationDepth == 0, !isCapturing, NSApp.modalWindow == nil else { return }
+        capturePalette.close()
+        switch tool {
+        case .area: capture(.area)
+        case .window: capture(.window)
+        case .screen: capture(.screen)
+        case .scroll, .gif, .video:
+            closeHistory(animated: false)
+            toastPanel?.orderOut(nil)
+            guard ensureCaptureAccess() else { return }
+            isCapturing = true
+            panels.suspendForCapture()
+            let session = AdvancedCapture(owner: self, tool: tool)
+            advancedCapture = session
+            session.choose()
+        }
+    }
+}

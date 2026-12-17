@@ -1,0 +1,93 @@
+import SwiftUI
+import XCTest
+@testable import KitPetch
+
+final class ImageEditorLayoutTests: XCTestCase {
+    func testRailKeepsAllToolsInOrderAtMinimumHeight() {
+        let groups = ImageEditorLayout.groups
+        let allTools = groups.flatMap { $0 }
+        XCTAssertEqual(groups.count, 3)
+        XCTAssertEqual(Set(allTools), Set(EditorTool.allCases))
+        XCTAssertEqual(allTools.count, EditorTool.allCases.count)
+        XCTAssertEqual(groups.first, [.select, .crop])
+        for height: CGFloat in [440, 619, 620, 720] {
+            let layout = ImageEditorLayout(size: CGSize(width: 760, height: height))
+            let rows = groups.flatMap { layout.rows($0) }
+            let controls = rows.flatMap { $0 }
+            XCTAssertEqual(controls.filter { $0 == .pickColor }.count, 1)
+            XCTAssertEqual(controls.filter { $0 != .pickColor }, allTools.map(ImageEditorLayout.Control.tool))
+            XCTAssertEqual(rows.count, height < 620 ? 6 : 12)
+            let railHeight = CGFloat(rows.count) * layout.buttonSize + 24 + 2 * 11
+            XCTAssertLessThan(railHeight, layout.viewport.height + layout.styleHeight)
+            XCTAssertGreaterThan(layout.viewport.width, 600)
+        }
+    }
+
+    /// Selecting a mark at mouse-down must keep it under the pointer, even
+    /// when it brings up the longest set of controls in the shortest window.
+    @MainActor func testContextBarDoesNotShiftCanvas() async throws {
+        _ = NSApplication.shared
+        func viewport(in view: NSView) -> EditorViewport? {
+            if let found = view as? EditorViewport { return found }
+            for child in view.subviews {
+                if let found = viewport(in: child) { return found }
+            }
+            return nil
+        }
+        for compact in [false, true] {
+            let size = compact ? CGSize(width: 760, height: 440) : CGSize(width: 1060, height: 720)
+            let editor = ImageEditorView(image: DesignFixture.schedule(scale: 4),
+                                         output: { _, _ in false }, cancel: {}, copyOnly: { _ in true })
+            let host = NSHostingView(rootView: editor.ignoresSafeArea(.container, edges: .top)
+                .environment(\.colorScheme, compact ? .dark : .light))
+            host.sizingOptions = []
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.integrateContentWithTitlebar()
+            window.contentView = host
+            window.setContentSize(size)
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(80))
+            host.layoutSubtreeIfNeeded()
+            let view = try XCTUnwrap(viewport(in: host))
+            let initial = view.surface.convert(view.surface.bounds, to: host)
+            XCTAssertGreaterThan(initial.width, 200)
+            let mark = EditorMark(kind: compact ? .text("待确认") : .arrow,
+                                  a: CGPoint(x: 910, y: 385), b: CGPoint(x: 820, y: 290),
+                                  ink: .red, weight: compact ? 56 : 16)
+            let stage = try XCTUnwrap(view.surface.stage)
+            stage.document.put(mark)
+            stage.selected = mark.id
+            try await Task.sleep(for: .milliseconds(100))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(view.surface.stage?.selected, mark.id)
+            XCTAssertEqual(view.surface.convert(view.surface.bounds, to: host), initial)
+            func snapshot(_ name: String) throws {
+                guard let dir = ProcessInfo.processInfo.environment["KITPETCH_LAYOUT_DIR"] else { return }
+                let root = URL(fileURLWithPath: dir)
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try png.write(to: root.appendingPathComponent(name + ".png"))
+            }
+            try snapshot(compact ? "EditorTextCompact" : "EditorArrow")
+
+            let cover = EditorMark(kind: .solid, a: CGPoint(x: 470, y: 235), b: CGPoint(x: 850, y: 350),
+                                   ink: .black, weight: 4)
+            stage.document.delete(id: mark.id)
+            stage.document.put(cover)
+            stage.selected = cover.id
+            for (mode, name) in [(EditorMaskMode.solid, "Solid"), (.mosaic, "Mosaic"), (.blur, "Blur")] {
+                stage.document.changeMask(cover.id, to: mode, using: stage.brush)
+                try await Task.sleep(for: .milliseconds(85))
+                host.layoutSubtreeIfNeeded()
+                XCTAssertEqual(view.surface.stage?.selected, cover.id)
+                XCTAssertEqual(view.surface.convert(view.surface.bounds, to: host), initial)
+                try snapshot("EditorMask" + name + (compact ? "Compact" : ""))
+            }
+        }
+    }
+}

@@ -1,0 +1,173 @@
+import Foundation
+
+/// One floating recording owns at most one history entry. The system
+/// pasteboard is opt-in and continues to follow edits only while unchanged.
+@MainActor
+final class RecordingClipboard {
+    private struct Selection {
+        let clip: RecordingClip
+        let range: ClosedRange<TimeInterval>
+        let frameEdit: RecordingFrameEdit
+        let source: RecordingScratch
+    }
+
+    private weak var owner: AppController?
+    private let eligible: Bool
+    private var selection: Selection?
+    private var history: (id: UUID, url: URL, managed: Bool)?
+    private var current: (url: URL, lease: RecordingScratch?)?
+    private var copyRequest: Int?
+    private var rendering: Task<Void, Never>?
+    private var retired = false
+
+    init(owner: AppController, excluded: Bool) {
+        self.owner = owner
+        eligible = owner.prefs.recording && !excluded
+    }
+
+    var isUpdating: Bool { rendering != nil }
+    var hasHistory: Bool {
+        guard let history, let owner, owner.store.accessible(history.id) else { return false }
+        if !history.managed { return FileManager.default.fileExists(atPath: history.url.path) }
+        guard let item = owner.store.records.first(where: { $0.id == history.id }) else { return false }
+        return owner.store.managedRecordingURL(for: item) == history.url
+    }
+
+    // Keep an existing entry in sync, like still-image edits. A deleted
+    // entry keeps its ID here so no later edit or save can recreate it.
+    private var shouldRecord: Bool {
+        if history != nil { return hasHistory }
+        return eligible && owner?.prefs.recording == true
+    }
+
+    private var previousCopy: Int? {
+        guard let current else { return nil }
+        return owner?.clipboard.copyGeneration(for: current.url)
+    }
+
+    func update(clip: RecordingClip, range: ClosedRange<TimeInterval>, frameEdit: RecordingFrameEdit,
+                source: RecordingScratch) {
+        guard !retired, owner != nil else { return }
+        rendering?.cancel()
+        rendering = nil
+        selection = Selection(clip: clip, range: range, frameEdit: frameEdit, source: source)
+        prepare(record: shouldRecord)
+    }
+
+    func copy() {
+        guard !retired, let owner else { return }
+        copyRequest = owner.clipboard.changeCount
+        guard !isUpdating else {
+            owner.toast("正在准备录制文件…")
+            return
+        }
+        if let current, (current.url != history?.url || hasHistory),
+           FileManager.default.fileExists(atPath: current.url.path) {
+            write(current.url, lease: current.lease)
+        } else {
+            prepare(record: false)
+        }
+    }
+
+    func saved(to url: URL) {
+        guard !retired else { return }
+        rendering?.cancel()
+        rendering = nil
+        publish(url, lease: nil, record: shouldRecord)
+    }
+
+    func retire() {
+        retired = true
+        selection = nil
+        // A confirmed edit or manual copy must finish even after dismissal.
+        // The running task retains its own source lease, never the controller.
+        if !isUpdating { current = nil }
+    }
+
+    func waitForUpdate() async {
+        while let rendering { await rendering.value }
+    }
+
+    private func prepare(record: Bool) {
+        guard let selection else { return }
+        if selection.range == selection.clip.fullRange, selection.frameEdit.isIdentity {
+            publish(selection.source.url, lease: selection.source, record: record)
+            return
+        }
+        guard record || previousCopy != nil || copyRequest != nil else {
+            // Private recordings need no export until the user requests a copy.
+            current = nil
+            return
+        }
+        if hasHistory || previousCopy != nil {
+            owner?.toast("正在更新录制，完成前剪贴板中仍是旧版。")
+        }
+        owner?.pendingRecordingUpdates += 1
+        rendering = Task { [self] in
+            defer {
+                owner?.pendingRecordingUpdates -= 1
+                withExtendedLifetime(selection.source) {}
+                if !Task.isCancelled {
+                    rendering = nil
+                    if retired { current = nil }
+                }
+            }
+            do {
+                try Task.checkCancellation()
+                let file = try RecordingScratch(format: selection.clip.format)
+                try await selection.clip.export(range: selection.range, frameEdit: selection.frameEdit, to: file.url)
+                guard !Task.isCancelled else { return }
+                publish(file.url, lease: file, record: record)
+            } catch {
+                guard !Task.isCancelled else { return }
+                current = nil
+                copyRequest = nil
+                reportFailure("无法更新剪贴板中的录制。")
+            }
+        }
+    }
+
+    private func publish(_ url: URL, lease: RecordingScratch?, record: Bool) {
+        guard let owner else { return }
+        var result = (url: url, lease: lease)
+        var failed = false
+        if record && shouldRecord {
+            if let entry = owner.store.addRecording(at: url, replacing: history?.id, saved: lease == nil) {
+                history = (entry.id, entry.url, lease != nil)
+                result = (entry.url, nil)
+            } else {
+                failed = true
+            }
+        }
+        write(result.url, lease: result.lease)
+        current = result
+        if failed && (history != nil || owner.store.onError == nil) {
+            reportFailure("录制未写入剪贴板历史。")
+        }
+    }
+
+    private func write(_ url: URL, lease: RecordingScratch?) {
+        guard let owner, let generation = copyRequest ?? previousCopy else { return }
+        let requested = copyRequest != nil
+        copyRequest = nil
+        guard generation == owner.clipboard.changeCount else {
+            if requested { owner.toast("剪贴板已有新内容，已取消本次复制。") }
+            return
+        }
+        if owner.clipboard.write(.files([url]), ifUnchangedSince: generation, retaining: lease), requested {
+            owner.toast("已复制 \(url.pathExtension.uppercased()) 文件")
+        }
+    }
+
+    private func reportFailure(_ message: String) {
+        guard let owner else { return }
+        var warning = message
+        if let history, history.managed, hasHistory {
+            // A stale copy may expose pixels the user deliberately removed.
+            // Never remove a saved destination, or any path ourselves.
+            owner.store.delete(history.id)
+            warning += hasHistory ? "历史中仍有旧版，请手动删除。" : "已移除历史中的旧版。"
+        }
+        owner.toast(warning, warning: true)
+    }
+}

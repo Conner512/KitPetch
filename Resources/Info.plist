@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh_CN</string>
+	<key>CFBundleDisplayName</key>
+	<string>KitPetch</string>
+	<key>CFBundleExecutable</key>
+	<string>KitPetch</string>
+	<key>CFBundleIconFile</key>
+	<string>KitPetch</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.conner.kitpetch</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+	</array>
+	<key>CFBundleName</key>
+	<string>KitPetch</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.6.0</string>
+	<key>CFBundleVersion</key>
+	<string>40</string>
+	<key>SUFeedURL</key>
+	<string>https://raw.githubusercontent.com/Conner512/KitPetch/main/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>p1ar3fyXxoJwCe1ZL4inWNMLeqbSMVLN/jSw2nCLfT8=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
+	<key>SUEnableSystemProfiling</key>
+	<false/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SURequireFeedBundleIdentifier</key>
+	<true/>
+	<key>SUSignedFeedFailureExpirationInterval</key>
+	<integer>0</integer>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPasteboardUsageDescription</key>
+	<string>在本机记录新复制的文字、图片和文件路径，或按快捷键粘贴纯文本。可随时暂停记录。</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>读取“音乐”中的当前曲目、播放进度和专辑封面，并响应你在屏幕顶部点选的播放、暂停、切歌和随机播放操作。</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>仅在你启动截图、屏幕取字、滚动截图或录屏时采集所选画面，不录制声音。</string>
+</dict>
+</plist>

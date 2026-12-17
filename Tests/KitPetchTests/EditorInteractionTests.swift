@@ -1,0 +1,183 @@
+import SwiftUI
+import XCTest
+@testable import KitPetch
+
+/// Exercise the real canvas without posting events to the user's desktop.
+@MainActor
+final class EditorInteractionTests: XCTestCase {
+    private func surface(_ tool: EditorTool) -> EditorSurface {
+        _ = NSApplication.shared
+        var doc = EditorDocument(image: DesignFixture.note())
+        var selected: UUID?
+        var draft: EditorMark?
+        let view = EditorSurface(frame: doc.state.crop)
+        view.stage = EditorCanvas(document: Binding(get: { doc }, set: { doc = $0 }),
+                                  selected: Binding(get: { selected }, set: { selected = $0 }),
+                                  brush: EditorBrush(tool: tool),
+                                  textDraft: Binding(get: { draft }, set: { draft = $0 }),
+                                  finishText: { _ in draft = nil }, editText: { draft = $0 })
+        return view
+    }
+
+    private func mouse(_ type: NSEvent.EventType, _ p: CGPoint, clicks: Int = 1,
+                       modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(with: type, location: p, modifierFlags: modifiers, timestamp: 0,
+                                         windowNumber: 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+    }
+
+    private func drag(_ view: EditorSurface, _ a: CGPoint, _ b: CGPoint) throws {
+        view.mouseDown(with: try mouse(.leftMouseDown, a))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, b))
+        view.mouseUp(with: try mouse(.leftMouseUp, b))
+    }
+
+    func testDragBottomEdgeWithRectangleToolAndKeepDrawingInside() throws {
+        let view = surface(.rect)
+        let stage = try XCTUnwrap(view.stage)
+        try drag(view, CGPoint(x: 40, y: 50), CGPoint(x: 310, y: 255))
+        let original = try XCTUnwrap(stage.document.state.marks.first)
+        let edge = CGPoint(x: 208, y: 52), end = CGPoint(x: 260, y: 37)
+        XCTAssertEqual(view.cursor(at: edge), .openHand)
+        view.mouseDown(with: try mouse(.leftMouseDown, edge))
+        XCTAssertEqual(view.cursor(at: edge), .closedHand)
+        view.mouseDragged(with: try mouse(.leftMouseDragged, end))
+        XCTAssertEqual(view.cursor(at: end), .closedHand)
+        XCTAssertEqual(stage.document.state.marks, [original])
+        view.mouseUp(with: try mouse(.leftMouseUp, end))
+        XCTAssertEqual(view.cursor(at: end), .openHand)
+        XCTAssertEqual(stage.selected, original.id)
+        XCTAssertEqual(stage.document.state.marks.count, 1)
+        XCTAssertEqual(stage.document.state.marks.first?.bounds, original.bounds.offsetBy(dx: 52, dy: -15))
+        XCTAssertEqual(view.stage?.brush.tool, .rect)
+        let inside = CGPoint(x: 125, y: 100)
+        XCTAssertEqual(view.cursor(at: inside), .crosshair)
+        try drag(view, inside, CGPoint(x: 193, y: 160))
+        XCTAssertEqual(stage.document.state.marks.count, 2)
+        stage.document.undo()
+        stage.document.undo()
+        XCTAssertEqual(stage.document.state.marks, [original])
+    }
+
+    func testSelectedCornerResizesBackwardsRectangleAtMultipleZoomLevels() throws {
+        let view = surface(.rect)
+        let stage = try XCTUnwrap(view.stage)
+        try drag(view, CGPoint(x: 310, y: 280), CGPoint(x: 50, y: 120))
+        let original = try XCTUnwrap(stage.document.state.marks.first)
+        for scale: CGFloat in [0.25, 1, 2] {
+            let crop = stage.document.state.crop
+            view.setFrameSize(CGSize(width: crop.width * scale, height: crop.height * scale))
+            let guide = EditorSelection(original, crop: crop, frame: view.contentFrame, canvas: view.bounds)
+            let handle = guide.handles[2]
+            XCTAssertEqual(guide.handle(at: CGPoint(x: handle.x - 5, y: handle.y)), 2)
+            XCTAssertNotEqual(view.cursor(at: handle), .openHand)
+            try drag(view, handle, CGPoint(x: handle.x + 32 * scale, y: handle.y))
+            XCTAssertEqual(stage.document.state.marks.count, 1)
+            XCTAssertEqual(stage.document.state.marks.first?.bounds, CGRect(x: 50, y: 120, width: 292, height: 160))
+            stage.document.undo()
+        }
+    }
+
+    func testMoveAcrossToolsIncludingTextDoubleClickAndNoNewBadge() throws {
+        let view = surface(.number)
+        let stage = try XCTUnwrap(view.stage)
+        for kind in [EditorMark.Kind.text("拖动文字"), .line, .arrow, .ellipse, .pen([]), .number(1),
+                     .filledRect, .solid, .mosaic, .blur] {
+            let a = CGPoint(x: 60, y: 120)
+            let mark = EditorMark(kind: kind, a: a, b: CGPoint(x: 260, y: 200), ink: .orange, weight: 20)
+            stage.document.put(mark)
+            stage.selected = nil
+            var grab = CGPoint(x: 160, y: 160)
+            switch kind {
+            case .text: grab = CGPoint(x: 72, y: 110)
+            case .number: grab = a
+            case .ellipse: grab.y = 120
+            default: break
+            }
+            let end = CGPoint(x: grab.x, y: grab.y + 40)
+            XCTAssertEqual(view.cursor(at: grab), .openHand)
+            try drag(view, grab, end)
+            var moved = mark
+            moved.move(by: CGPoint(x: 0, y: 40))
+            XCTAssertEqual(stage.document.state.marks, [moved])
+            XCTAssertEqual(view.stage?.brush.tool, .number)
+            if case .text = kind {
+                view.mouseDown(with: try mouse(.leftMouseDown, end, clicks: 2))
+                XCTAssertEqual(stage.textDraft.wrappedValue, moved)
+                XCTAssertFalse(view.isDraggingMark)
+                view.mouseDown(with: try mouse(.leftMouseDown, .zero))
+                XCTAssertNil(stage.textDraft.wrappedValue)
+            }
+            stage.document.undo()
+            stage.document.undo()
+            XCTAssertFalse(stage.document.canUndo)
+        }
+    }
+
+    func testPhotoCanMoveAndStillAcceptAnnotationsAndCrop() throws {
+        let view = surface(.text)
+        let stage = try XCTUnwrap(view.stage)
+        let photo = EditorPhoto(pixels: try XCTUnwrap(stage.document.original))
+        stage.selected = try stage.document.insert([photo], placement: .overlay)
+        let rect = try XCTUnwrap(stage.document.state.photos.first?.bounds)
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let end = CGPoint(x: center.x + 12, y: center.y)
+        try drag(view, center, end)
+        XCTAssertEqual(stage.document.state.photos.first?.bounds, rect.offsetBy(dx: 12, dy: 0))
+        XCTAssertNil(stage.textDraft.wrappedValue)
+        stage.selected = nil
+        XCTAssertEqual(view.cursor(at: end), .iBeam)
+        let edge = CGPoint(x: rect.minX + 12, y: rect.midY)
+        XCTAssertEqual(view.cursor(at: edge), .openHand)
+        view.stage?.brush.tool = .pen
+        try drag(view, center, end)
+        XCTAssertEqual(stage.document.state.marks.last?.kind, .pen([]))
+        view.stage?.brush.tool = .crop
+        XCTAssertEqual(view.cursor(at: center), .crosshair)
+        try drag(view, center, CGPoint(x: center.x + 80, y: center.y + 90))
+        XCTAssertEqual(stage.document.state.crop.size, CGSize(width: 80, height: 90))
+        XCTAssertEqual(stage.document.state.marks.count, 2)
+    }
+
+    func testOptionAtMouseDownAllowsDrawingOverFilledMarks() throws {
+        let view = surface(.filledRect)
+        let stage = try XCTUnwrap(view.stage)
+        try drag(view, CGPoint(x: 50, y: 70), CGPoint(x: 250, y: 200))
+        let original = try XCTUnwrap(stage.document.state.marks.first)
+        let start = CGPoint(x: 100, y: 100)
+        view.stage?.brush.tool = .arrow
+        XCTAssertEqual(view.cursor(at: start), .openHand)
+        XCTAssertEqual(view.cursor(at: start, modifiers: .option), .crosshair)
+        view.mouseDown(with: try mouse(.leftMouseDown, start, modifiers: .option))
+        view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 180, y: 160)))
+        XCTAssertEqual(stage.document.state.marks.count, 2)
+        XCTAssertEqual(stage.document.state.marks.first, original)
+        XCTAssertEqual(stage.document.state.marks.last?.kind, .arrow)
+    }
+
+    func testSelectionPaintsOnlyOnCanvasAndPickerBypassesIt() throws {
+        let view = surface(.rect)
+        let stage = try XCTUnwrap(view.stage)
+        try drag(view, CGPoint(x: 42, y: 207), CGPoint(x: 442, y: 275))
+        let selected = stage.selected
+        let result = try XCTUnwrap(stage.document.flattened()?.outputPNG())
+        func preview() throws -> Data {
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        }
+        let active = try preview()
+        if let dir = ProcessInfo.processInfo.environment["KITPETCH_LAYOUT_DIR"] {
+            let url = URL(fileURLWithPath: dir)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try active.write(to: url.appendingPathComponent("EditorSelection.png"))
+        }
+        stage.selected = nil
+        let idle = try preview()
+        XCTAssertNotEqual(active, idle)
+        XCTAssertEqual(stage.document.flattened()?.outputPNG(), result)
+        stage.selected = selected
+        view.stage?.colorPicking = .constant(true)
+        XCTAssertEqual(view.cursor(at: CGPoint(x: 195, y: 207)), .crosshair)
+        XCTAssertEqual(try preview(), idle)
+    }
+}

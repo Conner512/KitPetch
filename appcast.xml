@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>KitPetch</title>
+    <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
+    <item>
+      <title>KitPetch 0.6.0</title>
+      <sparkle:version>40</sparkle:version>
+      <sparkle:shortVersionString>0.6.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description sparkle:format="plain-text"><![CDATA[测试版，适用于 Apple 芯片、macOS 14 及以上。本机签名，未经 Apple 公证。
+
+• 选中标注时显示细轮廓和圆形控制点。悬停显示手形，按住即可拖动，无需切换工具。
+• 按住 ⌥ 可在已有标注上继续绘制。文字支持单独设置外框。
+• 每天自动检查更新，在菜单栏用红点提示。点开菜单查看新版，确认后再安装。
+]]></description>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.6.0/KitPetch-0.6.0.dmg" type="application/octet-stream" length="6587819" sparkle:edSignature="ELqpRSxEkM7jHxWMKSdLYxugGiHYkLw0ZvV/TEpBjzqJFmtEf7QLbMo/jbBoqGBMZI2DdXcrCeFLM97Zb9X9Cw=="></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: 4ySbpaXZpQC78FYIPNoeTIez3eAu2Nb7l8hHpU727OkvJ+adtDx5b8aNeRzPUqliDpRhbccnEbS/X5hY/7CYAA==
+length: 1522
+-->

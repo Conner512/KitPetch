@@ -1,0 +1,432 @@
+import AppKit
+import ScreenCaptureKit
+import CoreVideo
+
+/// Some AppKit windows have a positive windowNumber outside the 32-bit
+/// WindowServer ID space. A narrowing cast would trap (e.g. 0x1_0000_0000).
+/// Never truncate to a different window's ID.
+enum CaptureWindowID {
+    static func checked(_ number: Int) -> CGWindowID? {
+        guard number > 0 else { return nil }
+        return CGWindowID(exactly: number)
+    }
+
+    static func fromInfo(_ row: [String: Any]) -> CGWindowID? {
+        guard let number = row[kCGWindowNumber as String] as? NSNumber,
+              let value = Int(exactly: number) else { return nil }
+        return checked(value)
+    }
+
+    @MainActor static func collect(_ windows: [NSWindow], matching predicate: (NSWindow) -> Bool) -> Set<CGWindowID> {
+        Set(windows.compactMap { window in
+            guard predicate(window) else { return nil }
+            return checked(window.windowNumber)
+        })
+    }
+}
+
+enum CaptureMode {
+    case area, window, screen, screenText
+    var usesArea: Bool { self == .area || self == .screenText }
+}
+
+enum CaptureGeometry {
+    // AppKit uses a bottom-left origin, ScreenCaptureKit a top-left origin.
+    // Keep everything in points until converting the final output dimensions.
+    static func flipped(_ rect: CGRect, height: CGFloat) -> CGRect {
+        CGRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
+    }
+
+    static func selection(from start: CGPoint, to end: CGPoint, bounds: CGRect, scale: CGFloat) -> CGRect {
+        let x1 = (start.x * scale).rounded() / scale, x2 = (end.x * scale).rounded() / scale
+        let y1 = (start.y * scale).rounded() / scale, y2 = (end.y * scale).rounded() / scale
+        return CGRect(x: min(x1, x2), y: min(y1, y2), width: abs(x2 - x1), height: abs(y2 - y1))
+            .intersection(bounds)
+    }
+
+    static func pixels(_ size: CGSize, scale: CGFloat) -> CGSize {
+        CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+    }
+}
+
+/// Only ownership and geometry from the existing shareable-content snapshot
+/// are needed. A window's bounds don't prove it is opaque, so don't subtract
+/// the bounds of front windows from potentially sensitive windows behind them.
+struct CaptureWindowSource {
+    let bundleID: String?
+    let frame: CGRect
+    var layer: Int = 0
+    var onScreen = true
+
+    static func owners(mode: CaptureMode, selected: String?, display: CGRect, screenSize: CGSize,
+                       area: CGRect?, windows: @autoclosure () -> [Self]) -> Set<String> {
+        if mode == .window {
+            guard let selected, !selected.isEmpty else { return [] }
+            return [selected]
+        }
+        guard mode == .area || mode == .screen else { return [] }
+        var region = display
+        if mode == .area, let area, screenSize.width > 0, screenSize.height > 0 {
+            // The selection is display-local, bottom-left based. SCDisplay
+            // and SCWindow share global top-left coordinates. Scale only by
+            // the bounds ratio, never by the Retina pixel density.
+            let local = CaptureGeometry.flipped(area, height: screenSize.height)
+            let x = display.width / screenSize.width, y = display.height / screenSize.height
+            region = display.intersection(CGRect(x: display.minX + local.minX * x,
+                                                 y: display.minY + local.minY * y,
+                                                 width: local.width * x, height: local.height * y))
+        }
+        guard !region.isEmpty else { return [] }
+        return Set(windows().compactMap { window in
+            guard window.onScreen, window.layer == 0,
+                  !window.frame.intersection(region).isEmpty,
+                  let id = window.bundleID, !id.isEmpty else { return nil }
+            return id
+        })
+    }
+}
+
+@MainActor
+final class CaptureService {
+    private var inProgress = false
+    // A background window may belong to an excluded app even if the foreground app doesn't.
+    private(set) var selectedWindowBundleID: String?
+    private(set) var capturedBundleIDs = Set<String>()
+
+    // The editor receives the unflattened window and its initial style only
+    // during completion. Clipboard and saved files get the composed pixels.
+    private(set) var windowComposition: WindowComposition?
+
+    func capture(_ mode: CaptureMode, windowStyle: WindowCaptureStyle = .transparent,
+                 completion: @escaping (NSImage?, NSScreen?, String?) -> Void) {
+        guard !inProgress else {
+            completion(nil, nil, "正在截图，请先完成或取消当前选区。")
+            return
+        }
+        inProgress = true
+        selectedWindowBundleID = nil
+        capturedBundleIDs.removeAll()
+        Task { @MainActor in
+            defer {
+                windowComposition = nil
+                inProgress = false
+            }
+            do {
+                // Let the menu and any previous preview finish dismissing.
+                try await Task.sleep(for: .milliseconds(100))
+                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                let screens = NSScreen.screens.compactMap { screen -> CaptureDisplay? in
+                    let id = screen.deviceDescription[.init("NSScreenNumber")] as? NSNumber
+                    guard let display = content.displays.first(where: { $0.displayID == id?.uint32Value }) else { return nil }
+                    return CaptureDisplay(screen: screen, display: display)
+                }
+                guard !screens.isEmpty else {
+                    completion(nil, nil, "找不到可截取的显示器。请检查屏幕录制权限。")
+                    return
+                }
+                let candidates = mode == .window ? windowsFrontToBack(content.windows) : []
+                guard mode != .window || !candidates.isEmpty else {
+                    completion(nil, nil, "当前桌面没有可截取的窗口。")
+                    return
+                }
+                let picker = CapturePicker()
+                // The panels reference their coordinator weakly during the suspended call.
+                defer { withExtendedLifetime(picker) {} }
+                guard let choice = await picker.choose(mode, screens: screens, windows: candidates,
+                                                       includesBackground: windowStyle.mode != .transparent) else {
+                    completion(nil, nil, nil)
+                    return
+                }
+                // The selection panels must be gone before requesting a display frame.
+                try await Task.sleep(for: .milliseconds(75))
+                let image = try await screenshot(choice)
+                selectedWindowBundleID = choice.window?.owningApplication?.bundleIdentifier
+                let screen = choice.target.screen
+                capturedBundleIDs = CaptureWindowSource.owners(
+                    mode: mode, selected: selectedWindowBundleID, display: choice.target.display.frame,
+                    screenSize: screen.frame.size, area: choice.area, windows: content.windows.map {
+                        CaptureWindowSource(bundleID: $0.owningApplication?.bundleIdentifier, frame: $0.frame,
+                                            layer: $0.windowLayer, onScreen: $0.isOnScreen)
+                    })
+                guard var background = windowStyle.background(for: mode, modifiers: choice.modifiers,
+                                                              desktop: { .wallpaper },
+                                                              load: { ShotBackground.cachedImage($0) }) else {
+                    completion(image, screen, nil)
+                    return
+                }
+                if background.style == .wallpaper {
+                    guard let source = await DesktopWallpaper.current(on: screen) else {
+                        completion(image, screen, "未能读取当前桌面壁纸，已保留原始窗口截图。")
+                        return
+                    }
+                    background.useSource(from: source)
+                }
+                guard let result = background.applying(to: image) else {
+                    completion(image, screen, "无法添加背景，已保留原始窗口截图。")
+                    return
+                }
+                windowComposition = WindowComposition(original: image, background: background)
+                completion(result, screen, nil)
+            } catch {
+                completion(nil, nil, "截图失败，请确认窗口仍可见，并检查屏幕录制权限。")
+            }
+        }
+    }
+
+    private func windowsFrontToBack(_ windows: [SCWindow]) -> [SCWindow] {
+        let normal = windows.filter {
+            $0.isOnScreen && $0.windowLayer == 0 && $0.frame.width > 1 && $0.frame.height > 1
+        }
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                    kCGNullWindowID) as? [[String: Any]] else { return normal }
+        let lookup = Dictionary(normal.map { ($0.windowID, $0) }, uniquingKeysWith: { first, _ in first })
+        return list.compactMap { row in
+            guard let id = CaptureWindowID.fromInfo(row),
+                  (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0 else { return nil }
+            return lookup[id]
+        }
+    }
+
+    private func screenshot(_ choice: CaptureChoice) async throws -> NSImage {
+        let filter: SCContentFilter
+        let config = SCStreamConfiguration()
+        let screen = choice.target.screen
+        let size: CGSize
+        let area: CGRect?
+        let scale: CGFloat
+        if let window = choice.window {
+            filter = SCContentFilter(desktopIndependentWindow: window)
+            config.ignoreShadowsSingleWindow = true
+            config.shouldBeOpaque = false
+            config.backgroundColor = CGColor.clear
+            if #available(macOS 14.2, *) { config.includeChildWindows = false }
+            // Use the current window bounds and its own backing density. A
+            // window may span a 1× and 2× screen while being picked.
+            size = filter.contentRect.isEmpty ? window.frame.size : filter.contentRect.size
+            let native = CGFloat(filter.pointPixelScale)
+            scale = native.isFinite && native >= 1 ? native : screen.backingScaleFactor
+            area = nil
+        } else {
+            filter = SCContentFilter(display: choice.target.display, excludingWindows: [])
+            area = choice.area.map { CaptureGeometry.flipped($0, height: screen.frame.height) }
+            size = area?.size ?? screen.frame.size
+            scale = CaptureRaster.scale(filter: CGFloat(filter.pointPixelScale), backing: screen.backingScaleFactor)
+        }
+        let grid = StillCaptureGrid(size: size, area: area, scale: scale)
+        grid.configure(config, wideGamut: screen.canRepresent(.p3))
+        let captured = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        guard let result = grid.extract(captured) else { throw CocoaError(.fileReadCorruptFile) }
+        return StillFormat.image(result, logicalSize: size)
+    }
+}
+
+private struct CaptureDisplay {
+    let screen: NSScreen
+    let display: SCDisplay
+}
+
+private struct CaptureChoice {
+    let target: CaptureDisplay
+    let window: SCWindow?
+    let area: CGRect?
+    let modifiers: NSEvent.ModifierFlags
+}
+
+// Nonactivating panels accept Esc while leaving the original application active.
+// No event tap or global keyboard monitor is installed.
+@MainActor
+private final class CapturePicker: NSObject {
+    private var panels: [PickerPanel] = []
+    private var pending: CheckedContinuation<CaptureChoice?, Never>?
+
+    func choose(_ mode: CaptureMode, screens: [CaptureDisplay], windows: [SCWindow],
+                includesBackground: Bool) async -> CaptureChoice? {
+        await withCheckedContinuation { continuation in
+            pending = continuation
+            NotificationCenter.default.addObserver(self, selector: #selector(screenChanged),
+                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            for event in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.willSleepNotification] {
+                NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screenChanged),
+                                                                  name: event, object: nil)
+            }
+            for output in screens {
+                let frame = output.screen.frame
+                let panel = PickerPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                                        backing: .buffered, defer: false, screen: output.screen)
+                panel.level = .screenSaver
+                panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+                panel.hidesOnDeactivate = false
+                panel.acceptsMouseMovedEvents = true
+                panel.isOpaque = false
+                panel.backgroundColor = .clear
+                panel.hasShadow = false
+                panel.animationBehavior = .none
+                panel.isReleasedWhenClosed = false
+                panel.isRestorable = false
+                panel.isExcludedFromWindowsMenu = true
+                panel.setFrame(frame, display: false)
+                let overlay = SelectionSurface(mode: mode, target: output, windows: windows,
+                                               includesBackground: includesBackground) { [weak self] choice in
+                    self?.finish(choice)
+                }
+                panel.contentView = overlay
+                panels.append(panel)
+                panel.orderFrontRegardless()
+                panel.makeFirstResponder(overlay)
+            }
+            let focused = panels.first { $0.frame.contains(NSEvent.mouseLocation) } ?? panels.first
+            focused?.makeKey()
+        }
+    }
+
+    @objc private func screenChanged() { finish(nil) }
+
+    private func finish(_ choice: CaptureChoice?) {
+        guard let pending else { return }
+        self.pending = nil
+        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        for panel in panels {
+            panel.orderOut(nil)
+            panel.contentView = nil
+            panel.close()
+        }
+        panels.removeAll()
+        pending.resume(returning: choice)
+    }
+}
+
+private final class PickerPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+    override func cancelOperation(_ sender: Any?) { contentView?.cancelOperation(sender) }
+}
+
+private final class SelectionSurface: NSView {
+    private let mode: CaptureMode
+    private let target: CaptureDisplay
+    private let windows: [SCWindow]
+    private let includesBackground: Bool
+    private let finish: (CaptureChoice?) -> Void
+    private var start: CGPoint?
+    private var selected: SCWindow?
+    private var area: CGRect?
+    private var inside = false
+    private var tracking: NSTrackingArea?
+    private var scale: CGFloat { target.screen.backingScaleFactor }
+
+    init(mode: CaptureMode, target: CaptureDisplay, windows: [SCWindow], includesBackground: Bool,
+         finish: @escaping (CaptureChoice?) -> Void) {
+        self.mode = mode
+        self.target = target
+        self.windows = windows
+        self.includesBackground = includesBackground
+        self.finish = finish
+        super.init(frame: CGRect(origin: .zero, size: target.screen.frame.size))
+        update(NSEvent.mouseLocation)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func cancelOperation(_ sender: Any?) { finish(nil) }
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 || (event.modifierFlags.contains(.command) && event.charactersIgnoringModifiers == ".") {
+            finish(nil)
+        }
+    }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: mode.usesArea ? .crosshair : .pointingHand) }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let region = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .inVisibleRect, .activeAlways],
+                                    owner: self, userInfo: nil)
+        tracking = region
+        addTrackingArea(region)
+    }
+
+    private func update(_ position: CGPoint) {
+        let frame = target.screen.frame
+        inside = frame.contains(position)
+        if mode == .window {
+            let top = NSScreen.screens.first?.frame.maxY ?? frame.maxY
+            let quartzPoint = CGPoint(x: position.x, y: top - position.y)
+            selected = inside ? windows.first { $0.frame.contains(quartzPoint) } : nil
+            area = selected.map {
+                CaptureGeometry.flipped($0.frame, height: top)
+                    .offsetBy(dx: -frame.minX, dy: -frame.minY).intersection(bounds)
+            }
+        } else if mode == .screen {
+            area = inside ? bounds : nil
+        }
+        needsDisplay = true
+    }
+
+    override func mouseEntered(with event: NSEvent) { update(NSEvent.mouseLocation) }
+    override func mouseExited(with event: NSEvent) { update(NSEvent.mouseLocation) }
+    override func mouseMoved(with event: NSEvent) { if !mode.usesArea { update(NSEvent.mouseLocation) } }
+    override func rightMouseDown(with event: NSEvent) { finish(nil) }
+    override func mouseDown(with event: NSEvent) {
+        start = convert(event.locationInWindow, from: nil)
+        update(NSEvent.mouseLocation)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start, mode.usesArea else { return }
+        area = CaptureGeometry.selection(from: start, to: convert(event.locationInWindow, from: nil),
+                                         bounds: bounds, scale: scale)
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard start != nil else { return }
+        defer { start = nil }
+        if mode.usesArea {
+            mouseDragged(with: event)
+            guard let area, area.width >= 2, area.height >= 2 else {
+                self.area = nil
+                needsDisplay = true
+                return
+            }
+            finish(CaptureChoice(target: target, window: nil, area: area, modifiers: event.modifierFlags))
+        } else {
+            update(NSEvent.mouseLocation)
+            guard inside, mode != .window || selected != nil else { return }
+            finish(CaptureChoice(target: target, window: selected, area: nil, modifiers: event.modifierFlags))
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let highlight = area.flatMap { $0.isEmpty ? nil : $0 }
+        ScrollOutline.drawSelection(highlight, in: bounds, dirty: dirtyRect, scale: scale)
+
+        let title: String
+        switch mode {
+        case .area, .screenText:
+            if let highlight {
+                let pixels = CaptureGeometry.pixels(highlight.size, scale: scale)
+                title = "\(Int(pixels.width)) × \(Int(pixels.height)) px"
+            } else { title = mode == .screenText ? "框选文字  ·  松开复制  ·  Esc 取消" : "拖动选择截图区域  ·  Esc 取消" }
+        case .window:
+            let instruction = selected == nil ? "点击选择窗口" :
+                "点击截取  \(selected?.owningApplication?.applicationName ?? "窗口")"
+            title = instruction + (includesBackground ? "  ·  ⇧ 透明背景" : "") + "  ·  Esc 取消"
+        case .screen:
+            title = "点击截取  \(target.screen.localizedName)  ·  Esc 取消"
+        }
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        let style: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+        let label = title as NSString
+        let size = label.size(withAttributes: style)
+        let boxWidth = ceil(size.width) + 28
+        let center = mode.usesArea ? (highlight?.midX ?? bounds.midX) : bounds.midX
+        let above = mode.usesArea ? (highlight.map { $0.maxY + 10 } ?? 56) : 56
+        let x = max(4, min(center - boxWidth / 2, bounds.maxX - boxWidth - 4))
+        let y = min(above, bounds.maxY - 50)
+        let box = CGRect(x: x.rounded(), y: y.rounded(), width: boxWidth, height: 34)
+        NSColor(white: 0.10, alpha: 0.89).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 17, yRadius: 17).fill()
+        label.draw(at: CGPoint(x: box.minX + 14, y: box.midY - size.height / 2), withAttributes: style)
+    }
+}

@@ -1,0 +1,471 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+extension ShotHistory {
+    /// Internal writes skip clipboard monitoring. Record a fresh copy once,
+    /// and keep a previous record intact when copying again from its preview.
+    @MainActor
+    func copy(png: Data, reference: inout ShotReference, to clipboard: ClipboardService,
+              preferences: Preferences) -> ShotCopyStatus? {
+        guard clipboard.write(.image(png)) else { return nil }
+        if reference.recordID == nil {
+            reference.recordID = commit(reference, png: png, copied: true, recording: preferences.recording)
+        }
+        return ShotCopyStatus(recordID: reference.recordID, excluded: reference.excluded, preferences: preferences)
+    }
+}
+
+extension AppController {
+    func copySampledColor(_ hex: String, reference: ShotReference, containsExcludedSource: Bool) -> Bool {
+        guard reference.recordID.map(store.accessible) ?? true,
+              clipboard.write(.text(hex)) else { return false }
+        // Internal writes are ignored by the clipboard poller. Record once
+        // as ordinary text, subject to the same privacy choices as the image.
+        let excludedApp = Bundle.main.bundleIdentifier.map { bundle in
+            prefs.excluded.contains { $0.caseInsensitiveCompare(bundle) == .orderedSame }
+        } ?? false
+        if prefs.recording && !reference.excluded && !containsExcludedSource && !excludedApp {
+            store.recordEditorText(hex, preserving: reference.recordID)
+        }
+        return true
+    }
+
+    func ensureCaptureAccess() -> Bool {
+        if CGPreflightScreenCaptureAccess() { return true }
+        if inform("允许 KitPetch 截图和录屏", "仅在你主动截图或录制时采集画面，不录制声音。授权后请重试，若系统要求，请退出并重新打开 KitPetch。", button: "前往授权", secondary: "取消") {
+            requestScreen()
+        }
+        return false
+    }
+
+    func capture(_ mode: CaptureMode) {
+        let source = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let excluded = [source, Bundle.main.bundleIdentifier].compactMap { $0 }.contains { id in
+            prefs.excluded.contains { $0.caseInsensitiveCompare(id) == .orderedSame }
+        }
+        closeHistory(animated: false)
+        toastPanel?.orderOut(nil)
+        guard ensureCaptureAccess() else { return }
+        isCapturing = true
+        panels.suspendForCapture()
+        captureService.capture(mode, windowStyle: prefs.windowCaptureStyle) { [weak self] result, target, error in
+            guard let self else { return }
+            self.isCapturing = false
+            self.panels.finishCapture()
+            if let error { self.toast(error, warning: true) }
+            guard let result else { return }
+            let windowExcluded = self.captureService.capturedBundleIDs.contains { owner in
+                self.prefs.excluded.contains { $0.caseInsensitiveCompare(owner) == .orderedSame }
+            }
+            self.receive(result, on: target, excluded: excluded || windowExcluded,
+                         composition: self.captureService.windowComposition,
+                         source: self.captureService.selectedWindowBundleID ?? source)
+        }
+    }
+
+    /// A supplemental capture is delivered only to the requesting editor.
+    /// It never goes through preview, automatic copy, history or auto-save.
+    func captureForEditor(_ mode: CaptureMode, reference: ShotReference,
+                          completion: @escaping (NSImage?, Bool) -> Void) {
+        guard let window = editor, editorReference?.sessionID == reference.sessionID,
+              !isCapturing, window.attachedSheet == nil, presentationDepth == 0,
+              mode != .screenText, ensureCaptureAccess() else { completion(nil, false); return }
+        closeHistory(animated: false)
+        toastPanel?.orderOut(nil)
+        isCapturing = true
+        panels.suspendForCapture()
+        window.orderOut(nil)
+        captureService.capture(mode) { [weak self, weak window] image, _, error in
+            guard let self else { return }
+            self.isCapturing = false
+            self.panels.finishCapture()
+            guard let window, window === self.editor, self.editorReference?.sessionID == reference.sessionID else { return }
+            let sources = self.captureService.capturedBundleIDs.union(
+                [Bundle.main.bundleIdentifier, NSWorkspace.shared.frontmostApplication?.bundleIdentifier].compactMap { $0 })
+            let excluded = sources.contains { source in
+                self.prefs.excluded.contains { $0.caseInsensitiveCompare(source) == .orderedSame }
+            }
+            self.focus(window)
+            if let error { self.toast(error, warning: true) }
+            guard reference.recordID.map(self.store.accessible) ?? true else { completion(nil, false); return }
+            completion(image, excluded)
+        }
+    }
+
+    func receive(_ image: NSImage, on target: NSScreen?, excluded: Bool, composition: WindowComposition? = nil,
+                 source: String? = nil) {
+        var copyStatus: ShotCopyStatus?
+        var saved = false
+        var reference = ShotReference(id: nil, excluded: excluded)
+        var encoded: Data?
+        if prefs.autoCopy || prefs.autoSave {
+            if let png = image.outputPNG() {
+                encoded = png
+                if prefs.autoCopy {
+                    copyStatus = ShotHistory(store: store).copy(png: png, reference: &reference,
+                                                                to: clipboard, preferences: prefs)
+                }
+                if prefs.autoSave { saved = autoSave(png) }
+            } else { toast("无法转换成 PNG，请在编辑器中重试。", warning: true) }
+        }
+        if prefs.comparison.enabled && !excluded {
+            comparisons.enqueue(image, reference: reference, source: source, png: encoded)
+        }
+        let outcome = CaptureOutcome(copyStatus: copyStatus, copyFailed: prefs.autoCopy && copyStatus == nil, saved: saved)
+        // An uncopied, unsaved shot must always have a way out.
+        if !prefs.showPreview {
+            if !outcome.needsOutput { return }
+            if editor == nil {
+                _ = edit(image, reference: reference, needsOutput: true, composition: composition)
+                return
+            }
+        }
+        presentShot(image, reference: reference, outcome: outcome, on: target, composition: composition)
+    }
+
+    // Initial captures and committed edits use the same overlay and handlers.
+    // Presenting the result must not repeat automatic copy/save/history writes.
+    fileprivate func presentShot(_ image: NSImage, reference: ShotReference,
+                                 outcome: CaptureOutcome, on target: NSScreen?,
+                                 replacing slot: ImagePanels.EditSlot? = nil, composition: WindowComposition? = nil) {
+        let record = reference.recordID.flatMap { id in store.records.first { $0.id == id } }
+        if reference.recordID != nil && record == nil { return }
+        if let record, !store.isCurrentAndAccessible(record) { return }
+        // A recorded screenshot already has a full-size copy on disk. Do not
+        // retain another full raster per item in a long stack.
+        let original = record == nil ? image : nil
+        let drag = { [weak self] () -> NSItemProvider in
+            guard let self else { return NSItemProvider() }
+            if let record { return HistoryDrag.provider(for: record, store: self.store) }
+            let provider = NSItemProvider()
+            provider.suggestedName = "KitPetch"
+            provider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { complete in
+                Task { @MainActor in
+                    if let data = original?.outputPNG() { complete(data, nil) }
+                    else { complete(nil, CocoaError(.fileReadCorruptFile)) }
+                }
+                return nil
+            }
+            return provider
+        }
+        panels.previewOnLeft = prefs.previewOnLeft
+        panels.preview(image, on: target, outcome: outcome, seconds: prefs.previewSeconds,
+                       reference: reference, record: record, replacing: slot,
+                       drag: drag) { [weak self] action in
+            guard let self else { return false }
+            if let record, !self.store.isCurrentAndAccessible(record) {
+                self.panels.closePreview(matching: reference)
+                return false
+            }
+            let stored: Data?
+            if let record, case .image(let png) = self.store.content(record.id) { stored = png }
+            else { stored = nil }
+            guard original != nil || stored != nil else {
+                self.toast("无法读取原图，请重试。", warning: true)
+                return false
+            }
+            if action == .edit, let composition {
+                return self.edit(composition.original, reference: reference, needsOutput: outcome.needsOutput,
+                                 composition: composition)
+            }
+            // A history-backed card already owns a full-resolution PNG.
+            // Only decode it for drawing, never to copy or save it again.
+            switch action {
+            case .compare:
+                guard self.prefs.comparison.enabled, !reference.excluded,
+                      let pixels = original.flatMap(StillFormat.pixels) ?? stored.flatMap(ComparisonPixels.decode)
+                else { return false }
+                self.showComparison(pixels, reference: reference)
+                return true
+            case .copy, .save:
+                guard let png = stored ?? original?.outputPNG() else {
+                    self.toast("无法转换成 PNG，请在编辑器中重试。", warning: true)
+                    return false
+                }
+                if action == .save {
+                    guard self.save(png, record: reference.recordID) else { return false }
+                    self.toast("图片已保存")
+                    return true
+                }
+                var copy = reference
+                return ShotHistory(store: self.store).copy(png: png, reference: &copy,
+                                                           to: self.clipboard, preferences: self.prefs) != nil
+            case .edit, .pin:
+                guard let image = original ?? stored.flatMap({ NSImage(data: $0) }) else {
+                    self.toast("无法读取原图，请重试。", warning: true)
+                    return false
+                }
+                if action == .edit { return self.edit(image, reference: reference, needsOutput: outcome.needsOutput) }
+                self.panels.pin(image, id: reference.pinID)
+                return true
+            }
+        }
+    }
+
+    func edit(_ image: NSImage, reference: ShotReference, needsOutput: Bool = false,
+              composition: WindowComposition? = nil) -> Bool {
+        if let existing = editor {
+            if editorReference?.pinID == reference.pinID { focus(existing); return true }
+            if editorDirty && !confirmDiscard() { return false }
+            existing.close()
+        }
+        if let id = reference.recordID, !store.accessible(id) { return false }
+        let window = mainWindow(title: "KitPetch — 编辑截图", width: 1060, height: 720,
+                                minimum: NSSize(width: 760, height: 440))
+        window.integrateContentWithTitlebar()
+        window.acceptsMouseMovedEvents = true
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        let hadPreview = panels.beginEditing(reference) { [weak self, weak window] record in
+            guard let self, let window, self.editor === window,
+                  self.editorReference?.sessionID == reference.sessionID,
+                  !self.isCapturing, self.presentationDepth == 0 else { return }
+            if let record, !self.store.isCurrentAndAccessible(record) {
+                self.panels.closePreview(matching: reference)
+                return
+            }
+            if NSApp.isHidden { NSApp.unhide(nil) }
+            self.focus(window)
+            // Activation of an accessory app can be deferred by AppKit. Bring
+            // back this window without pinning it over other applications.
+            window.orderFrontRegardless()
+            window.attachedSheet?.makeKeyAndOrderFront(nil)
+        }
+        editorReference = reference
+        editorDirty = needsOutput
+        let host = NSHostingView(rootView: EditorSession(controller: self, store: store, reference: reference,
+                                                         image: composition?.original ?? image, needsOutput: needsOutput,
+                                                         hadPreview: hadPreview, background: composition?.background ?? .none))
+        host.sizingOptions = []
+        window.contentView = host
+        editor = window
+        focus(window)
+        return true
+    }
+
+    private func canCommitImage(_ png: Data, record: UUID?) -> Bool {
+        guard record != nil else { return true }
+        if png.count > HistoryStore.pngLimit {
+            inform("无法更新原图", "编辑结果超过单张历史图片的 64 MiB 上限。请裁剪后再试。")
+            return false
+        }
+        if let limit = HistoryStore.bytes(forMB: prefs.storageLimitMB), png.count > limit {
+            let title = StorageInput.limitTitle(prefs.storageLimitMB)
+            inform("编辑结果超过存储上限", "请在“设置 › 剪贴板 › 本机存储”中点按右上角的“\(title)”调高容量，或裁剪图片后重试。原记录和编辑内容已保留。")
+            return false
+        }
+        return true
+    }
+
+    func submit(_ image: NSImage, _ action: ImageAction, reference: ShotReference, excludeFromHistory: Bool = false,
+                completed: ((NSImage, ShotReference, ShotCopyStatus?) -> Void)? = nil) -> Bool {
+        if let id = reference.recordID, !store.accessible(id) { return false }
+        guard let png = image.outputPNG() else { toast("图片导出失败。", warning: true); return false }
+        // A limited copy does not update history. Let the user choose that
+        // path even if committing the full-size edit would exceed its quota.
+        // An excluded supplement must not replace an existing history entry.
+        let destination = excludeFromHistory ? ShotReference(id: nil, excluded: true) : reference
+        if action != .save && !canCommitImage(png, record: destination.recordID) { return false }
+        switch action {
+        case .copy: guard clipboard.write(.image(png)) else { return false }
+        case .save: guard save(png, record: reference.recordID, commitsEdit: !excludeFromHistory) else { return false }
+        case .pin: panels.pin(image, id: destination.pinID)
+        }
+        panels.closePreview(matching: reference)
+        let updated = ShotHistory(store: store).commit(destination, png: png, copied: action == .copy,
+                                                       recording: prefs.recording)
+        panels.updatePins(id: destination.pinID, image: image)
+        if let old = destination.recordID, updated == nil {
+            store.delete(old)
+            let remains = store.records.contains { $0.id == old }
+            inform("已输出图片，但历史更新失败", remains ?
+                   "本机历史可能仍包含原图。请检查磁盘空间，并手动删除原记录。" :
+                   "已移除对应的旧记录。请检查本机存储空间。")
+        } else if action == .save {
+            toast("图片已保存")
+        }
+        editorDirty = false
+        editor?.close()
+        if action != .pin {
+            var result = destination
+            result.recordID = updated
+            let status = action == .copy
+                ? ShotCopyStatus(recordID: updated, excluded: result.excluded, preferences: prefs) : nil
+            completed?(image, result, status)
+        }
+        return true
+    }
+
+    private var fileName: String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH.mm.ss.SSS"
+        return prefs.stillFormat.filename("KitPetch " + format.string(from: Date()))
+    }
+
+    private func autoSave(_ png: Data) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: prefs.directory, withIntermediateDirectories: true)
+            let format = prefs.stillFormat
+            let encoded = format.encoded(fromPNG: png)
+            let fallback = encoded == nil
+            let name = fallback ? StillFormat.png.filename(fileName) : fileName
+            let url = prefs.directory.appendingPathComponent(name)
+            try (encoded ?? png).write(to: url, options: .withoutOverwriting)
+            if fallback {
+                toast("无法编码为 \(format.title)，已改存为无损 PNG。", warning: true)
+            }
+            return true
+        } catch {
+            toast("未能自动保存，请检查截图目录或磁盘空间。", warning: true)
+            return false
+        }
+    }
+
+    /// True means the caller can consume its preview or commit the editor.
+    /// A copy-only export owns its own feedback and leaves both in place.
+    func save(_ png: Data, record: UUID?, commitsEdit: Bool = false) -> Bool {
+        let source = record.flatMap { id in store.records.first { $0.id == id } }
+        let dialog = NSSavePanel()
+        dialog.title = "保存图片"
+        dialog.canCreateDirectories = true
+        dialog.allowsOtherFileTypes = false
+        dialog.isExtensionHidden = false
+        dialog.nameFieldStringValue = fileName
+        let picker = StillFormatPicker(panel: dialog, format: prefs.stillFormat)
+        try? FileManager.default.createDirectory(at: prefs.directory, withIntermediateDirectories: true)
+        dialog.directoryURL = prefs.directory
+        guard runModal({ dialog.runModal() }) == .OK, let url = dialog.url else { return false }
+        if record != nil && source.map(store.isCurrentAndAccessible) != true {
+            inform("未保存", "这条历史记录已变更、过期或被删除。")
+            return false
+        }
+        guard picker.format.matches(url.pathExtension) else {
+            inform("未保存", "文件扩展名与所选格式不符，请重新选择文件名。")
+            return false
+        }
+        do {
+            if let maximum = try picker.maximumBytes {
+                exportCopy(png, source: source, to: url, options: StillExport(format: picker.format, maximumBytes: maximum))
+                return false
+            }
+        } catch {
+            inform("未保存", error.localizedDescription)
+            return false
+        }
+        if commitsEdit && !canCommitImage(png, record: record) { return false }
+        guard let data = picker.format.encoded(fromPNG: png) else {
+            inform("无法导出 \(picker.format.title)", "系统编码器不支持这张图片，请改用无损 PNG。")
+            return false
+        }
+        do {
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            inform("未能保存图片", "请检查所选位置的写入权限和磁盘空间。")
+            return false
+        }
+    }
+
+    private func exportCopy(_ png: Data, source: ClipRecord?, to url: URL, options: StillExport) {
+        guard pendingStillExports == 0 else { toast("正在生成图片副本，请稍后再试。"); return }
+        guard !FileManager.default.fileExists(atPath: url.path) else {
+            inform("未保存副本", StillExportError.wouldOverwrite.localizedDescription)
+            return
+        }
+        pendingStillExports += 1
+        toast("正在生成图片副本…")
+        Task {
+            defer { pendingStillExports -= 1 }
+            do {
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try options.format.encoded(fromPNG: png, maximumBytes: options.maximumBytes)
+                }.value
+                if let source, !store.isCurrentAndAccessible(source) {
+                    inform("未保存副本", "这条历史记录已变更、过期或被删除。")
+                    return
+                }
+                try await Task.detached(priority: .userInitiated) { try options.writeCopy(data, to: url) }.value
+                toast("已保存图片副本 · \(StillExportLimit.label(data.count))", reveal: url)
+            } catch {
+                inform("未保存副本", error.localizedDescription)
+            }
+        }
+    }
+}
+
+private struct EditorSession: View {
+    @ObservedObject var controller: AppController
+    @ObservedObject var store: HistoryStore
+    let reference: ShotReference
+    let image: NSImage
+    let needsOutput: Bool
+    let hadPreview: Bool
+    let background: ShotBackground
+    @State private var containsExcludedSource = false
+
+    private var isCurrent: Bool {
+        controller.editor != nil && controller.editorReference?.sessionID == reference.sessionID
+    }
+
+    private var canExport: Bool {
+        isCurrent && (reference.recordID.map(store.accessible) ?? true)
+    }
+
+    private func submit(_ edited: NSImage, _ action: ImageAction) -> Bool {
+        guard canExport else { return false }
+        let screen = controller.editor?.screen ?? controller.screen
+        let slot = controller.panels.previewSlot(matching: reference)
+        return controller.submit(edited, action, reference: reference,
+                                 excludeFromHistory: containsExcludedSource) { image, result, status in
+            // Respect an explicit Option-close of the entire stack during editing.
+            guard controller.prefs.showPreview, !hadPreview || slot != nil else { return }
+            let outcome = CaptureOutcome(copyStatus: status, saved: action == .save)
+            controller.presentShot(image, reference: result, outcome: outcome, on: screen, replacing: slot)
+        }
+    }
+
+    var body: some View {
+        let unavailable = reference.recordID.map { !store.accessible($0) } ?? false
+        ZStack {
+            ImageEditorView(image: image,
+                            output: submit,
+                            cancel: { if isCurrent { controller.editor?.performClose(nil) } },
+                            copyOnly: { edited in
+                                guard canExport, let png = edited.outputPNG() else { return false }
+                                // Copying a work in progress does not commit, close or duplicate history.
+                                return controller.clipboard.write(.image(png))
+                            },
+                            canExport: { canExport },
+                            onDirty: { dirty in
+                                // Undoing all edits still leaves a never-copied screenshot to protect.
+                                guard isCurrent else { return }
+                                controller.editorDirty = needsOutput || dirty
+                            }, background: background,
+                            recapture: { mode, finish in
+                                guard canExport else { return }
+                                controller.captureForEditor(mode, reference: reference) { result, excluded in
+                                    if result != nil && excluded { containsExcludedSource = true }
+                                    finish(result)
+                                }
+                            },
+                            copyColor: { hex in
+                                canExport && controller.copySampledColor(hex, reference: reference,
+                                                                         containsExcludedSource: containsExcludedSource)
+                            })
+                .opacity(unavailable ? 0 : 1)
+                .accessibilityHidden(unavailable)
+                .disabled(unavailable)
+                .allowsHitTesting(!unavailable)
+            if unavailable {
+                KP.background
+                VStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle").font(.largeTitle)
+                    Text("原图已过期或被删除，无法继续编辑。")
+                    Button("关闭编辑器") { if isCurrent { controller.editor?.performClose(nil) } }
+                }
+            }
+        }
+        .ignoresSafeArea(.container, edges: .top)
+    }
+}

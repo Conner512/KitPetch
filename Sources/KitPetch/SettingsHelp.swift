@@ -1,0 +1,91 @@
+import SwiftUI
+
+/// The menu and title bar share a single help panel, centered on Settings.
+struct SettingsHelp: View {
+    @ObservedObject var keys: HotKeys
+    let dismiss: () -> Void
+    @FocusState private var focused: Bool
+    @ViewState var tips = false
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.20).contentShape(Rectangle()).onTapGesture(perform: dismiss)
+            VStack(alignment: .leading, spacing: 15) {
+                HStack(spacing: 12) {
+                    Text("使用帮助").font(.system(size: 20, weight: .bold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Picker("帮助内容", selection: $tips) {
+                        Text("快捷键").tag(false)
+                        Text("操作提示").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 190)
+                    Button(action: dismiss) {
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                            .frame(width: 24, height: 24)
+                            .background(.primary.opacity(0.07), in: Circle())
+                    }.buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityLabel("关闭帮助")
+                }
+                ScrollView {
+                    if tips {
+                        VStack(alignment: .leading, spacing: 14) {
+                            tip("截图与滚动", "按数字 1–6 选择工具。框选后可手动或自动滚动。衔接暂停时，稍向上滚动再重试，或切为手动。按 Esc 取消。")
+                            tip("窗口截图", "在「截图与录制」选择壁纸、渐变、自选图片或透明背景。壁纸跟随窗口截图所在屏幕，无法读取时保留原始窗口截图。按住 ⇧ 点击窗口可临时去掉背景、留白和阴影。")
+                            tip("截图编辑", "选择文字工具后直接在图上输入，双击文字可继续编辑。用「添加图片」插入新截图或本地图片，也可粘贴图片、拼接多张截图，在「背景」中调整外观。")
+                            tip("屏幕取字", "按 \(keys.label(.screenText)) 拖框取字。成功后只复制文字，按 Esc 取消。剪贴板图片下的识别文字需手动复制或粘贴。")
+                            tip("灵动岛", "点按回到上次使用的功能，点右上角的托盘或音符按钮切换。拖入文件可展开托盘。截图和录制时默认保持收起，可在「灵动岛」设置中改为隐藏。")
+                            tip("播放来源", "默认跟随系统当前播放。仅连接 iPhone 镜像不会显示播放卡片。系统确认播放但未提供标题时，其他播放器可显示应用名。选择「仅 Apple Music」后，只显示和控制「音乐」。点按封面或标题可重新同步。")
+                            tip("音乐授权", "进入「设置 › 灵动岛」，开启播放控制。若「音乐」未运行，可点「打开音乐…」。按系统提示允许控制「音乐」后，会立即同步当前曲目和封面。")
+                            tip("截图对照", "在「截图与录制」开启后，点截图浮窗的对照按钮，选择一张旧图。内容对齐后拖动分界线，无法可靠对齐时可并排查看。对照缓存和剪贴板分别管理。")
+                            tip("文字收藏", "在剪贴板中收藏并命名常用文字。打开收藏后按名称或内容搜索，清空普通历史时保留收藏。")
+                            tip("预览与标注", "移入浮窗可编辑、保存或贴图。点张数切换预览，按住 ⌥ 点关闭可全部收起。编辑时按 ⌘1 查看实际像素，点虚化的浮窗回到编辑器。")
+                            tip("录制与剪辑", "点预览播放或暂停，点铅笔编辑。用「裁画面」调整画面和尺寸，按 I 和 O 设定起点与终点。MP4、MOV 在「视频」中，GIF 在「文件」中。")
+                            tip("剪贴板", "方向键选择，空格预览，回车或双击按设置粘贴或复制。⌘C 仅复制。文件和视频可用 ⌘R 在访达中显示。")
+                            tip("保存与隐私", "清理历史会删除未另存的录制副本，请及时保存。截图后需要遮盖敏感信息时，请先关闭自动复制和自动保存。")
+                        }.padding(.trailing, 10)
+                    } else {
+                        KPGroup {
+                            ForEach([ShortcutAction.allInOne, .area, .window, .screen, .screenText, .history, .plainText], id: \.self) { action in
+                                if action != .allInOne { KPDivider() }
+                                HStack(spacing: 10) {
+                                    Image(systemName: action.icon).frame(width: 18).foregroundStyle(KP.muted)
+                                    Text(action.title)
+                                    Spacer()
+                                    if keys.failures.contains(action) {
+                                        Text("未启用").foregroundStyle(KP.muted)
+                                    } else {
+                                        KPKeyCap(keys.label(action))
+                                    }
+                                }.frame(height: 40)
+                            }
+                        }
+                    }
+                }
+                .id(tips)
+                .frame(height: 248)
+                HStack {
+                    Text(tips ? "按 Esc 关闭帮助" : "在「快捷键」中修改组合键。")
+                        .font(SettingsStyle.note).foregroundStyle(KP.muted)
+                    Spacer()
+                    Button("知道了", action: dismiss).keyboardShortcut(.defaultAction)
+                        .buttonStyle(KPPrimaryButtonStyle()).focused($focused)
+                }
+            }
+            .padding(22).frame(width: 504)
+            .background(KP.background, in: RoundedRectangle(cornerRadius: 24))
+            .overlay(RoundedRectangle(cornerRadius: 24)
+                .strokeBorder(KP.line, lineWidth: 0.6).allowsHitTesting(false))
+            .compositingGroup().shadow(color: .black.opacity(0.16), radius: 24, y: 9)
+            .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
+            .onAppear { focused = true }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+
+    private func tip(_ name: String, _ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(SettingsStyle.section).accessibilityAddTraits(.isHeader)
+            Text(message).font(SettingsStyle.note).foregroundStyle(KP.muted)
+                .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}

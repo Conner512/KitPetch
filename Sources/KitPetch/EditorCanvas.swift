@@ -1,0 +1,438 @@
+import SwiftUI
+
+enum EditorMaskMode: String, CaseIterable {
+    case solid = "不透明遮盖", mosaic = "马赛克", blur = "模糊"
+
+    init?(kind: EditorMark.Kind) {
+        switch kind {
+        case .solid: self = .solid
+        case .mosaic: self = .mosaic
+        case .blur: self = .blur
+        default: return nil
+        }
+    }
+}
+
+struct EditorBrush {
+    var tool: EditorTool = .rect
+    var ink: EditorInk = .red
+    var coverInk: EditorInk = .black
+    var width: CGFloat = 3
+    var fontSize: CGFloat = 22
+    var textBorder = false
+    var maskMode: EditorMaskMode = .solid
+    var block: CGFloat = 14
+    var blurRadius: CGFloat = 9
+    var numberSize: CGFloat = 28
+
+    func mark(at point: CGPoint, scale: CGFloat, number: Int = 1) -> EditorMark? {
+        let kind: EditorMark.Kind
+        let color = tool == .mask ? coverInk : ink
+        var value = width
+        switch tool {
+        case .arrow: kind = .arrow
+        case .rect: kind = .rect
+        case .filledRect: kind = .filledRect
+        case .ellipse: kind = .ellipse
+        case .line: kind = .line
+        case .pen: kind = .pen([])
+        case .number:
+            kind = .number(number)
+            value = numberSize
+        case .mask:
+            switch maskMode {
+            case .solid: kind = .solid; value = 1
+            case .mosaic: kind = .mosaic; value = block
+            case .blur: kind = .blur; value = blurRadius
+            }
+        case .text:
+            kind = .text("")
+            value = fontSize
+        case .select, .crop: return nil
+        }
+        return EditorMark(kind: kind, a: point, b: point, ink: color, weight: value * scale,
+                          textBorder: tool == .text && textBorder)
+    }
+}
+
+struct EditorCanvas: NSViewRepresentable {
+    @Binding var document: EditorDocument
+    @Binding var selected: UUID?
+    var brush: EditorBrush
+    var zoom: Binding<CGFloat?> = .constant(nil)
+    var fit: CGFloat = 1
+    var displayScale: CGFloat = 1
+    var textDraft: Binding<EditorMark?> = .constant(nil)
+    var finishText: (Bool) -> Void = { _ in }
+    var colorPicking: Binding<Bool> = .constant(false)
+    var didPickColor: (String?) -> Void = { _ in }
+    let editText: (EditorMark) -> Void
+
+    func makeNSView(context: Context) -> EditorViewport {
+        EditorViewport(frame: .zero)
+    }
+
+    func updateNSView(_ view: EditorViewport, context: Context) {
+        view.update(self)
+    }
+
+    static func dismantleNSView(_ nsView: EditorViewport, coordinator: ()) {
+        nsView.surface.stage = nil
+        nsView.surface.syncInlineText()
+        nsView.surface.syncColorPicking()
+    }
+}
+
+final class EditorSurface: NSView {
+    var stage: EditorCanvas?
+    var inlineText: EditorInlineText?
+    var colorTracking: NSTrackingArea?
+    let colorSampler = EditorColorSampler()
+    let colorLoupe = EditorColorLoupe()
+    private var start: CGPoint?
+    var isDraggingMark: Bool { start != nil }
+    private var current: CGPoint?
+    private var moving: EditorMark?
+    private var handle: Int?
+    private var penSamples: [CGPoint] = []
+
+    override var acceptsFirstResponder: Bool { true }
+
+    private var pointerTracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard pointerTracking == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseMoved, .inVisibleRect, .activeInKeyWindow],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        pointerTracking = area
+    }
+
+    // AppKit coordinates for the editable pixels inside the decorative frame.
+    var contentFrame: CGRect {
+        guard let plan = stage?.document.layout, plan.size.width > 0, plan.size.height > 0 else { return bounds }
+        return plan.content.applying(CGAffineTransform(scaleX: bounds.width / plan.size.width,
+                                                     y: bounds.height / plan.size.height))
+    }
+
+    private func location(_ p: CGPoint, in crop: CGRect, frame: CGRect) -> CGPoint {
+        return CGPoint(x: crop.minX + crop.width * min(1, max(0, (p.x - frame.minX) / max(0.001, frame.width))),
+                       y: crop.minY + crop.height * min(1, max(0, (p.y - frame.minY) / max(0.001, frame.height))))
+    }
+
+    // Resolve hover and mouse-down identically. Blank areas inside hollow
+    // shapes remain available for new annotations even when a mark is selected.
+    private func target(at point: CGPoint, stage: EditorCanvas,
+                        modifiers: NSEvent.ModifierFlags) -> (mark: EditorMark, handle: Int?)? {
+        guard stage.brush.tool != .crop, !stage.colorPicking.wrappedValue,
+              stage.textDraft.wrappedValue == nil else { return nil }
+        // Allow drawing on top of an existing filled object without moving it.
+        if stage.brush.tool != .select, modifiers.contains(.option) { return nil }
+        let frame = contentFrame
+        guard !frame.isEmpty, frame.insetBy(dx: -11, dy: -11).contains(point) else { return nil }
+        let state = stage.document.state
+        let selected = stage.selected
+        let active = state.marks.first { $0.id == selected }
+        let selection = active.map { EditorSelection($0, crop: state.crop, frame: frame, canvas: bounds) }
+        if let active, let handle = selection?.handle(at: point) { return (active, handle) }
+
+        let pixel = location(point, in: state.crop, frame: frame)
+        let tolerance = 5 * state.crop.width / frame.width
+        for mark in state.layers.reversed() {
+            if mark.id == selected, selection?.onOutline(point) == true { return (mark, nil) }
+            guard frame.contains(point) else { continue }
+            // Inserted images are also drawing surfaces. In a drawing tool,
+            // grab an unselected image by its edge to leave the middle usable.
+            if mark.photo != nil, mark.id != selected, stage.brush.tool != .select,
+               mark.bounds.insetBy(dx: tolerance, dy: tolerance).contains(pixel) { continue }
+            if mark.contains(pixel, tolerance: tolerance) { return (mark, nil) }
+        }
+        return nil
+    }
+
+    func cursor(at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) -> NSCursor {
+        guard let stage else { return .arrow }
+        if stage.colorPicking.wrappedValue { return contentFrame.contains(point) ? .crosshair : .arrow }
+        if stage.textDraft.wrappedValue != nil { return inlineText?.frame.contains(point) == true ? .iBeam : .arrow }
+        if let moving {
+            guard let handle else { return .closedHand }
+            return EditorSelection(moving, crop: stage.document.state.crop, frame: contentFrame, canvas: bounds)
+                .cursor(for: handle)
+        }
+        if start == nil, let target = target(at: point, stage: stage, modifiers: modifiers) {
+            guard let handle = target.handle else { return .openHand }
+            return EditorSelection(target.mark, crop: stage.document.state.crop, frame: contentFrame, canvas: bounds)
+                .cursor(for: handle)
+        }
+        guard contentFrame.contains(point) else { return .arrow }
+        switch stage.brush.tool {
+        case .select: return .arrow
+        case .text: return .iBeam
+        default: return .crosshair
+        }
+    }
+
+    func refreshCursor(at windowPoint: CGPoint? = nil) {
+        guard let window, window.isKeyWindow else { return }
+        let point = convert(windowPoint ?? window.mouseLocationOutsideOfEventStream, from: nil)
+        guard isDraggingMark || visibleRect.contains(point) else { return }
+        cursor(at: point, modifiers: NSEvent.modifierFlags).set()
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        refreshCursor()
+        super.flagsChanged(with: event)
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        refreshCursor(at: event.locationInWindow)
+    }
+
+    private func pending(_ stage: EditorCanvas) -> EditorMark? {
+        guard let start, let current else { return nil }
+        if var next = moving {
+            let dx = (current.x - start.x).rounded()
+            let dy = (current.y - start.y).rounded()
+            if let photo = next.photo {
+                let crop = stage.document.state.crop
+                let box = next.bounds
+                if let handle {
+                    next.setFrame(photo.resized(from: box, handle: handle, delta: CGPoint(x: dx, y: dy), in: crop))
+                } else {
+                    next.move(by: CGPoint(x: min(max(dx, crop.minX - box.minX), crop.maxX - box.maxX),
+                                          y: min(max(dy, crop.minY - box.minY), crop.maxY - box.maxY)))
+                }
+                return next
+            }
+            switch handle {
+            case 0: next.a.x += dx; next.a.y += dy
+            case 1: next.b.x += dx; next.b.y += dy
+            case 2: next.a.x += dx; next.b.y += dy
+            case 3: next.b.x += dx; next.a.y += dy
+            default: next.move(by: CGPoint(x: dx, y: dy))
+            }
+            if handle != nil {
+                let size = next.bounds.size
+                if hypot(size.width, size.height) < 1 ||
+                    (next.kind != .arrow && next.kind != .line && min(size.width, size.height) < 1) { return moving }
+            }
+            return next
+        }
+        if stage.brush.tool == .number {
+            let crop = stage.document.state.crop
+            let diameter = min(stage.brush.numberSize * stage.document.scale, crop.width, crop.height)
+            let center = CGPoint(x: min(crop.maxX - diameter / 2, max(crop.minX + diameter / 2, current.x)),
+                                 y: min(crop.maxY - diameter / 2, max(crop.minY + diameter / 2, current.y)))
+            var number = stage.brush.mark(at: center, scale: stage.document.scale,
+                                         number: stage.document.state.nextNumber)
+            number?.weight = diameter
+            return number
+        }
+        guard var mark = stage.brush.mark(at: start, scale: stage.document.scale) else { return nil }
+        if stage.brush.tool == .pen { mark.kind = .pen(penSamples) }
+        mark.b = current
+        return mark
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard colorTracking != nil else { super.mouseEntered(with: event); return }
+        showColorPreview(at: event.locationInWindow)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        refreshCursor(at: event.locationInWindow)
+        if colorTracking != nil { showColorPreview(at: event.locationInWindow) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard colorTracking != nil else { super.mouseExited(with: event); return }
+        colorLoupe.hide()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let stage else { return }
+        if stage.colorPicking.wrappedValue {
+            pickColor(at: event.locationInWindow)
+            return
+        }
+        if stage.textDraft.wrappedValue != nil {
+            finishInlineText(true)
+            return
+        }
+        window?.makeFirstResponder(self)
+        let crop = stage.document.state.crop
+        let hit = convert(event.locationInWindow, from: nil)
+        resetDrag()
+        defer { refreshCursor(at: event.locationInWindow) }
+        let p = location(hit, in: crop, frame: contentFrame)
+        if let target = target(at: hit, stage: stage, modifiers: event.modifierFlags) {
+            stage.selected = target.mark.id
+            if event.clickCount == 2, case .text = target.mark.kind {
+                stage.editText(target.mark)
+                return
+            }
+            moving = target.mark
+            handle = target.handle
+        } else {
+            stage.selected = nil
+            guard contentFrame.contains(hit), stage.brush.tool != .select else { return }
+            if stage.brush.tool == .text, let mark = stage.brush.mark(at: p, scale: stage.document.scale) {
+                stage.editText(mark)
+                return
+            }
+        }
+        start = p
+        current = p
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let stage, start != nil else { return }
+        autoscroll(with: event)
+        let point = convert(event.locationInWindow, from: nil)
+        advance(to: location(point, in: stage.document.state.crop, frame: contentFrame), tool: stage.brush.tool)
+        refreshCursor(at: event.locationInWindow)
+        needsDisplay = true
+    }
+
+    private func advance(to point: CGPoint, tool: EditorTool) {
+        if moving == nil, tool == .pen, let previous = current, previous != (penSamples.last ?? start), previous != point {
+            penSamples.append(previous)
+        }
+        current = point
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            resetDrag()
+            if window?.isKeyWindow == true, !visibleRect.contains(convert(event.locationInWindow, from: nil)) {
+                NSCursor.arrow.set()
+            } else {
+                refreshCursor(at: event.locationInWindow)
+            }
+        }
+        guard let stage, let start else { return }
+        let p = location(convert(event.locationInWindow, from: nil), in: stage.document.state.crop, frame: contentFrame)
+        advance(to: p, tool: stage.brush.tool)
+        if let moving {
+            if let mark = pending(stage), mark != moving { stage.document.put(mark) }
+            return
+        }
+        let dx = p.x - start.x
+        let dy = p.y - start.y
+        switch stage.brush.tool {
+        case .crop:
+            guard abs(dx) >= 1, abs(dy) >= 1 else { return }
+            stage.document.crop(to: CGRect(x: start.x, y: start.y, width: dx, height: dy))
+        case .select, .text:
+            break
+        default:
+            guard let mark = pending(stage) else { return }
+            switch mark.kind {
+            case .number, .pen: break // A click places a badge or a round dot.
+            case .arrow, .line: guard hypot(dx, dy) >= 1 else { return }
+            default: guard abs(dx) >= 0.5, abs(dy) >= 0.5 else { return }
+            }
+            stage.document.put(mark)
+            stage.selected = mark.id
+        }
+    }
+
+    func resetDrag() {
+        start = nil
+        moving = nil
+        handle = nil
+        current = nil
+        penSamples.removeAll()
+        needsDisplay = true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard let stage else { return }
+        if stage.colorPicking.wrappedValue, event.keyCode == 53 {
+            stopColorPicking()
+        } else if event.keyCode == 53, start != nil {
+            resetDrag()
+        } else if [51, 117].contains(event.keyCode), let id = stage.selected {
+            resetDrag()
+            stage.document.delete(id: id)
+            stage.selected = nil
+        } else if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "z" {
+            resetDrag()
+            stage.selected = nil
+            if event.modifierFlags.contains(.shift) { stage.document.redo() }
+            else { stage.document.undo() }
+        } else {
+            super.keyDown(with: event)
+        }
+        refreshCursor()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let stage, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        var state = stage.document.state
+        // Existing text is rendered by the live text view until committed.
+        if let draft = stage.textDraft.wrappedValue {
+            state.marks.removeAll { $0.id == draft.id }
+        }
+        let size = stage.document.layout.size
+        let frame = contentFrame
+        let sx = bounds.width / size.width, sy = bounds.height / size.height
+        guard sx > 0, sy > 0 else { return }
+        if let mark = pending(stage) {
+            if let i = state.marks.firstIndex(where: { $0.id == mark.id }) {
+                state.marks[i] = mark
+            } else {
+                state.marks.append(mark)
+            }
+        }
+        ctx.saveGState()
+        ctx.scaleBy(x: sx, y: sy)
+        // Compare in device pixels, not AppKit points. Retina at 100%
+        // already maps each image pixel exactly to a display pixel.
+        let device = ctx.convertToDeviceSpace(CGSize(width: 1, height: 1))
+        ctx.interpolationQuality = min(abs(device.width), abs(device.height)) >= 1 ? .none : .high
+        stage.document.draw(in: ctx, state: state)
+        ctx.restoreGState()
+
+        guard !stage.colorPicking.wrappedValue else { return }
+        func screen(_ rect: CGRect) -> CGRect {
+            CGRect(x: frame.minX + (rect.minX - state.crop.minX) * sx, y: frame.minY + (rect.minY - state.crop.minY) * sy,
+                   width: rect.width * sx, height: rect.height * sy)
+        }
+
+        if stage.brush.tool == .crop, let start, let current {
+            let proposed = CGRect(x: start.x, y: start.y, width: current.x - start.x,
+                                  height: current.y - start.y).standardized.integral
+            let box = screen(proposed)
+            ctx.addRects([bounds, box])
+            ctx.setFillColor(NSColor.black.withAlphaComponent(0.45).cgColor)
+            ctx.fillPath(using: .evenOdd)
+            cropOutline(box, in: ctx)
+            let caption = "\(Int(proposed.width)) × \(Int(proposed.height))" as NSString
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+                .foregroundColor: NSColor.white
+            ]
+            let size = caption.size(withAttributes: attributes)
+            let origin = CGPoint(x: max(6, min(bounds.maxX - size.width - 6, box.minX + 8)),
+                                 y: max(4, min(bounds.maxY - size.height - 4, box.maxY + 8)))
+            NSColor.black.withAlphaComponent(0.8).setFill()
+            NSBezierPath(roundedRect: CGRect(origin: origin, size: size).insetBy(dx: -5, dy: -3),
+                         xRadius: 5, yRadius: 5).fill()
+            caption.draw(at: origin, withAttributes: attributes)
+        } else if stage.brush.tool != .crop, stage.textDraft.wrappedValue == nil,
+                  let mark = state.marks.first(where: { $0.id == stage.selected }) {
+            EditorSelection(mark, crop: state.crop, frame: frame, canvas: bounds).draw(in: ctx)
+        }
+    }
+
+    private func cropOutline(_ box: CGRect, in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.setStrokeColor(NSColor.white.cgColor)
+        ctx.stroke(box, width: 1.5)
+        ctx.setLineDash(phase: 0, lengths: [4, 3])
+        ctx.setStrokeColor(NSColor.black.cgColor)
+        ctx.stroke(box, width: 1)
+        ctx.restoreGState()
+    }
+}
