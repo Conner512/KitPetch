@@ -5,20 +5,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.6.0</title>
-      <sparkle:version>40</sparkle:version>
-      <sparkle:shortVersionString>0.6.0</sparkle:shortVersionString>
+      <title>KitPetch 0.6.1</title>
+      <sparkle:version>41</sparkle:version>
+      <sparkle:shortVersionString>0.6.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[测试版，适用于 Apple 芯片、macOS 14 及以上。本机签名，未经 Apple 公证。
+      <description sparkle:format="plain-text"><![CDATA[截图对照优化
 
-• 选中标注时显示细轮廓和圆形控制点。悬停显示手形，按住即可拖动，无需切换工具。
-• 按住 ⌥ 可在已有标注上继续绘制。文字支持单独设置外框。
-• 每天自动检查更新，在菜单栏用红点提示。点开菜单查看新版，确认后再安装。
+• 减少仅因一行文字、相同栏位或表格样式而推荐无关历史截图的情况。
+• 保留局部截图、不同缩放比例和少量内容变化的匹配。
+• 找不到可靠结果时显示“没找到相似截图”，已有对照缓存可继续使用。
+
+测试版，采用本机签名，未经 Apple 公证。适用于 Apple 芯片和 macOS 14 及以上。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.6.0/KitPetch-0.6.0.dmg" type="application/octet-stream" length="6587819" sparkle:edSignature="ELqpRSxEkM7jHxWMKSdLYxugGiHYkLw0ZvV/TEpBjzqJFmtEf7QLbMo/jbBoqGBMZI2DdXcrCeFLM97Zb9X9Cw=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.6.1/KitPetch-0.6.1.dmg" type="application/octet-stream" length="6590461" sparkle:edSignature="uFD7rw8K7KBnvsz33aKS3fe3VNrNfUJsePTCCebfqpT76kNnYulwOIhzEDAefXzEXTlF98wz7Di0DniKJ/s9Bw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 4ySbpaXZpQC78FYIPNoeTIez3eAu2Nb7l8hHpU727OkvJ+adtDx5b8aNeRzPUqliDpRhbccnEbS/X5hY/7CYAA==
-length: 1522
+edSignature: uQlNnywP6rVYjHFfbzJmk+Il7inRaF02nmxXdsp08XZ0dC7JG68WmCgk51OLVw5nd3dwOV/jOniW64ZS5GlFAQ==
+length: 1511
 -->
