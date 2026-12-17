@@ -15,7 +15,7 @@ struct ComparisonFeatures: Sendable {
     var bounds: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
     var informative: Bool { points.count >= 4 }
 
-    struct Landmark: Sendable {
+    struct Landmark: Sendable, Equatable {
         let x: Float, y: Float, pitch: Float
         let a: UInt64, b: UInt64
     }

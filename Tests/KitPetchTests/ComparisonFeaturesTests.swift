@@ -104,6 +104,37 @@ final class ComparisonFeaturesTests: XCTestCase {
         XCTAssertNil(a.verifiedAlignment(with: b, currentImage: first, oldImage: wrong))
     }
 
+    func testFullFrameResamplingBetweenPyramidLevelsKeepsGenuineResults() throws {
+        let original = try table(900, 610)
+        let old = ComparisonFeatures.extract(original)
+        for factor in [0.625, 1.125, 1.75] {
+            let image = try resample(original, factor: factor)
+            let current = ComparisonFeatures.extract(image)
+            XCTAssertNotNil(current.match(old), "current to history at \(factor)")
+            XCTAssertNotNil(old.match(current), "history to current at \(factor)")
+            let unrelated = try resample(table(900, 610, seed: 55), factor: factor)
+            XCTAssertNil(ComparisonFeatures.extract(unrelated).match(old))
+        }
+    }
+
+    func testSharedTableLayoutAloneDoesNotProduceCandidates() throws {
+        let original = ComparisonFeatures.extract(try table(564, 311))
+        for seed: UInt64 in [111, 135, 327, 437, 1003, 1089] {
+            let other = ComparisonFeatures.extract(try table(564, 311, seed: seed))
+            XCTAssertNil(original.match(other), "seed \(seed)")
+            XCTAssertNil(other.match(original), "reverse seed \(seed)")
+        }
+    }
+
+    func testTinyIdenticalScreenshotIsStillAResultWithoutGuessingAlignment() throws {
+        let tiny = ComparisonFeatures.extract(try table(48, 84))
+        let archived = try XCTUnwrap(ComparisonFeatures(data: tiny.encoded))
+        let match = try XCTUnwrap(tiny.match(archived))
+        XCTAssertNil(match.alignment)
+        let other = ComparisonFeatures.extract(try table(48, 84, seed: 77))
+        XCTAssertNil(tiny.match(other))
+    }
+
     func testBlankAndPeriodicRowsNeverUnlockSlider() throws {
         let empty = try XCTUnwrap(canvas(260, 240).makeImage())
         let blank = ComparisonFeatures.extract(empty)
@@ -111,6 +142,7 @@ final class ComparisonFeaturesTests: XCTestCase {
         XCTAssertNil(blank.match(blank))
         let repeated = try table(800, 640, repeated: true)
         let table = ComparisonFeatures.extract(repeated)
+        XCTAssertNotNil(table.match(table))
         XCTAssertNil(table.verifiedAlignment(with: table, currentImage: repeated, oldImage: repeated))
     }
 
@@ -130,6 +162,7 @@ final class ComparisonFeaturesTests: XCTestCase {
         context.draw(try table(760, 530, seed: 97), in: frame)
         let unrelated = try XCTUnwrap(context.makeImage())
         let sharedHeader = ComparisonFeatures.extract(unrelated)
+        XCTAssertNil(sharedHeader.match(cached))
         XCTAssertNil(sharedHeader.verifiedAlignment(with: cached, currentImage: unrelated, oldImage: base))
     }
 }

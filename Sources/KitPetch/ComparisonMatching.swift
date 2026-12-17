@@ -134,16 +134,97 @@ extension ComparisonFeatures {
         return 1 - Double(difference) / Double(overview.count * 24)
     }
 
-    /// A weak but visually plausible match can be useful side by side. It is
-    /// never sufficient to offer a slider over unverified content.
+    /// Measure only the predicted intersection. A small crop should not have
+    /// to account for every landmark in a much larger desktop or long capture.
+    private func population(in rect: CGRect) -> [CGPoint] {
+        points.compactMap { p in
+            let x = (Double(p.x) - rect.minX) / rect.width
+            let y = (Double(p.y) - rect.minY) / rect.height
+            guard x >= 0, x < 1, y >= 0, y < 1 else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+    }
+
+    /// A hash or a few co-located icons are useful for retrieval only. Check
+    /// how much of the actual content they explain before offering a result.
+    private func sharedContent(_ old: Self, model: Transform, rect: CGRect, inliers: [Pair],
+                               consistentScale: Bool) -> Double? {
+        let source = CGRect(x: rect.minX * model.s + model.x, y: rect.minY * model.s + model.y,
+                            width: rect.width * model.s, height: rect.height * model.s)
+        let a = population(in: rect), b = old.population(in: source)
+        let samples = a.count <= b.count ? a : b
+        guard samples.count >= 4 else { return nil }
+        // Dense documents have enough samples to distinguish individual rows.
+        // Use a coarser grid for small crops to avoid empty cells at low zoom.
+        let side = samples.count >= 192 ? 8 : 4
+        var counts = [Int](repeating: 0, count: side * side)
+        var hits = counts
+        func cell(_ x: Double, _ y: Double) -> Int {
+            Int(y * Double(side)) * side + Int(x * Double(side))
+        }
+        for p in samples { counts[cell(p.x, p.y)] += 1 }
+        var xs = [Double](), ys = [Double]()
+        // Only close matches of the complete 128-bit patches vote for content.
+        for p in inliers where p.distance <= 20 {
+            let x = (p.x - rect.minX) / rect.width, y = (p.y - rect.minY) / rect.height
+            guard x >= 0, x < 1, y >= 0, y < 1 else { continue }
+            hits[cell(x, y)] += 1
+            xs.append(x)
+            ys.append(y)
+        }
+        guard xs.count >= 4 else { return nil }
+        // A single column beside whitespace is meaningful if the matches
+        // explain most of the available details on BOTH sides.
+        let mostlyIdentical = xs.count * 2 >= max(a.count, b.count)
+        guard mostlyIdentical || hits.filter({ $0 > 0 }).count >= 3 else { return nil }
+        // Ignore stray icon matches outside a single shared line or sidebar.
+        let trim = xs.count / 8
+        xs.sort()
+        ys.sort()
+        let last = xs.count - 1 - trim
+        let spread = min(xs[last] - xs[trim], ys[last] - ys[trim])
+        guard mostlyIdentical || spread >= 0.20 else { return nil }
+        // Resampling between pyramid levels can remove many exact corners.
+        // Relax density only for a well supported, full-frame scale change.
+        let resampled = consistentScale && spread >= 0.45 && xs.count >= 12
+
+        // Cap each cell at its sample budget. A high concentration of votes
+        // on a fixed toolbar must not compensate for an unrelated document.
+        var support = 0
+        for i in hits.indices { support += min(4 * hits[i], counts[i]) }
+        let density = Double(support) / Double(samples.count)
+        let minimumDensity = resampled ? 0.08 : (side == 8 ? 0.40 : 0.24)
+        guard density >= minimumDensity else { return nil }
+        // When the middle is populated, a common header AND footer (or two
+        // sidebars) need corroboration between them, not just at the edges.
+        for stride in [1, side] {
+            var inside = 0, agreed = 0
+            let middle = side / 4 ..< 3 * side / 4
+            for i in hits.indices where middle.contains(i / stride % side) {
+                inside += counts[i]
+                agreed += hits[i]
+            }
+            if inside >= 48 && agreed * (resampled ? 80 : 20) < inside { return nil }
+        }
+        return density
+    }
+
     func match(_ old: Self) -> ComparisonMatch? {
         guard informative, old.informative, !Task.isCancelled else { return nil }
-        let global = coarseSimilarity(old)
+        if let match = geometricMatch(old) { return match }
+        // Very small or periodic images may not yield a unique transform.
+        // Only exact agreement of the complete stored descriptors can rescue
+        // them. Do not infer slider alignment from a descriptor alone.
+        guard !Task.isCancelled, width == old.width, height == old.height,
+              overview == old.overview, points == old.points else { return nil }
+        return ComparisonMatch(score: 1, alignment: nil)
+    }
+
+    private func geometricMatch(_ old: Self) -> ComparisonMatch? {
         let pairs = correspondences(to: old)
-        let fallback = global > 0.55 ? ComparisonMatch(score: global * 0.27, alignment: nil) : nil
-        guard let (model, good) = Self.consensus(pairs), good.count >= 4 else { return fallback }
+        guard let (model, good) = Self.consensus(pairs), good.count >= 5 else { return nil }
         let rect = model.overlap(current: bounds, old: old.bounds)
-        guard rect.width >= 28, rect.height >= 28 else { return fallback }
+        guard rect.width >= 28, rect.height >= 28 else { return nil }
         let area = rect.width * rect.height
         let coverage = max(area / (bounds.width * bounds.height),
                            area * model.s * model.s / (old.bounds.width * old.bounds.height))
@@ -159,14 +240,21 @@ extension ComparisonFeatures {
             residuals.append(model.residual(p))
         }
         let spanX = maxX - minX, spanY = maxY - minY
-        guard independent.count >= 4, cells.count >= 3, max(spanX, spanY) > 0.28 else { return fallback }
         let quality = Double(good.count) / Double(pairs.count)
+        guard independent.count >= 5, coverage >= 0.09, quality >= 0.10, !Task.isCancelled else { return nil }
+        let global = coarseSimilarity(old)
+        let consistentScale = abs(model.s - 1) > 0.02 && quality >= 0.5 && global >= 0.96
+            && area >= bounds.width * bounds.height * 0.9
+            && area * model.s * model.s >= old.bounds.width * old.bounds.height * 0.9
+        guard let support = sharedContent(old, model: model, rect: rect, inliers: good,
+                                          consistentScale: consistentScale) else { return nil }
         let evidence = min(1, Double(independent.count) / 30)
         let spread = min(1, Double(cells.count) / 10)
-        let score = 0.24 * evidence + 0.24 * quality + 0.18 * spread + 0.20 * coverage + 0.14 * global
+        let score = 0.20 * evidence + 0.20 * quality + 0.15 * spread + 0.15 * coverage
+            + 0.20 * support + 0.10 * global
         let candidate = ComparisonMatch(score: score * 0.7, alignment: nil)
         guard independent.count >= 8, cells.count >= 4, spanX >= 0.45, spanY >= 0.45,
-              quality >= 0.13, coverage >= 0.09, !Task.isCancelled else { return candidate }
+              quality >= 0.13, !Task.isCancelled else { return candidate }
         residuals.sort()
         guard residuals[residuals.count / 2] < 1.55, residuals[residuals.count * 9 / 10] < 4.5 else { return candidate }
         // Reject two competing scroll motions and repeated-table aliases.
