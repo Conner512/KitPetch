@@ -235,11 +235,12 @@ struct ShotReference {
     var recordID: UUID?
     let sessionID: UUID
     let capturedAt = Date()
-    let excluded: Bool
+    let restriction: ShotRestriction?
+    var excluded: Bool { restriction != nil }
     var pinID: UUID { recordID ?? sessionID }
-    init(id: UUID?, excluded: Bool = false) {
+    init(id: UUID?, excluded: Bool = false, restriction: ShotRestriction? = nil) {
         self.recordID = id
-        self.excluded = excluded
+        self.restriction = restriction ?? (excluded ? ShotRestriction(.unknown) : nil)
         self.sessionID = UUID()
     }
 }

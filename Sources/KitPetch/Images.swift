@@ -41,63 +41,57 @@ extension AppController {
 
     func capture(_ mode: CaptureMode) {
         let source = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        let excluded = [source, Bundle.main.bundleIdentifier].compactMap { $0 }.contains { id in
-            prefs.excluded.contains { $0.caseInsensitiveCompare(id) == .orderedSame }
-        }
+        let excluded = prefs.excluded
         closeHistory(animated: false)
         toastPanel?.orderOut(nil)
         guard ensureCaptureAccess() else { return }
         isCapturing = true
         panels.suspendForCapture()
-        captureService.capture(mode, windowStyle: prefs.windowCaptureStyle) { [weak self] result, target, error in
+        captureService.capture(mode, windowStyle: prefs.windowCaptureStyle, excluding: excluded) { [weak self] result, target, error in
             guard let self else { return }
             self.isCapturing = false
             self.panels.finishCapture()
             if let error { self.toast(error, warning: true) }
             guard let result else { return }
-            let windowExcluded = self.captureService.capturedBundleIDs.contains { owner in
-                self.prefs.excluded.contains { $0.caseInsensitiveCompare(owner) == .orderedSame }
-            }
-            self.receive(result, on: target, excluded: excluded || windowExcluded,
-                         composition: self.captureService.windowComposition,
-                         source: self.captureService.selectedWindowBundleID ?? source)
+            let privacy = self.captureService.privacy
+            let restriction = privacy.restriction(excluding: excluded.union(self.prefs.excluded))
+            self.receive(result, on: target, restriction: restriction, composition: self.captureService.windowComposition,
+                         source: privacy.source(preferred: source))
         }
     }
 
     /// A supplemental capture is delivered only to the requesting editor.
     /// It never goes through preview, automatic copy, history or auto-save.
     func captureForEditor(_ mode: CaptureMode, reference: ShotReference,
-                          completion: @escaping (NSImage?, Bool) -> Void) {
+                          completion: @escaping (NSImage?, ShotRestriction?) -> Void) {
         guard let window = editor, editorReference?.sessionID == reference.sessionID,
               !isCapturing, window.attachedSheet == nil, presentationDepth == 0,
-              mode != .screenText, ensureCaptureAccess() else { completion(nil, false); return }
+              mode != .screenText, ensureCaptureAccess() else { completion(nil, nil); return }
         closeHistory(animated: false)
         toastPanel?.orderOut(nil)
         isCapturing = true
         panels.suspendForCapture()
         window.orderOut(nil)
-        captureService.capture(mode) { [weak self, weak window] image, _, error in
+        let excluded = prefs.excluded
+        captureService.capture(mode, excluding: excluded) { [weak self, weak window] image, _, error in
             guard let self else { return }
             self.isCapturing = false
             self.panels.finishCapture()
             guard let window, window === self.editor, self.editorReference?.sessionID == reference.sessionID else { return }
-            let sources = self.captureService.capturedBundleIDs.union(
-                [Bundle.main.bundleIdentifier, NSWorkspace.shared.frontmostApplication?.bundleIdentifier].compactMap { $0 })
-            let excluded = sources.contains { source in
-                self.prefs.excluded.contains { $0.caseInsensitiveCompare(source) == .orderedSame }
-            }
+            var restriction = self.captureService.privacy.restriction(excluding: excluded.union(self.prefs.excluded))
+            restriction?.supplement = true
             self.focus(window)
             if let error { self.toast(error, warning: true) }
-            guard reference.recordID.map(self.store.accessible) ?? true else { completion(nil, false); return }
-            completion(image, excluded)
+            guard reference.recordID.map(self.store.accessible) ?? true else { completion(nil, nil); return }
+            completion(image, restriction)
         }
     }
 
-    func receive(_ image: NSImage, on target: NSScreen?, excluded: Bool, composition: WindowComposition? = nil,
+    func receive(_ image: NSImage, on target: NSScreen?, restriction: ShotRestriction?, composition: WindowComposition? = nil,
                  source: String? = nil) {
         var copyStatus: ShotCopyStatus?
         var saved = false
-        var reference = ShotReference(id: nil, excluded: excluded)
+        var reference = ShotReference(id: nil, restriction: restriction)
         var encoded: Data?
         if prefs.autoCopy || prefs.autoSave {
             if let png = image.outputPNG() {
@@ -109,7 +103,7 @@ extension AppController {
                 if prefs.autoSave { saved = autoSave(png) }
             } else { toast("无法转换成 PNG，请在编辑器中重试。", warning: true) }
         }
-        if prefs.comparison.enabled && !excluded {
+        if prefs.comparison.enabled && !reference.excluded {
             comparisons.enqueue(image, reference: reference, source: source, png: encoded)
         }
         let outcome = CaptureOutcome(copyStatus: copyStatus, copyFailed: prefs.autoCopy && copyStatus == nil, saved: saved)
@@ -257,18 +251,18 @@ extension AppController {
         return true
     }
 
-    func submit(_ image: NSImage, _ action: ImageAction, reference: ShotReference, excludeFromHistory: Bool = false,
+    func submit(_ image: NSImage, _ action: ImageAction, reference: ShotReference, supplement: ShotRestriction? = nil,
                 completed: ((NSImage, ShotReference, ShotCopyStatus?) -> Void)? = nil) -> Bool {
         if let id = reference.recordID, !store.accessible(id) { return false }
         guard let png = image.outputPNG() else { toast("图片导出失败。", warning: true); return false }
         // A limited copy does not update history. Let the user choose that
         // path even if committing the full-size edit would exceed its quota.
         // An excluded supplement must not replace an existing history entry.
-        let destination = excludeFromHistory ? ShotReference(id: nil, excluded: true) : reference
+        let destination = supplement.map { ShotReference(id: nil, restriction: $0) } ?? reference
         if action != .save && !canCommitImage(png, record: destination.recordID) { return false }
         switch action {
         case .copy: guard clipboard.write(.image(png)) else { return false }
-        case .save: guard save(png, record: reference.recordID, commitsEdit: !excludeFromHistory) else { return false }
+        case .save: guard save(png, record: reference.recordID, commitsEdit: supplement == nil) else { return false }
         case .pin: panels.pin(image, id: destination.pinID)
         }
         panels.closePreview(matching: reference)
@@ -402,7 +396,7 @@ private struct EditorSession: View {
     let needsOutput: Bool
     let hadPreview: Bool
     let background: ShotBackground
-    @State private var containsExcludedSource = false
+    @State private var supplement: ShotRestriction?
 
     private var isCurrent: Bool {
         controller.editor != nil && controller.editorReference?.sessionID == reference.sessionID
@@ -417,7 +411,7 @@ private struct EditorSession: View {
         let screen = controller.editor?.screen ?? controller.screen
         let slot = controller.panels.previewSlot(matching: reference)
         return controller.submit(edited, action, reference: reference,
-                                 excludeFromHistory: containsExcludedSource) { image, result, status in
+                                 supplement: supplement) { image, result, status in
             // Respect an explicit Option-close of the entire stack during editing.
             guard controller.prefs.showPreview, !hadPreview || slot != nil else { return }
             let outcome = CaptureOutcome(copyStatus: status, saved: action == .save)
@@ -444,14 +438,14 @@ private struct EditorSession: View {
                             }, background: background,
                             recapture: { mode, finish in
                                 guard canExport else { return }
-                                controller.captureForEditor(mode, reference: reference) { result, excluded in
-                                    if result != nil && excluded { containsExcludedSource = true }
+                                controller.captureForEditor(mode, reference: reference) { result, restriction in
+                                    if result != nil, let restriction { supplement = restriction }
                                     finish(result)
                                 }
                             },
                             copyColor: { hex in
                                 canExport && controller.copySampledColor(hex, reference: reference,
-                                                                         containsExcludedSource: containsExcludedSource)
+                                                                         containsExcludedSource: supplement != nil)
                             })
                 .opacity(unavailable ? 0 : 1)
                 .accessibilityHidden(unavailable)

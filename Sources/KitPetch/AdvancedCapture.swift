@@ -33,6 +33,7 @@ final class AdvancedCapture {
     private weak var permissionWindow: NSWindow?
     private var scratch: RecordingScratch?
     private var recordingExcluded = false
+    private let exclusions: Set<String>
     private let originalSource = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     private var observers = Set<AnyCancellable>()
     private var clock: Timer?
@@ -52,6 +53,7 @@ final class AdvancedCapture {
 
     init(owner: AppController, tool: CaptureTool) {
         self.owner = owner
+        exclusions = owner.prefs.excluded
         state = CaptureProgress(tool: tool, video: owner.prefs.videoFormat)
     }
 
@@ -59,7 +61,7 @@ final class AdvancedCapture {
         Task { [weak self] in
             guard let self, current, state.phase == .selecting else { return }
             do {
-                guard let result = try await picker.choose(state: state, hud: hud) else { close(); return }
+                guard let result = try await picker.choose(state: state, hud: hud, exclusions: exclusions) else { close(); return }
                 guard current else { return }
                 region = result
                 // The HUD is already visible. Watch for display changes even
@@ -152,7 +154,7 @@ final class AdvancedCapture {
         state.manualScroll = { [weak scroll] in scroll?.recover(.manual) }
         state.hint = automatic ? "正在准备自动滚动…" : "正在准备首屏…"
         scrollPreview.present(region)
-        scroll.start(region: region, automatic: automatic, progress: { [weak self] height, frames, hint, preview, blocked in
+        scroll.start(region: region, automatic: automatic, exclusions: exclusions, progress: { [weak self] height, frames, hint, preview, blocked in
             guard let self, current, state.phase == .running else { return }
             state.hint = hint
             state.scrollBlocked = blocked
@@ -163,14 +165,16 @@ final class AdvancedCapture {
             }
         }, completion: { [weak self] image, message in
             guard let self, current, let controller = self.owner else { return }
-            let sources = region.capturedBundleIDs.union(
-                [originalSource, scroll.sourceBundleID, Bundle.main.bundleIdentifier].compactMap { $0 })
-            let excluded = sources.contains { source in
-                controller.prefs.excluded.contains { $0.caseInsensitiveCompare(source) == .orderedSame }
+            var privacy = CapturePrivacy(owners: region.capturedBundleIDs)
+            if let check = region.occlusionCheck {
+                privacy.record(check.result, for: check.candidates)
             }
+            let target = scroll.sourceBundleID
+            let restriction = privacy.restriction(excluding: exclusions.union(controller.prefs.excluded),
+                                                  scrollTarget: target, unverifiedScrollApps: scroll.unverifiedApps)
             close()
             if let image {
-                controller.receive(image, on: region.screen, excluded: excluded, source: scroll.sourceBundleID ?? originalSource)
+                controller.receive(image, on: region.screen, restriction: restriction, source: target)
             }
             if let message { controller.toast(message, warning: true) }
         })

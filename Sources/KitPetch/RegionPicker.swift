@@ -15,6 +15,7 @@ struct CaptureRegion {
     let action: RegionAction
     let recordingToolbar: RecordingToolbar?
     let capturedBundleIDs: Set<String>
+    let occlusionCheck: OcclusionCheck?
 
     var screenRect: CGRect { rect.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY) }
 }
@@ -114,11 +115,13 @@ final class RegionPicker: NSObject {
     private var pending: CheckedContinuation<CaptureRegion?, Error>?
     private var request: Task<Void, Never>?
     private var session: UUID?
+    private var exclusions = Set<String>()
 
-    func choose(state: CaptureProgress, hud: CaptureHUD) async throws -> CaptureRegion? {
+    func choose(state: CaptureProgress, hud: CaptureHUD, exclusions: Set<String>) async throws -> CaptureRegion? {
         guard pending == nil else { throw Failure.busy }
         guard !NSScreen.screens.isEmpty else { throw Failure.unavailable }
         if Task.isCancelled { return nil }
+        self.exclusions = exclusions
         let token = UUID()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -195,12 +198,16 @@ final class RegionPicker: NSObject {
                 }
                 let owners = action == .startRecording ? Set<String>() : CaptureWindowSource.owners(
                     mode: .area, selected: nil, display: display.frame, screenSize: screen.frame.size, area: rect,
-                    windows: content.windows.map {
+                    protecting: self.exclusions, windows: content.windows.map {
                         CaptureWindowSource(bundleID: $0.owningApplication?.bundleIdentifier, frame: $0.frame,
                                             layer: $0.windowLayer, onScreen: $0.isOnScreen)
                     })
+                let protected = CapturePrivacy(owners: owners).candidates(in: self.exclusions)
+                let check = OcclusionCheck(candidates: protected, display: display, content: content,
+                                           alsoExcluding: [app], keeping: kept)
                 let region = CaptureRegion(screen: screen, display: display, rect: rect, filter: filter,
-                                           action: action, recordingToolbar: toolbar, capturedBundleIDs: owners)
+                                           action: action, recordingToolbar: toolbar, capturedBundleIDs: owners,
+                                           occlusionCheck: check)
                 // Only after building the exclusion filter. Keep the handoff
                 // synchronous so no unmasked frame appears as the picker closes.
                 hud.takeOverSelection(region)

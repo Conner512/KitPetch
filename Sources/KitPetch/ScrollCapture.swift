@@ -246,6 +246,8 @@ actor ScrollAssembler {
 @MainActor
 final class ScrollCapture: NSObject {
     private(set) var sourceBundleID: String?
+    private var privacyWatch: ScrollExclusionWatch?
+    var unverifiedApps: Set<String> { privacyWatch?.unverified ?? [] }
     private var task: Task<Void, Never>?
     private var completion: ((NSImage?, String?) -> Void)?
     private var finishing = false
@@ -258,7 +260,7 @@ final class ScrollCapture: NSObject {
         recovery = choice
     }
 
-    func start(region: CaptureRegion, automatic: Bool,
+    func start(region: CaptureRegion, automatic: Bool, exclusions: Set<String>,
                progress: @escaping (_ height: Int, _ count: Int, _ hint: String, _ preview: CGImage?, _ blocked: Bool) -> Void,
                completion: @escaping (_ image: NSImage?, _ error: String?) -> Void) {
         guard task == nil else { completion(nil, "请先结束当前滚动截图。"); return }
@@ -271,6 +273,9 @@ final class ScrollCapture: NSObject {
             completion(nil, "选区尺寸不适合滚动截图，请调整后重试。")
             return
         }
+        privacyWatch = ScrollExclusionWatch(
+            region: viewport.source.offsetBy(dx: screen.frame.minX, dy: top - screen.frame.maxY),
+            excluding: exclusions, filteredProcesses: region.occlusionCheck?.filteredProcesses ?? [])
         self.completion = completion
         recovery = nil
         finishing = false
@@ -354,6 +359,7 @@ final class ScrollCapture: NSObject {
     private func window(at point: CGPoint) -> ScrollWindow? {
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                        kCGNullWindowID) as? [[String: Any]] else { return nil }
+        privacyWatch?.observe(windows) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
         let controls = CaptureWindowID.collect(NSApp.windows, matching: { $0.ignoresMouseEvents })
         guard let primaryTop = NSScreen.screens.first?.frame.maxY else { return nil }
         return ScrollWindow.resolve(at: point, primaryTop: primaryTop, in: windows, ownPID: getpid(),
@@ -520,6 +526,13 @@ final class ScrollCapture: NSObject {
                 guard let pixels = grid.extract(captured) else {
                     warning = "采集尺寸已改变，滚动截图已停止。"
                     break
+                }
+                // A single unobstructed first frame cannot certify a long
+                // capture. Check every sample until a difference is found.
+                if let check = region.occlusionCheck, !check.candidates.contains(where: {
+                    $0.caseInsensitiveCompare(sourceBundleID ?? "") == .orderedSame
+                }) {
+                    await check.inspect(pixels, grid: grid, wideGamut: region.screen.canRepresent(.p3))
                 }
                 image = pixels
             } catch is FrameUnavailable {

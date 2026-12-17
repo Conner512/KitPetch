@@ -118,8 +118,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         self.imageText = imageText ?? HistoryImageText()
         super.init()
         panels.comparisonEnabled = prefs.comparison.enabled
-        panels.comparisonBlocked = { [weak self] in
-            self?.toast("截图来源已被隐私设置排除，无法对照这张截图。", warning: true)
+        panels.comparisonBlocked = { [weak self] shot in
+            self?.toast(shot.restriction?.message ?? ShotRestriction(.unknown).message, warning: true)
         }
         if let store { self.store = store }
     }

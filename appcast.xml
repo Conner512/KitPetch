@@ -5,21 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.6.3</title>
-      <sparkle:version>43</sparkle:version>
-      <sparkle:shortVersionString>0.6.3</sparkle:shortVersionString>
+      <title>KitPetch 0.6.4</title>
+      <sparkle:version>44</sparkle:version>
+      <sparkle:shortVersionString>0.6.4</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[菜单栏与截图体验
+      <description sparkle:format="plain-text"><![CDATA[截图对照与隐私判断
 
-• 「设置」置顶，菜单文字改用 14 pt 常规字重，截图和录制分组排列。
-• 修复从屏幕顶部菜单栏开始拖动时，选区可能无法建立或位置偏移的问题。
-• 开启截图对照后，悬停截图浮窗可直接点击「对照」，也可右键选择「截图对照」。
-• 命中隐私排除的截图显示锁形提示，不会进入对照缓存。
+• 浮窗底部第二项恢复分屏图标，右键仍可选择「截图对照」。
+• 窗口截图按选中的窗口判断，减少其他前台应用造成的误拦。
+• 区域、全屏和滚动截图与排除应用重叠时，在本机复核遮挡情况。画面有差异或无法确认时继续保护。
+• 点按锁形图标可查看相关应用和本次无法对照的原因。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.6.3/KitPetch-0.6.3.dmg" type="application/octet-stream" length="6630049" sparkle:edSignature="Oov4Byc0DVJkctYkfeWWeramRYxdp7Q9mW+JX/zjaqkREtlGDF657U7XPrImSsoCoTRMnaGfBI+UXlgxkfWJAg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.6.4/KitPetch-0.6.4.dmg" type="application/octet-stream" length="6654270" sparkle:edSignature="+UZlrCIjUhXeURBY5W1zD9mnE6HFqm6+8VIJTOvr/KJ7FTgf4tpOr34bmUC7dHDtFKPibodANU2mGs9QigZ/Dg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: QrVBv6ui/N/+hxsERXKiScw5VGDXtQDJjNvwVoNUJKdyNGYIqyWM3UB201KmxBa9TZVzXcp7oyk6HhzUurzFDQ==
-length: 1533
+edSignature: rj5aKKugqZY9/kLiXnsbNSNAWhhJCgqP+pMfroXjeoqbCjpJF/Pfrj+489Va8zETzHtWKrWKl3wPQjmYA7VnBQ==
+length: 1529
 -->

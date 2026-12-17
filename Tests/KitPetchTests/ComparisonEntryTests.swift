@@ -67,6 +67,39 @@ final class ComparisonEntryTests: XCTestCase {
         XCTAssertEqual(actions, [.edit, .pin])
     }
 
+    @MainActor func testSecondButtonRendersTheSplitSymbolOrPrivacyLock() throws {
+        _ = NSApplication.shared
+        let size = CapturePreviewLayout.size
+        let image = DesignFixture.note()
+        func bitmap(_ view: some View) throws -> NSBitmapImageRep {
+            let renderer = ImageRenderer(content: view.environment(\.colorScheme, .light))
+            renderer.scale = 2
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        }
+        for (status, name) in [(ShotCopyStatus.recorded, "rectangle.split.2x1"), (.excluded, "lock")] {
+            let actual = try bitmap(CaptureCard(image: image, copyStatus: status, hovered: true, canCompare: true,
+                                                action: { _ in XCTFail() }, dismiss: {})
+                .frame(width: size.width, height: size.height))
+            // Compare with this OS's SF Symbol, not a fixed snapshot of one font release.
+            let expected = try bitmap(Image(systemName: name).font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.white).frame(width: 34, height: 34).background(.black))
+            let originX = (71 - 17) * 2, originY = (Int(size.height) - 28 - 17) * 2
+            var strokes = 0, matched = 0
+            for y in 8..<60 {
+                for x in 8..<60 {
+                    let source = try XCTUnwrap(expected.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                    let result = try XCTUnwrap(actual.colorAt(x: originX + x, y: originY + y)?.usingColorSpace(.sRGB))
+                    let reference = source.redComponent > 0.5
+                    let rendered = result.redComponent > 0.65
+                    if reference || rendered { strokes += 1 }
+                    if reference && rendered { matched += 1 }
+                }
+            }
+            XCTAssertGreaterThan(strokes, 0, name)
+            XCTAssertGreaterThan(Double(matched) / Double(max(1, strokes)), 0.80, name)
+        }
+    }
+
     @MainActor func testToolHighlightsStayConcentricInBothLayouts() throws {
         _ = NSApplication.shared
         let size = CapturePreviewLayout.size

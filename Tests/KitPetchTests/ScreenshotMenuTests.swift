@@ -89,7 +89,7 @@ final class ScreenshotMenuTests: XCTestCase {
         let app = AppController(defaults: defaults, store: history, comparisons: service)
         defer { app.comparisonWindow?.close(); app.panels.closeAllPreviews() }
         service.configure(app.prefs)
-        app.receive(DesignFixture.note(), on: nil, excluded: false, source: "test")
+        app.receive(DesignFixture.note(), on: nil, restriction: nil, source: "test")
         let id = try XCTUnwrap(app.panels.previewIDs.first)
         let menu = try XCTUnwrap(app.panels.screenshotMenu(for: id))
         let item = try XCTUnwrap(menu.item(withTitle: "截图对照"))

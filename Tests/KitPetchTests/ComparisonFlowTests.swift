@@ -46,10 +46,10 @@ final class ComparisonFlowTests: XCTestCase {
         app.prefs = settings
         service.configure(app.prefs)
         let image = DesignFixture.schedule()
-        app.receive(image, on: nil, excluded: false, source: "test.editor")
+        app.receive(image, on: nil, restriction: nil, source: "test.editor")
         let id = try XCTUnwrap(app.panels.previewIDs.first)
         app.panels.closeAllPreviews()
-        app.receive(image, on: nil, excluded: true, source: "test.excluded")
+        app.receive(image, on: nil, restriction: ShotRestriction(.window, ["test.excluded"]), source: "test.excluded")
         try await settle(service)
         XCTAssertEqual(service.records.map(\.id), [id])
         XCTAssertEqual(service.records.first?.scale, 2)

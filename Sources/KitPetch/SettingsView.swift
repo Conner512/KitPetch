@@ -468,7 +468,7 @@ struct SettingsView: View {
             }
         }.disabled(recovering != nil)
         SettingsGroup("排除的应用") {
-            row("忽略这些应用的复制内容", "默认排除密码管理器。仅显示已安装的应用，卸载后保留规则。新增排除将清理该来源的对照截图。") {
+            row("从剪贴板历史和截图对照中排除", "默认排除密码管理器。点按截图浮窗的锁可查看原因。仅显示已安装的应用，卸载后保留规则。新增排除将清理该来源的对照截图。") {
                 Button { controller.addExclusion(); exclusionSearch = ""; refreshExclusions() } label: {
                     Label("添加应用…", systemImage: "plus")
                 }.fixedSize()

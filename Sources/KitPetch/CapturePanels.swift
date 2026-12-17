@@ -102,7 +102,7 @@ final class ImagePanels {
     }
 
     private var previews: [Preview] = []
-    var comparisonBlocked: (() -> Void)?
+    var comparisonBlocked: ((ShotReference) -> Void)?
     var comparisonEnabled = false {
         didSet {
             guard comparisonEnabled != oldValue else { return }
@@ -304,7 +304,7 @@ final class ImagePanels {
               previews.contains(where: { $0 === item }) else { return }
         if kind == .compare {
             guard item.state.comparison != .hidden else { return }
-            guard !item.reference.excluded else { comparisonBlocked?(); return }
+            guard !item.reference.excluded else { comparisonBlocked?(item.reference); return }
         }
         if let recording = item.recording {
             guard !recording.busy, kind.availableForRecording(recording.info.phase) else { return }
@@ -884,10 +884,7 @@ struct CaptureCard: View {
                 editTool(side: side)
                 if state.comparison == .available {
                     tool(.compare, "截图对照", shortcut: "D", side: side) {
-                        ViewThatFits(in: .horizontal) {
-                            Text("对照").font(.system(size: 12, weight: .medium)).fixedSize()
-                            Image(systemName: "rectangle.split.2x1")
-                        }.frame(width: max(1, side - 6))
+                        Image(systemName: "rectangle.split.2x1")
                     }
                 } else if state.comparison == .excluded {
                     Button { action(.compare) } label: { Image(systemName: "lock") }
