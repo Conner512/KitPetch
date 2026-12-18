@@ -30,6 +30,18 @@ struct ComparisonProjection {
     let pan: CGPoint
     let document: CGRect
 
+    // Side-by-side surfaces use AppKit's upward Y axis. The registration
+    // maps top-left pixel coordinates, so flip Y exactly once at projection.
+    init(document: CGRect, size: CGSize, scale: CGFloat, center: CGPoint) {
+        self.document = document
+        self.scale = scale
+        pan = CGPoint(x: (document.midX - center.x) * scale,
+                      y: (center.y - document.midY) * scale)
+        frame = CGRect(x: size.width / 2 + (document.minX - center.x) * scale,
+                       y: size.height / 2 + (center.y - document.maxY) * scale,
+                       width: document.width * scale, height: document.height * scale)
+    }
+
     init(document: CGRect, size: CGSize, density: CGFloat, level: CGFloat?, pan: CGPoint) {
         self.document = document
         let fitted = Self.fit(document.size, size, density)

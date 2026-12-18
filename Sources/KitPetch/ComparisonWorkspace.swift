@@ -73,9 +73,20 @@ import SwiftUI
     }
 
     let manual: Bool
+    private let newer: Bool
     func title(_ side: Side) -> String {
-        side == .current ? "当前" : (manual ? "参考" : "历史")
+        side == .current ? "当前" : (manual || newer ? "参考" : "历史")
     }
+
+    // Registered panes share a single focus in the current image's top-left
+    // pixel coordinates. Document and annotation coordinates never change.
+    let alignment: ComparisonAlignment?
+    private struct LinkedView {
+        var center: CGPoint?
+        var zoom: CGFloat?
+    }
+    @Published private var linkedView = LinkedView()
+    private var registration: ComparisonAlignment? { linked ? alignment : nil }
 
     @Published private var history: Pane
     @Published private var current: Pane
@@ -110,8 +121,18 @@ import SwiftUI
         }
     }
 
-    init(old: CGImage, current: CGImage, marks: Marks? = nil, manual: Bool = false) {
+    init(old: CGImage, current: CGImage, marks: Marks? = nil, manual: Bool = false,
+         alignment: ComparisonAlignment? = nil, newer: Bool = false) {
         self.manual = manual
+        self.newer = newer
+        if let alignment, alignment.scale.isFinite, alignment.scale > 0,
+           alignment.offset.x.isFinite, alignment.offset.y.isFinite,
+           let region = ComparisonRegion(current: CGSize(width: current.width, height: current.height),
+                                         old: CGSize(width: old.width, height: old.height), alignment: alignment) {
+            self.alignment = ComparisonAlignment(scale: alignment.scale, offset: alignment.offset, overlap: region.overlap)
+        } else {
+            self.alignment = nil
+        }
         history = Pane(old)
         self.current = Pane(current)
         if let marks {
@@ -130,25 +151,53 @@ import SwiftUI
     }
 
     func document(_ side: Side) -> EditorDocument { self[side].document }
-    func camera(_ side: Side) -> Camera { self[side].camera }
+    func camera(_ side: Side) -> Camera {
+        guard let registration else { return self[side].camera }
+        let ratio = side == .history ? registration.scale : 1
+        return Camera(zoom: linkedView.zoom.map { $0 / ratio })
+    }
 
     func setLinked(_ on: Bool) {
         guard linked != on else { return }
-        if on {
+        if on && alignment == nil {
             self[active.other].camera = camera(active)
         } else {
-            // Recompute the original fit in each viewport at its current size.
             history.camera = Camera()
             current.camera = Camera()
+            linkedView = LinkedView()
         }
         linked = on
     }
 
-    func fit(size: CGSize, density: CGFloat) -> CGFloat {
+    func maximumZoom(_ side: Side) -> CGFloat {
+        guard let registration else { return 8 }
+        return 8 * min(1, side == .history ? 1 / registration.scale : registration.scale)
+    }
+
+    func fit(_ side: Side, size: CGSize, density: CGFloat) -> CGFloat {
+        if let registration {
+            let common = min(maximumZoom(.current), ComparisonProjection.fit(registration.overlap.size, size, density))
+            return side == .history ? common / registration.scale : common
+        }
+        if alignment != nil {
+            return ComparisonProjection.fit(document(side).state.crop.size, size, density)
+        }
         let left = history.document.state.crop.size
         let right = current.document.state.crop.size
         return ComparisonProjection.fit(CGSize(width: max(left.width, right.width), height: max(left.height, right.height)),
                                         size, density)
+    }
+
+    private func focus(in overlap: CGRect) -> CGPoint {
+        linkedView.center ?? CGPoint(x: overlap.midX, y: overlap.midY)
+    }
+
+    // Clamp once in shared coordinates. Clamping each original to its own
+    // viewport would break the alignment as soon as the smaller image fits.
+    private func moveFocus(_ point: CGPoint, in overlap: CGRect, zoom: CGFloat?) {
+        let center = CGPoint(x: min(overlap.maxX, max(overlap.minX, point.x)),
+                             y: min(overlap.maxY, max(overlap.minY, point.y)))
+        linkedView = LinkedView(center: center, zoom: zoom)
     }
 
     private func range(_ side: Side, zoom: CGFloat, size: CGSize, density: CGFloat) -> CGPoint {
@@ -160,7 +209,16 @@ import SwiftUI
 
     func projection(_ side: Side, size: CGSize, density: CGFloat) -> ComparisonProjection {
         let view = camera(side)
-        let level = view.zoom ?? fit(size: size, density: density)
+        let level = view.zoom ?? fit(side, size: size, density: density)
+        if let registration {
+            var center = focus(in: registration.overlap)
+            if side == .history {
+                center.x = center.x * registration.scale + registration.offset.x
+                center.y = center.y * registration.scale + registration.offset.y
+            }
+            return ComparisonProjection(document: document(side).state.crop, size: size,
+                                        scale: level / max(1, density), center: center)
+        }
         let limit = range(side, zoom: level, size: size, density: density)
         return ComparisonProjection(document: document(side).state.crop, size: size, density: density, level: level,
                                     pan: CGPoint(x: view.travel.x * limit.x, y: view.travel.y * limit.y))
@@ -179,6 +237,15 @@ import SwiftUI
 
     func pan(_ side: Side, by delta: CGPoint, size: CGSize, density: CGFloat) {
         guard delta.x.isFinite, delta.y.isFinite else { return }
+        if let registration {
+            if active != side, !editingText { activate(side) }
+            let zoom = linkedView.zoom ?? fit(.current, size: size, density: density)
+            let pixels = max(1, density) / zoom
+            let center = focus(in: registration.overlap)
+            moveFocus(CGPoint(x: center.x - delta.x * pixels, y: center.y + delta.y * pixels),
+                      in: registration.overlap, zoom: linkedView.zoom)
+            return
+        }
         var next = camera(side)
         guard let zoom = next.zoom else { return }
         let limit = range(side, zoom: zoom, size: size, density: density)
@@ -188,13 +255,28 @@ import SwiftUI
     }
 
     func zoom(_ side: Side, to value: CGFloat?, size: CGSize, density: CGFloat, anchor: CGPoint? = nil) {
-        guard let value else { update(side, Camera()); return }
+        guard let value else {
+            if registration != nil { linkedView = LinkedView() }
+            else { update(side, Camera()) }
+            return
+        }
         guard value.isFinite, value > 0 else { return }
-        let level = min(8, max(min(0.05, fit(size: size, density: density)), value))
-        let map = projection(side, size: size, density: density)
-        let ratio = level / (map.scale * max(1, density))
+        let minimum = min(0.05, fit(side, size: size, density: density))
+        let level = min(maximumZoom(side), max(minimum, value))
         let offset = CGPoint(x: (anchor?.x ?? size.width / 2) - size.width / 2,
                              y: (anchor?.y ?? size.height / 2) - size.height / 2)
+        if let registration {
+            if active != side, !editingText { activate(side) }
+            let prior = linkedView.zoom ?? fit(.current, size: size, density: density)
+            let next = side == .history ? level * registration.scale : level
+            let pixels = max(1, density) * (1 / prior - 1 / next)
+            let center = focus(in: registration.overlap)
+            moveFocus(CGPoint(x: center.x + offset.x * pixels, y: center.y - offset.y * pixels),
+                      in: registration.overlap, zoom: next)
+            return
+        }
+        let map = projection(side, size: size, density: density)
+        let ratio = level / (map.scale * max(1, density))
         let pan = CGPoint(x: map.pan.x * ratio + offset.x * (1 - ratio),
                           y: map.pan.y * ratio + offset.y * (1 - ratio))
         let limit = range(side, zoom: level, size: size, density: density)

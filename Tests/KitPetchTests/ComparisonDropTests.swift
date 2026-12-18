@@ -140,6 +140,8 @@ final class ComparisonDropTests: XCTestCase {
         XCTAssertNil(session.dropError)
         XCTAssertEqual(session.old?.width, pixels.width)
         let pair = try XCTUnwrap(session.workspace)
+        XCTAssertNotNil(pair.alignment)
+        XCTAssertNil(session.alignment, "Manual references only use registration in the side-by-side workspace")
         XCTAssertFalse(session.acceptDrop([provider(png), provider(png)]))
         XCTAssertFalse(session.acceptDrop([provider(Data("text".utf8), type: .utf8PlainText)]))
         for bad in [provider(Data([1, 2, 3])), provider(Data("https://example.invalid/a.png".utf8), type: .fileURL),

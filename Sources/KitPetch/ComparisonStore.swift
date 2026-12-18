@@ -1,5 +1,36 @@
+import CryptoKit
 import Darwin
 import Foundation
+
+/// Lossless captures made with and without auto-copy may differ in PNG
+/// density or creation time. Retain the exact compressed pixels, dimensions,
+/// color profile and palette. Hash the existing data without another decode.
+enum ComparisonPNG {
+    static func digest(_ data: Data) -> Data? {
+        data.withUnsafeBytes { buffer -> Data? in
+            guard buffer.count >= 20,
+                  buffer.loadUnaligned(as: UInt64.self).bigEndian == 0x89504e470d0a1a0a else { return nil }
+            var hash = SHA256()
+            var position = 8
+            while position <= buffer.count - 12 {
+                let length = Int(buffer.loadUnaligned(fromByteOffset: position, as: UInt32.self).bigEndian)
+                let type = buffer.loadUnaligned(fromByteOffset: position + 4, as: UInt32.self).bigEndian
+                let end = position + length + 12
+                guard end <= buffer.count else { return nil }
+                // ImageIO records DPI in both pHYs and eXIf. KitPetch writes
+                // upright bitmaps with no EXIF orientation transform.
+                if type != 0x70485973 && type != 0x74494d45 && type != 0x65584966 { // pHYs, tIME, eXIf
+                    hash.update(bufferPointer: UnsafeRawBufferPointer(rebasing: buffer[position..<end]))
+                }
+                if type == 0x49454e44 { // IEND
+                    return end == buffer.count ? Data(hash.finalize()) : nil
+                }
+                position = end
+            }
+            return nil
+        }
+    }
+}
 
 struct ComparisonRecord: Codable, Equatable, Sendable, Identifiable {
     let id: UUID
@@ -10,6 +41,7 @@ struct ComparisonRecord: Codable, Equatable, Sendable, Identifiable {
     let scale: CGFloat
     var expiresAt: Date?
     var contentRect: CGRect? = nil
+    var pngDigest: Data? = nil // Missing in earlier manifests.
     var bytes = 0
 
     fileprivate func newer(than other: Self) -> Bool {
@@ -130,6 +162,7 @@ final class ComparisonStore {
         guard directory >= 0 else { throw Failure.inaccessible }
         var entry = Manifest(record: record, imageSize: png.count, previewSize: thumbnail.count)
         guard entry.valid, entries[record.id] == nil else { throw Failure.invalid }
+        entry.record.pngDigest = ComparisonPNG.digest(png)
         guard (record.expiresAt ?? .distantFuture) > now() else { throw Failure.stale }
         let metadata = try entry.encoded()
         entry.record.bytes = metadata.count + png.count + thumbnail.count
@@ -176,6 +209,17 @@ final class ComparisonStore {
               size(id.uuidString + ".meta") == lengths[id.uuidString + ".meta"],
               size(id.uuidString + ".pixels") == entry.imageSize + entry.previewSize else { return nil }
         return entry
+    }
+
+    func hasOriginal(_ id: UUID) -> Bool { active(id) != nil }
+
+    // A query may repair a descriptor in place, but must never trigger
+    // quota evictions or alter the published usage snapshot while reading.
+    func restoreFeatures(_ data: Data, for id: UUID) throws {
+        guard lengths[id.uuidString + ".features"] == data.count, active(id) != nil else { return }
+        let key = id.uuidString
+        try write([data], name: key + ".part")
+        try publish(key, suffix: ".features")
     }
 
     func features(_ id: UUID) -> Data? {

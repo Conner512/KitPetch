@@ -70,6 +70,112 @@ final class ComparisonWorkspaceTests: XCTestCase {
         XCTAssertNil(session.workspace)
     }
 
+    // Convert a top-left image feature to the AppKit coordinate that the
+    // editor actually presents. Each viewport has its own local origin.
+    private func feature(_ point: CGPoint, in map: ComparisonProjection) -> CGPoint {
+        CGPoint(x: map.frame.minX + point.x * map.scale, y: map.frame.maxY - point.y * map.scale)
+    }
+
+    @MainActor func testLinkedWindowAndSidebarKeepTheSameRowsUnderTheMouse() throws {
+        let crop = CGRect(x: 0, y: 0, width: 1098, height: 1128)
+        let shift = CGPoint(x: 150, y: 302)
+        let registration = ComparisonAlignment(scale: 1, offset: shift, overlap: crop)
+        let pair = try ComparisonWorkspace(old: tile(3612, 1614), current: tile(1098, 1128),
+                                           alignment: registration, newer: true)
+        let size = CGSize(width: 510, height: 452)
+        func map(_ side: ComparisonWorkspace.Side) -> ComparisonProjection {
+            pair.projection(side, size: size, density: 2)
+        }
+        let anchor = CGPoint(x: 140, y: 335)
+        let right = map(.current)
+        let point = CGPoint(x: (anchor.x - right.frame.minX) / right.scale,
+                            y: (right.frame.maxY - anchor.y) / right.scale)
+        let old = CGPoint(x: point.x + shift.x, y: point.y + shift.y)
+        func verify(_ destination: CGPoint) {
+            for p in [feature(old, in: map(.history)), feature(point, in: map(.current))] {
+                XCTAssertEqual(p.x, destination.x, accuracy: 0.001)
+                XCTAssertEqual(p.y, destination.y, accuracy: 0.001)
+            }
+        }
+        XCTAssertEqual(pair.title(.history), "参考")
+        XCTAssertEqual(right.frame.height, size.height - 28, accuracy: 0.001)
+        XCTAssertLessThan(map(.history).frame.minX, 0)
+        verify(anchor)
+        pair.zoom(.history, to: 1.4, size: size, density: 2, anchor: anchor)
+        verify(anchor)
+        pair.zoom(.current, to: 1.1, size: size, density: 2, anchor: anchor)
+        verify(anchor)
+        pair.pan(.current, by: CGPoint(x: 15, y: -25), size: size, density: 2)
+        verify(CGPoint(x: 155, y: 310))
+        pair.pan(.history, by: CGPoint(x: -30, y: 40), size: size, density: 2)
+        verify(CGPoint(x: 125, y: 350))
+        pair.setLinked(false)
+        for side in ComparisonWorkspace.Side.allCases {
+            let frame = map(side).frame
+            XCTAssertLessThanOrEqual(frame.width, size.width)
+            XCTAssertLessThanOrEqual(frame.height, size.height)
+        }
+        pair.zoom(.history, to: 2, size: size, density: 2)
+        pair.setLinked(true)
+        verify(anchor)
+        pair.pan(.history, by: CGPoint(x: 10, y: 20), size: size, density: 2)
+        verify(CGPoint(x: 150, y: 355))
+        pair.zoom(.current, to: nil, size: size, density: 2)
+        verify(anchor)
+    }
+
+    @MainActor func testLinkedScaleAndNegativeOffsetSurviveEdgePanAndResizing() throws {
+        // A half-size reference occupies a rectangle within the current image.
+        let overlap = CGRect(x: 180, y: 40, width: 600, height: 480)
+        let registration = ComparisonAlignment(scale: 0.5, offset: CGPoint(x: -90, y: -20), overlap: overlap)
+        let pair = try ComparisonWorkspace(old: tile(300, 240), current: tile(980, 720), manual: true,
+                                           alignment: registration)
+        let size = CGSize(width: 380, height: 280)
+        let box = EditorMark(kind: .rect, a: CGPoint(x: 12, y: 35), b: CGPoint(x: 39, y: 79), ink: .blue, weight: 4)
+        pair.canvas(.history).document.put(box)
+        func verify(_ viewport: CGSize, density: CGFloat) {
+            let left = pair.projection(.history, size: viewport, density: density)
+            let right = pair.projection(.current, size: viewport, density: density)
+            XCTAssertEqual(left.scale, right.scale * 2, accuracy: 0.0001)
+            for p in [CGPoint.zero, CGPoint(x: 140, y: 212), CGPoint(x: 300, y: 240)] {
+                let a = feature(p, in: left)
+                let b = feature(CGPoint(x: 2 * p.x + 180, y: 2 * p.y + 40), in: right)
+                XCTAssertEqual(a.x, b.x, accuracy: 0.001)
+                XCTAssertEqual(a.y, b.y, accuracy: 0.001)
+            }
+            let center = CGPoint(x: viewport.width / 2, y: viewport.height / 2)
+            XCTAssertTrue(left.frame.insetBy(dx: -0.01, dy: -0.01).contains(center))
+        }
+        verify(size, density: 2)
+        pair.zoom(.current, to: 1, size: size, density: 2)
+        XCTAssertEqual(pair.camera(.history).zoom, 2)
+        pair.zoom(.history, to: 3, size: size, density: 2)
+        XCTAssertEqual(pair.camera(.current).zoom, 1.5)
+        pair.zoom(.current, to: 8, size: size, density: 2)
+        XCTAssertEqual(pair.camera(.current).zoom, 4)
+        XCTAssertEqual(pair.camera(.history).zoom, 8)
+        for direction in [-1, 1] {
+            pair.pan(.history, by: CGPoint(x: 10000 * direction, y: -20000 * direction), size: size, density: 2)
+            verify(size, density: 2)
+            verify(CGSize(width: 517, height: 463), density: 1)
+        }
+        XCTAssertEqual(pair.document(.history).state.marks, [box])
+        let export = try XCTUnwrap(pair.flattened())
+        XCTAssertEqual(export.width, 1280)
+        XCTAssertEqual(export.height, 720)
+    }
+
+    @MainActor func testInvalidAlignmentRetainsPlainLinkedCamera() throws {
+        for shift in [CGFloat.nan, 2000] {
+            let alignment = ComparisonAlignment(scale: 1, offset: CGPoint(x: shift, y: 0),
+                                                overlap: CGRect(x: 0, y: 0, width: 800, height: 400))
+            let pair = try ComparisonWorkspace(old: tile(700, 450), current: tile(800, 400), alignment: alignment)
+            XCTAssertNil(pair.alignment)
+            pair.zoom(.current, to: 1.75, size: CGSize(width: 350, height: 220), density: 2)
+            XCTAssertEqual(pair.camera(.history), pair.camera(.current))
+        }
+    }
+
     @MainActor func testOffscreenDragAndAllToolsStayAnchoredToTheirOwnPixels() throws {
         _ = NSApplication.shared
         let pair = try ComparisonWorkspace(old: tile(500, 300), current: tile(500, 300))

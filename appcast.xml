@@ -5,23 +5,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.4 Beta 2</title>
-      <sparkle:version>50</sparkle:version>
+      <title>KitPetch 0.7.4 Beta 3</title>
+      <sparkle:version>51</sparkle:version>
       <sparkle:shortVersionString>0.7.4</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 2（构建 50）
+      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 3（构建 51）
 
-• 将版本信息和更新设置分组。检查更新时，Beta 开关只会暂时停用，文字和按钮保持原位。
-• 在设置、菜单、图片编辑器和对照窗口中可直接使用快捷键。框选时可用另一个快捷键切换工具。
-• 新增 ⌥⇧R 打开屏幕录制、⌥⇧L 打开滚动截图。原有自定义键位优先，可在「设置 › 快捷键」调整。
-• 录屏时可以继续截取区域、窗口或全屏。截图预览在录屏结束后显示。
-• 保护尚未保存的编辑内容，避免新截图或录制写入历史时挤掉正在编辑的原图。
+• 并排对照时，自动对齐整张截图和局部截图中的共同内容。缩放、拖动时保持对齐，手动拖入的参考图也支持。
+• 关闭「联动」可查看两张完整截图，保留已有标注。无法可靠定位时继续使用普通联动。
+• 从先截或后截的浮窗都能查找另一张截图。优先显示相同截图，没有结果时会在新截图分析完成后自动重查。
+• 对照索引缺失或损坏时，尝试从本机原图重建。暂时无法读取时，可点「重新查找」重试。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.2/KitPetch-0.7.4-beta.2.dmg" type="application/octet-stream" length="6971408" sparkle:edSignature="8eW5UtkgjOqOya7R+5K1tN1alKp88iK3v4NTAybXPLqz5czRPilJwmAZHKFfX4kqjD+xYKdyg7DPf8UuwUG6Bg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.3/KitPetch-0.7.4-beta.3.dmg" type="application/octet-stream" length="6996724" sparkle:edSignature="7IujOGhiH0UXMinn7R42RxsTi28xcnJTlVxI1plfCRXOdjhU9vkSgKKuI9BqQVwQ6wjc3fAqlmFhnjuwFSacAg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 0lRcT8SyTnK4OX9B6DDBohyvlKo7uzUMF8Jnn1eA5LqAD+8hSI694owsclsIIavs/MVSSz0qsF2nNkac2pv+CQ==
-length: 1814
+edSignature: bPctzTPutqkZAhOtCwEzcmDHzmu3DZ7NS4RPkPvP+Uo6ihRw1AXpGnrD4ufruB71OBhyfVI1FUsRTtxRYTI+BQ==
+length: 1755
 -->

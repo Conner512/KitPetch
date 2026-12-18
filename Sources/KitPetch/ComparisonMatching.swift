@@ -657,6 +657,76 @@ extension ComparisonFeatures {
         return ComparisonMatch(score: score, alignment: alignment, confident: isConfident)
     }
 
+    /// For a pair chosen by the user, a label column alone can locate a crop
+    /// even though its narrow span cannot establish a full-width wipe. Keep
+    /// this separate from candidate scoring and verification for the slider.
+    func linkedAlignment(with old: Self, currentImage: CGImage, oldImage: CGImage) -> ComparisonAlignment? {
+        guard currentImage.width == width, currentImage.height == height,
+              oldImage.width == old.width, oldImage.height == old.height,
+              informative, old.informative, !Task.isCancelled else { return nil }
+        // Use the same sampling grid from either preview. Quantization and
+        // scale votes are more stable with the crop as the source image.
+        if (bounds.width * bounds.height, width) > (old.bounds.width * old.bounds.height, old.width) {
+            guard let reverse = old.registerCrop(with: self, currentImage: oldImage, oldImage: currentImage) else {
+                return nil
+            }
+            let s = reverse.scale, d = reverse.offset, area = reverse.overlap
+            return ComparisonAlignment(scale: 1 / s, offset: CGPoint(x: -d.x / s, y: -d.y / s),
+                                       overlap: CGRect(x: area.minX * s + d.x, y: area.minY * s + d.y,
+                                                       width: area.width * s, height: area.height * s))
+        }
+        return registerCrop(with: old, currentImage: currentImage, oldImage: oldImage)
+    }
+
+    private func registerCrop(with old: Self, currentImage: CGImage, oldImage: CGImage) -> ComparisonAlignment? {
+        let (pairs, ambiguous) = correspondences(to: old)
+        guard let (model, good) = Self.consensus(pairs), !Task.isCancelled else { return nil }
+        let rect = model.overlap(current: contentBounds, old: old.contentBounds)
+        let area = rect.width * rect.height
+        let coverage = max(area / (contentBounds.width * contentBounds.height),
+                           area * model.s * model.s / (old.contentBounds.width * old.contentBounds.height))
+        guard min(rect.width, rect.height) >= 48, coverage >= 0.20 else { return nil }
+
+        // Count independent positions, not multiple pyramid levels of one icon.
+        let unique = good.filter { $0.distance <= 22 && rect.contains(CGPoint(x: $0.x, y: $0.y)) }
+        let cells = Set(unique.map { Int($0.y / 12) * 100_000 + Int($0.x / 12) })
+        let local = pairs.filter { rect.contains(CGPoint(x: $0.x, y: $0.y)) }
+        let unclear = ambiguous.filter { rect.contains($0) }.count
+        guard cells.count >= 7, unique.count * 6 >= local.count,
+              unclear < max(32, local.count * 3) else { return nil }
+        let spanX = Self.contentSpan(unique.map { ($0.x - rect.minX) / rect.width })
+        let spanY = Self.contentSpan(unique.map { ($0.y - rect.minY) / rect.height })
+        guard max(spanX, spanY) >= 0.32, min(spanX, spanY) >= 0.06 else { return nil }
+        let remaining = local.filter { !model.contains($0) }
+        if let (_, alternate) = Self.consensus(remaining), alternate.count * 2 >= good.count { return nil }
+
+        // Independently verify the whole predicted intersection, not just
+        // the supporting landmarks. Ignore decorative padding on either side.
+        let count = Double(unique.count)
+        let center = CGPoint(x: unique.reduce(0) { $0 + $1.x } / count,
+                             y: unique.reduce(0) { $0 + $1.y } / count)
+        // A subpixel landmark error over a short baseline can shift the far
+        // end of a tall crop a couple of pixels. Keep the pivot fixed and
+        // try only nearby scales that pass the same photometric proof.
+        let step = min(model.s * 0.005, max(1, model.s) / max(rect.width, rect.height))
+        for bias in [0.0, 2, -2] {
+            if Task.isCancelled { return nil }
+            let s = model.s + bias * step
+            guard (0.48...2.08).contains(s) else { continue }
+            let adjusted = Transform(s: s, x: model.x + (model.s - s) * center.x,
+                                     y: model.y + (model.s - s) * center.y)
+            let overlap = adjusted.overlap(current: contentBounds, old: old.contentBounds)
+            guard !overlap.isEmpty else { continue }
+            let aligned = ComparisonAlignment(scale: s, offset: CGPoint(x: adjusted.x, y: adjusted.y), overlap: overlap)
+            if let result = verifyPhotometric(alignment: aligned, rect: overlap, old: old,
+                                               currentImage: currentImage, oldImage: oldImage, clampToContent: true) {
+                return result
+            }
+            if model.s == 1 { break }
+        }
+        return nil
+    }
+
     /// Photometric cross-check after a candidate is selected.
     /// Evaluates the content intersection first; if a window capture changed
     /// its decorative wallpaper border, align the inner window cleanly.

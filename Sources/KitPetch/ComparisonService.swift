@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CryptoKit
 import ImageIO
 
 /// The stored payload, preview and descriptor are all independent of the
@@ -34,7 +35,7 @@ enum ComparisonPixels {
 }
 
 private enum ComparisonJob {
-    case configure(ComparisonRules), clear, prune, apply(Int), save(PendingComparison), index
+    case configure(ComparisonRules), clear, prune, apply(Int), save(PendingComparison), index, retry
 
     var cost: Int {
         if case .save(let pending) = self { return pending.cost }
@@ -48,6 +49,7 @@ private struct ComparisonSnapshot {
     let nextExpiry: Date?
     let bytes: Int
     let pending: Bool
+    let needsRetry: Bool
     let notice: String?
 }
 
@@ -61,6 +63,9 @@ actor ComparisonRepository {
     private var records: [UUID: ComparisonRecord] = [:]
     private var backlog: [UUID] = []
     private var indexed = Set<UUID>()
+    private var unreadable = Set<UUID>()
+    private var checksums = [UUID: SHA256.Digest]()
+    private var legacyDigests = [UUID: Data]()
     private(set) var originalReads = 0
     private(set) var rebuildReads = 0
 
@@ -76,16 +81,14 @@ actor ComparisonRepository {
                 prune()
                 if !updated.enabled {
                     index = ComparisonIndex()
-                    indexed.removeAll()
-                    backlog.removeAll()
+                    resetIndexState()
                 } else {
                     backlog = store.records.reversed().compactMap { indexed.contains($0.id) ? nil : $0.id }
                 }
             case .prune: prune()
             case .clear:
                 index = ComparisonIndex()
-                indexed.removeAll()
-                backlog.removeAll()
+                resetIndexState()
                 try store.clear()
             case .apply(let days):
                 prune()
@@ -107,10 +110,14 @@ actor ComparisonRepository {
                                        featureReserve: data?.count ?? 0)
                         if let data, let prepared {
                             try store.saveFeatures(data, for: input.record.id, limit: rules.limit)
-                            add(prepared, id: input.record.id)
+                            add(prepared, data: data, id: input.record.id)
                         } else { backlog.append(input.record.id) }
                     }
                 }
+            case .retry:
+                changed = false
+                let missing = unreadable.subtracting(indexed).subtracting(backlog)
+                backlog.append(contentsOf: missing)
             case .index:
                 changed = false
                 // Fast startup for existing records. Rebuild at most one
@@ -119,22 +126,25 @@ actor ComparisonRepository {
                     for _ in 0..<16 {
                         guard let id = backlog.popLast() else { break }
                         guard let record = records[id], rules.allows(source: record.source), !indexed.contains(id) else { continue }
-                        if let existing = descriptor(id) {
-                            add(existing, id: id)
+                        if let (features, data) = cachedFeatures(record) {
+                            add(features, data: data, id: id)
+                            // A pre-digest plain image cannot be retrieved by
+                            // its visual features. Backfill only those rare
+                            // images; never load a whole library of originals.
+                            if !features.informative && record.pngDigest == nil {
+                                legacyDigests[id] = store.original(id).flatMap(ComparisonPNG.digest)
+                                break
+                            }
                             continue
                         }
                         changed = true
                         try autoreleasepool {
-                            guard let png = store.original(id), let image = ComparisonPixels.decode(png),
-                                  image.width == record.width, image.height == record.height else {
-                                store.discard(id)
-                                return
-                            }
-                            rebuildReads += 1
-                            let features = ComparisonFeatures.extract(image, contentRect: record.contentRect)
-                            do { try store.saveFeatures(features.encoded, for: id, limit: rules.limit) }
-                            catch { store.discard(id); throw error }
-                            add(features, id: id)
+                            guard let features = rebuild(record) else { return }
+                            let data = features.encoded
+                            add(features, data: data, id: id)
+                            // Failing to cache a derivative must not delete a
+                            // valid user capture. Retry it on a later read.
+                            try store.saveFeatures(data, for: id, limit: rules.limit)
                         }
                         break
                     }
@@ -148,13 +158,19 @@ actor ComparisonRepository {
             records = Dictionary(uniqueKeysWithValues: store.records.map { ($0.id, $0) })
             let live = Set(records.keys)
             indexed.formIntersection(live)
+            unreadable.formIntersection(live)
+            if checksums.count > indexed.count {
+                checksums = checksums.filter { live.contains($0.key) }
+            }
+            if !legacyDigests.isEmpty { legacyDigests = legacyDigests.filter { live.contains($0.key) } }
             index.retain(live)
         }
         return ComparisonSnapshot(records: changed ? store.records : nil,
                                   lookup: changed ? records : nil,
                                   nextExpiry: changed ? records.values.lazy.compactMap(\.expiresAt).min() : nil,
                                   bytes: store.bytes,
-                                  pending: !backlog.isEmpty, notice: notice)
+                                  pending: !backlog.isEmpty, needsRetry: !unreadable.isSubset(of: indexed),
+                                  notice: notice)
     }
 
     private func prune() {
@@ -162,21 +178,107 @@ actor ComparisonRepository {
         store.prune(now: Date(), limit: rules.limit, excluded: rules.excluded)
     }
 
-    private func add(_ value: ComparisonFeatures, id: UUID) {
+    private func resetIndexState() {
+        indexed.removeAll()
+        unreadable.removeAll()
+        checksums.removeAll()
+        legacyDigests.removeAll()
+        backlog.removeAll()
+    }
+
+    private func add(_ value: ComparisonFeatures, data: Data, id: UUID) {
         indexed.insert(id)
+        unreadable.remove(id)
+        checksums[id] = SHA256.hash(data: data)
         index.insert(id, features: value)
     }
 
-    func ranked(_ query: ComparisonFeatures, excluding id: UUID, before date: Date) -> [UUID] {
-        guard rules?.enabled == true else { return [] }
-        return index.ranked(query, records: records, excluding: id, before: date)
+    nonisolated static func exactDigest(_ image: CGImage, png: Data?) -> Data? {
+        guard !Task.isCancelled, let data = png ?? StillFormat.pngData(image, dpi: nil) else { return nil }
+        return ComparisonPNG.digest(data)
+    }
+
+    /// Include identical captures even before the feature worker finishes,
+    /// or when a low-detail image has no reliable landmarks to index.
+    func ranked(_ query: ComparisonFeatures, excluding id: UUID, before date: Date,
+                digest: Data? = nil) -> [UUID] {
+        guard let rules, rules.enabled, !Task.isCancelled else { return [] }
+        let now = Date()
+        let visual = index.ranked(query, records: records, excluding: id, before: date, now: now)
+        guard let digest else { return visual }
+        let exact = store.records.compactMap { record -> UUID? in
+            guard record.id != id, record.date <= date, (record.expiresAt ?? .distantFuture) > now,
+                  record.width == query.width, record.height == query.height,
+                  (record.pngDigest ?? legacyDigests[record.id]) == digest,
+                  rules.allows(source: record.source) else { return nil }
+            return record.id
+        }
+        guard !exact.isEmpty else { return visual }
+        let seen = Set(exact)
+        return exact + visual.filter { !seen.contains($0) }
+    }
+
+    func isExactMatch(_ id: UUID, digest: Data?) -> Bool {
+        guard let digest, let record = records[id], rules?.allows(source: record.source) == true,
+              (record.pngDigest ?? legacyDigests[id]) == digest else { return false }
+        guard store.hasOriginal(id) else {
+            unreadable.insert(id)
+            return false
+        }
+        unreadable.remove(id)
+        return true
+    }
+
+    func hasUnreadableEntries(before date: Date, excluding current: UUID) -> Bool {
+        let now = Date()
+        return unreadable.contains { id in
+            guard id != current, let record = records[id], record.date <= date,
+                  (record.expiresAt ?? .distantFuture) > now else { return false }
+            return rules?.allows(source: record.source) == true
+        }
+    }
+
+    private func cachedFeatures(_ record: ComparisonRecord) -> (ComparisonFeatures, Data)? {
+        guard let data = store.features(record.id),
+              checksums[record.id].map({ $0 == SHA256.hash(data: data) }) ?? true,
+              let features = ComparisonFeatures(data: data),
+              features.width == record.width, features.height == record.height,
+              features.contentRect == ComparisonFeatures.sanitizeContentRect(record.contentRect,
+                  width: record.width, height: record.height) else { return nil }
+        return (features, data)
+    }
+
+    private func rebuild(_ record: ComparisonRecord) -> ComparisonFeatures? {
+        guard !Task.isCancelled else { return nil }
+        guard let png = store.original(record.id), let image = ComparisonPixels.decode(png),
+              image.width == record.width, image.height == record.height else {
+            if !Task.isCancelled { unreadable.insert(record.id) }
+            return nil
+        }
+        rebuildReads += 1
+        let features = ComparisonFeatures.extract(image, contentRect: record.contentRect)
+        guard !Task.isCancelled else { return nil }
+        if record.pngDigest == nil { legacyDigests[record.id] = ComparisonPNG.digest(png) }
+        unreadable.remove(record.id)
+        return features
     }
 
     func descriptor(_ id: UUID) -> ComparisonFeatures? {
-        guard let record = records[id], rules?.allows(source: record.source) == true,
-              let data = store.features(id), let features = ComparisonFeatures(data: data),
-              features.width == record.width, features.height == record.height else { return nil }
-        return features
+        guard !Task.isCancelled, let record = records[id], rules?.allows(source: record.source) == true,
+              (record.expiresAt ?? .distantFuture) > Date() else { return nil }
+        if let (features, _) = cachedFeatures(record) {
+            unreadable.remove(id)
+            return features
+        }
+        // A file may have disappeared or changed after the in-memory
+        // postings were built. Recover now, without waiting for a restart.
+        return autoreleasepool {
+            guard let features = rebuild(record) else { return nil }
+            let data = features.encoded
+            try? store.restoreFeatures(data, for: id)
+            if indexed.contains(id) { checksums[id] = SHA256.hash(data: data) }
+            return features
+        }
     }
 
     func thumbnail(_ id: UUID) -> CGImage? {
@@ -205,6 +307,7 @@ actor ComparisonRepository {
     private var jobs: [ComparisonJob] = []
     private var worker: Task<Void, Never>?
     private var hasIndexWork = false
+    private var needsRetry = false
     private var epoch = 0
     private let budget: Int
     private var expiry: Task<Void, Never>?
@@ -296,6 +399,12 @@ actor ComparisonRepository {
         }
     }
 
+    func retryUnreadable() {
+        guard needsRetry, rules?.enabled == true else { return }
+        needsRetry = false
+        schedule(.retry)
+    }
+
     func applyRetention(days: Int) {
         guard (0...365).contains(days) else { return }
         loading = true
@@ -334,6 +443,7 @@ actor ComparisonRepository {
             while let self {
                 guard !jobs.isEmpty || hasIndexWork else {
                     worker = nil
+                    session?.indexDidSettle()
                     return
                 }
                 let job = jobs.isEmpty ? .index : jobs.removeFirst()
@@ -342,6 +452,7 @@ actor ComparisonRepository {
                 pendingBytes -= job.cost
                 guard token == epoch else { continue }
                 hasIndexWork = result.pending
+                needsRetry = result.needsRetry
                 if let list = result.records, let lookup = result.lookup {
                     records = list
                     active = lookup

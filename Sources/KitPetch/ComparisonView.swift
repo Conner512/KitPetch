@@ -128,7 +128,7 @@ struct ComparisonView: View {
             } else if let old = session.old, let split {
                 HStack(spacing: 5) {
                     if let chosen = session.candidates.first(where: { $0.id == session.selectedID }) {
-                        caption("历史", date: chosen.date, image: old)
+                        caption(chosen.date > session.date ? "参考" : "历史", date: chosen.date, image: old)
                     }
                     Spacer(minLength: 0)
                     if split.focus != split.overlap, zoom == nil {
@@ -201,7 +201,7 @@ struct ComparisonView: View {
                 } else if let message = session.status {
                     Text(message).foregroundStyle(KP.muted).help(message)
                 } else if !cards.isEmpty && session.selectedID == nil && !session.manualActive {
-                    Text("选择一张历史截图开始对照").foregroundStyle(KP.muted)
+                    Text("选择一张截图开始对照").foregroundStyle(KP.muted)
                 }
                 Spacer(minLength: 6)
                 manualControls.fixedSize()

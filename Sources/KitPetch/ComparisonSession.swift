@@ -9,13 +9,21 @@ import SwiftUI
     @Published var old: CGImage? {
         didSet {
             let marks = manualActive ? manualMarks : selectedID.flatMap { annotations[$0] }
-            workspace = old.map { ComparisonWorkspace(old: $0, current: current, marks: marks, manual: manualActive) }
+            let newer = candidates.first { $0.id == selectedID }.map { $0.date > date } ?? false
+            workspace = old.map {
+                ComparisonWorkspace(old: $0, current: current, marks: marks, manual: manualActive,
+                                    alignment: manualActive ? manualLink : (alignment ?? candidateLink), newer: newer)
+            }
         }
     }
     private(set) var workspace: ComparisonWorkspace?
     private var annotations = [UUID: ComparisonWorkspace.Marks]()
     // A dropped reference is scoped to this window, never a search candidate.
     @Published private var manualReference: CGImage?
+    // A partial match may be safe for linked movement without being
+    // precise enough to overlay the two images in the slider.
+    private var manualLink: ComparisonAlignment?
+    private var candidateLink: ComparisonAlignment?
     private var manualMarks: ComparisonWorkspace.Marks?
     private var dropTask: Task<Void, Never>?
     @Published private(set) var loadingDrop = false
@@ -31,6 +39,10 @@ import SwiftUI
     private weak var service: ComparisonService?
     private var captureID = UUID()
     private var query: ComparisonFeatures?
+    private var queryPNG: Data?
+    private var queryDigest: Data?
+    private var searchThrough: Date?
+    private var exactIDs = Set<UUID>()
     private var search: Task<Void, Never>?
     private var selection: Task<Void, Never>?
     private var scores = [UUID: Double]()
@@ -38,10 +50,11 @@ import SwiftUI
     private var autoSelect = false
     private var didAutoSelect = false
 
-    init(current: CGImage, date: Date, contentRect: CGRect? = nil) {
+    init(current: CGImage, date: Date, contentRect: CGRect? = nil, png: Data? = nil) {
         self.current = current
         self.date = date
         self.contentRect = contentRect
+        queryPNG = png
     }
 
     func start(_ service: ComparisonService, id: UUID, autoSelect: Bool = false) {
@@ -57,6 +70,7 @@ import SwiftUI
     func cancelSearch() {
         search?.cancel()
         search = nil
+        searchThrough = nil
         searching = false
         status = "已停止查找"
     }
@@ -66,14 +80,18 @@ import SwiftUI
         cancelDrop()
         resetSelection()
         manualReference = nil
+        manualLink = nil
         manualMarks = nil
         annotations.removeAll()
         candidates.removeAll()
         scores.removeAll()
         confidentIDs.removeAll()
+        exactIDs.removeAll()
         autoSelect = false
         didAutoSelect = false
         query = nil
+        queryDigest = nil
+        queryPNG = nil
         if service?.session === self { service?.session = nil }
         service = nil
     }
@@ -90,6 +108,7 @@ import SwiftUI
         selection = nil
         old = nil
         alignment = nil
+        candidateLink = nil
         selectedID = nil
         selectionError = nil
         selecting = false
@@ -126,11 +145,14 @@ import SwiftUI
                 return
             }
             guard !Task.isCancelled, let self, service.session === self else { return }
+            let link = await Self.manualAlignment(query, current, contentRect, image)
+            guard !Task.isCancelled, service.session === self else { return }
             loadingDrop = false
             dropTask = nil
             guard hostWindow?.attachedSheet == nil else { return }
             resetSelection()
             manualMarks = nil
+            manualLink = link
             manualReference = image
             old = image
             if let hostWindow, hostWindow.isVisible, NSApp.isActive { hostWindow.makeKey() }
@@ -149,6 +171,7 @@ import SwiftUI
         cancelDrop()
         if manualActive { resetSelection() }
         manualReference = nil
+        manualLink = nil
         manualMarks = nil
     }
 
@@ -158,8 +181,9 @@ import SwiftUI
         candidates.removeAll { !service.allows($0.id) }
         scores = scores.filter { service.allows($0.key) }
         confidentIDs = confidentIDs.filter { service.allows($0) }
+        exactIDs = exactIDs.filter { service.allows($0) }
         if let selectedID, !service.allows(selectedID) { unavailable(selectedID) }
-        if !searching, candidates.isEmpty, service.records.allSatisfy({ $0.id == captureID || $0.date > date }) {
+        if !searching, searchThrough != nil, candidates.isEmpty, service.records.allSatisfy({ $0.id == captureID }) {
             status = "没有历史截图"
         }
     }
@@ -169,28 +193,51 @@ import SwiftUI
         annotations[id] = nil
         scores[id] = nil
         confidentIDs.remove(id)
+        exactIDs.remove(id)
         candidates.removeAll { $0.id == id }
         selectionError = "这张截图已过期或不可用"
     }
 
+    /// A screenshot can arrive after the first empty query has finished.
+    /// Never replace a selected pair, a manual drop, or a cancelled search.
+    func indexDidSettle() {
+        guard let service, let cutoff = searchThrough, !searching, !selecting, !loadingDrop,
+              candidates.isEmpty, selectedID == nil, old == nil, selectionError == nil,
+              service.records.contains(where: {
+                  $0.id != captureID && $0.date > cutoff && $0.date <= Date() && service.allows($0.id)
+              }) else { return }
+        beginSearch(service)
+    }
+
     func searchAgain() {
         guard let service, service.rules?.enabled == true else { return }
+        service.retryUnreadable()
+        beginSearch(service)
+    }
+
+    private func beginSearch(_ service: ComparisonService) {
+        // The original capture date is a label, not a ceiling for matches.
+        let cutoff = Date()
+        searchThrough = cutoff
         search?.cancel()
         cancelDrop()
         if !manualActive { resetSelection() }
         candidates.removeAll()
         scores.removeAll()
         confidentIDs.removeAll()
+        exactIDs.removeAll()
         searching = true
-        status = "正在查找相似截图…"
+        status = "正在分析截图…"
         let roi = contentRect
         search = Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             // Reuse across every page and selection, including a manual retry.
             if query == nil {
-                let value = await Self.extract(current, contentRect: roi)
+                let (value, digest) = await Self.extract(current, contentRect: roi, png: queryPNG)
                 guard !Task.isCancelled else { return }
                 query = value
+                queryDigest = digest
+                queryPNG = nil
             }
             guard let query else { return }
             var reviewed = Set<UUID>()
@@ -200,18 +247,22 @@ import SwiftUI
                 let stamp = service.revision
                 if checked != stamp {
                     checked = stamp
-                    let ranked = await service.repository.ranked(query, excluding: captureID, before: date)
+                    let ranked = await service.repository.ranked(query, excluding: captureID, before: cutoff, digest: queryDigest)
                     guard !Task.isCancelled else { return }
-                    let fresh = ranked.filter { reviewed.insert($0).inserted }
+                    // The repository can finish a write just before its snapshot
+                    // reaches the UI. Wait for that snapshot before reviewing it.
+                    let fresh = ranked.filter { service.allows($0) && !reviewed.contains($0) }
                     for begin in stride(from: 0, to: fresh.count, by: 12) {
                         let ids = Array(fresh[begin..<min(begin + 12, fresh.count)])
-                        let hits = await Self.review(query, ids, repository: service.repository)
+                        let result = await Self.review(query, ids, digest: queryDigest, repository: service.repository)
                         guard !Task.isCancelled else { return }
+                        reviewed.formUnion(result.reviewed)
                         var added = false
-                        for hit in hits {
+                        for hit in result.hits {
                             guard let item = service.candidate(hit.id) else { continue }
                             scores[hit.id] = hit.score
                             if hit.confident { confidentIDs.insert(hit.id) }
+                            if hit.exact { exactIDs.insert(hit.id) }
                             candidates.append(item)
                             added = true
                         }
@@ -220,15 +271,26 @@ import SwiftUI
                         await Task.yield()
                     }
                 }
-                guard service.busy || checked != service.revision else { break }
-                status = candidates.isEmpty ? "正在整理最近的截图…" : "继续查找中…"
+                if !service.busy && checked == service.revision {
+                    let unreadable = await service.repository.hasUnreadableEntries(before: cutoff, excluding: captureID)
+                    guard !Task.isCancelled else { return }
+                    if !service.busy && checked == service.revision {
+                        let hasHistory = service.records.contains { $0.id != self.captureID && $0.date <= cutoff && service.allows($0.id) }
+                        if unreadable {
+                            status = "部分截图暂时无法读取，请重新查找"
+                        } else {
+                            status = candidates.isEmpty ? (hasHistory ? "没找到相似截图" : "没有历史截图") : nil
+                        }
+                        break
+                    }
+                }
+                status = candidates.isEmpty ? "正在分析截图…" : "继续查找中…"
                 try? await Task.sleep(for: .milliseconds(125))
             } while !Task.isCancelled
             guard !Task.isCancelled else { return }
-            let hasHistory = service.records.contains { $0.id != self.captureID && $0.date <= self.date && service.allows($0.id) }
-            status = candidates.isEmpty ? (hasHistory ? "没找到相似截图" : "没有历史截图") : nil
             searching = false
             search = nil
+            indexDidSettle()
             if autoSelect, !didAutoSelect, selectedID == nil, !manualActive, !loadingDrop,
                let top = candidates.first, confidentIDs.contains(top.id) {
                 didAutoSelect = true
@@ -239,6 +301,7 @@ import SwiftUI
 
     private func sortCandidates() {
         candidates.sort { lhs, rhs in
+            if exactIDs.contains(lhs.id) != exactIDs.contains(rhs.id) { return exactIDs.contains(lhs.id) }
             let ls = scores[lhs.id] ?? 0, rs = scores[rhs.id] ?? 0
             if ls != rs { return ls > rs }
             if lhs.date != rhs.date { return lhs.date > rhs.date }
@@ -250,21 +313,32 @@ import SwiftUI
         let id: UUID
         let score: Double
         let confident: Bool
+        let exact: Bool
     }
 
-    nonisolated private static func extract(_ image: CGImage, contentRect: CGRect?) async -> ComparisonFeatures {
-        ComparisonFeatures.extract(image, contentRect: contentRect)
+    nonisolated private static func extract(_ image: CGImage, contentRect: CGRect?, png: Data?) async -> (ComparisonFeatures, Data?) {
+        let features = ComparisonFeatures.extract(image, contentRect: contentRect)
+        let digest = Task.isCancelled ? nil : ComparisonRepository.exactDigest(image, png: png)
+        return (features, digest)
     }
 
-    nonisolated private static func review(_ query: ComparisonFeatures, _ ids: [UUID],
-                                            repository: ComparisonRepository) async -> [ReviewedHit] {
+    nonisolated private static func review(_ query: ComparisonFeatures, _ ids: [UUID], digest: Data?,
+                                            repository: ComparisonRepository) async -> (hits: [ReviewedHit], reviewed: [UUID]) {
         var scored: [ReviewedHit] = []
+        var reviewed: [UUID] = []
         for id in ids {
-            if Task.isCancelled { return [] }
-            guard let features = await repository.descriptor(id), let match = query.match(features) else { continue }
-            scored.append(ReviewedHit(id: id, score: match.score, confident: match.confident))
+            if Task.isCancelled { break }
+            if await repository.isExactMatch(id, digest: digest) {
+                scored.append(ReviewedHit(id: id, score: 1, confident: true, exact: true))
+                reviewed.append(id)
+                continue
+            }
+            guard let features = await repository.descriptor(id) else { continue }
+            reviewed.append(id)
+            guard let match = query.match(features) else { continue }
+            scored.append(ReviewedHit(id: id, score: match.score, confident: match.confident, exact: false))
         }
-        return scored.sorted { $0.score > $1.score }
+        return (scored, reviewed)
     }
 
     func thumbnail(_ id: UUID) async -> CGImage? {
@@ -288,7 +362,11 @@ import SwiftUI
             let result = await service.repository.selected(id)
             guard !Task.isCancelled else { return }
             guard let (image, features) = result, service.allows(id) else { unavailable(id); return }
-            let transform = await Self.align(query, features, current, image)
+            let exact = exactIDs.contains(id) && current.width == image.width && current.height == image.height
+            let transform = exact ? ComparisonAlignment(scale: 1, offset: .zero, overlap: query.bounds)
+                                  : await Self.align(query, features, current, image)
+            let linked = (transform == nil && !automatic && !Task.isCancelled)
+                ? await Self.link(query, features, current, image) : nil
             guard !Task.isCancelled, selectedID == id else { return }
             guard service.allows(id) else { unavailable(id); return }
             if automatic && transform == nil {
@@ -296,6 +374,7 @@ import SwiftUI
                 return
             }
             alignment = transform
+            candidateLink = linked
             old = image
             selecting = false
             selection = nil
@@ -306,13 +385,28 @@ import SwiftUI
                                            _ current: CGImage, _ old: CGImage) async -> ComparisonAlignment? {
         query.verifiedAlignment(with: previous, currentImage: current, oldImage: old)
     }
+
+    nonisolated private static func link(_ query: ComparisonFeatures, _ previous: ComparisonFeatures,
+                                        _ current: CGImage, _ old: CGImage) async -> ComparisonAlignment? {
+        query.linkedAlignment(with: previous, currentImage: current, oldImage: old)
+    }
+
+    nonisolated private static func manualAlignment(_ cached: ComparisonFeatures?, _ current: CGImage,
+                                                    _ roi: CGRect?, _ dropped: CGImage) async -> ComparisonAlignment? {
+        let features = cached ?? ComparisonFeatures.extract(current, contentRect: roi)
+        guard !Task.isCancelled else { return nil }
+        let previous = ComparisonFeatures.extract(dropped)
+        guard !Task.isCancelled else { return nil }
+        return features.verifiedAlignment(with: previous, currentImage: current, oldImage: dropped)
+            ?? features.linkedAlignment(with: previous, currentImage: current, oldImage: dropped)
+    }
 }
 
 extension AppController {
-    func showComparison(_ image: CGImage, reference: ShotReference, contentRect: CGRect? = nil) {
+    func showComparison(_ image: CGImage, reference: ShotReference, contentRect: CGRect? = nil, png: Data? = nil) {
         guard prefs.comparison.enabled, !reference.excluded, comparisons.rules?.enabled == true else { return }
         comparisonWindow?.close()
-        let session = ComparisonSession(current: image, date: reference.capturedAt, contentRect: contentRect)
+        let session = ComparisonSession(current: image, date: reference.capturedAt, contentRect: contentRect, png: png)
         let window = mainWindow(title: "截图对照", width: 1060, height: 720,
                                 minimum: CGSize(width: 740, height: 460))
         let host = NSHostingView(rootView: ComparisonView(session: session, openClipboard: { [weak self] in

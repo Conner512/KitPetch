@@ -8,6 +8,13 @@ struct ComparisonTools: View {
     @Binding var sideBySide: Bool
     let export: () -> Void
 
+    private var linkHelp: String {
+        if pair.alignment != nil {
+            return pair.linked ? "已对齐相同内容，关闭联动可查看两张完整截图" : "对齐相同内容并同步缩放与移动"
+        }
+        return pair.linked ? "关闭联动并恢复两侧初始视图，保留标注" : "联动两侧的缩放与移动"
+    }
+
     var body: some View {
         HStack(spacing: 10) {
             if canSlide {
@@ -18,7 +25,7 @@ struct ComparisonTools: View {
                 .labelsHidden().pickerStyle(.segmented).frame(width: 112)
             } else {
                 Label("并排对照", systemImage: "rectangle.split.2x1")
-                    .help(pair.manual ? "对照拖入的参考图和当前截图" : "未能可靠对齐，已并排显示")
+                    .help(pair.alignment != nil ? "对照两张截图的共同区域" : "未能可靠对齐，可以关闭联动后分别调整")
             }
             Button {
                 pair.setLinked(!pair.linked)
@@ -30,7 +37,7 @@ struct ComparisonTools: View {
             }
             .accessibilityAddTraits(pair.linked ? .isSelected : [])
             .accessibilityValue(pair.linked ? "已开启" : "已关闭")
-            .help(pair.linked ? "关闭联动并恢复两侧初始视图，保留标注" : "联动两侧的缩放与移动")
+            .help(linkHelp)
             Spacer(minLength: 0)
             HStack(spacing: 2) {
                 ForEach(ComparisonWorkspace.Tool.allCases, id: \.self) { tool in
@@ -141,8 +148,9 @@ struct ComparisonPairStage: View {
                         zoom: Binding(get: { pair.camera(side).zoom }, set: {
                             pair.zoom(side, to: $0, size: size, density: density)
                         }),
-                        fit: pair.fit(size: size, density: density),
-                        sideTitle: title, shortcuts: pair.active == side && !pair.editingText
+                        fit: pair.fit(side, size: size, density: density),
+                        sideTitle: title, shortcuts: pair.active == side && !pair.editingText,
+                        maximum: pair.maximumZoom(side)
                     )
                 }
                 .font(.system(size: 12)).monospacedDigit().lineLimit(1)
@@ -160,15 +168,17 @@ struct ComparisonZoomControls: View {
     let fit: CGFloat
     var sideTitle: String?
     var shortcuts = true
+    var maximum: CGFloat = 8
 
     private static let levels: [CGFloat] = [0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8]
 
     var body: some View {
         let level = zoom ?? fit
+        let steps = Self.levels.filter { $0 < maximum - 0.001 } + [maximum]
         let edge: CGFloat = sideTitle == nil ? 28 : 25
         let title = (sideTitle ?? "") + "截图"
         HStack(spacing: 0) {
-            Button { zoom = Self.levels.last { $0 < level - 0.001 } } label: {
+            Button { zoom = steps.last { $0 < level - 0.001 } } label: {
                 Image(systemName: "minus").frame(width: edge, height: edge).contentShape(Circle())
             }
             .disabled(level <= 0.05).accessibilityLabel("缩小\(title)").help("缩小")
@@ -177,18 +187,18 @@ struct ComparisonZoomControls: View {
                 Button("适合窗口") { zoom = nil }.keyboardShortcut(shortcuts ? KeyboardShortcut("0") : nil)
                 Button("实际像素") { zoom = 1 }.keyboardShortcut(shortcuts ? KeyboardShortcut("1") : nil)
                 Divider()
-                ForEach(Self.levels, id: \.self) { amount in
-                    Button("\(Int(amount * 100))%") { zoom = amount }
+                ForEach(steps, id: \.self) { amount in
+                    Button("\(Int((amount * 100).rounded()))%") { zoom = amount }
                 }
             } label: {
                 Text(zoom == nil ? "适合窗口" : "\(Int((level * 100).rounded()))%").monospacedDigit()
             }
             .menuStyle(.borderlessButton).frame(width: sideTitle == nil ? 86 : 76)
             .accessibilityLabel("\(title)缩放比例").help("双指捏合缩放，双击切换实际像素与适合窗口")
-            Button { zoom = Self.levels.first { $0 > level + 0.001 } } label: {
+            Button { zoom = steps.first { $0 > level + 0.001 } } label: {
                 Image(systemName: "plus").frame(width: edge, height: edge).contentShape(Circle())
             }
-            .disabled(level >= 8).accessibilityLabel("放大\(title)").help("放大")
+            .disabled(level >= maximum - 0.001).accessibilityLabel("放大\(title)").help("放大")
             .keyboardShortcut(shortcuts ? KeyboardShortcut("=") : nil)
         }
         .buttonStyle(.plain).padding(2).background(KPGlass(radius: 16))
@@ -207,7 +217,7 @@ extension ComparisonSession {
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd HH.mm.ss.SSS"
         panel.nameFieldStringValue = "KitPetch 对照 " + format.string(from: Date()) + ".png"
-        let reference = manualActive ? "参考图" : "历史截图"
+        let reference = pair.title(.history) == "参考" ? "参考图" : "历史截图"
         panel.message = "按原始尺寸保存完整画面，左侧为\(reference)，右侧为当前截图。"
         panel.beginSheetModal(for: window) { [weak self, weak pair, weak window] response in
             guard response == .OK, let self, let pair, let window, self.workspace === pair,

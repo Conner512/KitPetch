@@ -178,7 +178,7 @@ extension AppController {
                 guard self.prefs.comparison.enabled, !reference.excluded,
                       let pixels = original.flatMap(StillFormat.pixels) ?? stored.flatMap(ComparisonPixels.decode)
                 else { return false }
-                self.showComparison(pixels, reference: reference, contentRect: composition?.contentRect)
+                self.showComparison(pixels, reference: reference, contentRect: composition?.contentRect, png: stored)
                 return true
             case .copy, .save:
                 guard let png = stored ?? original?.outputPNG() else {

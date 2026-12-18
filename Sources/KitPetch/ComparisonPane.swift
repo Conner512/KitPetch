@@ -112,7 +112,7 @@ struct ComparisonPane: NSViewRepresentable {
 
         override func magnify(with event: NSEvent) {
             guard let pane, !editor.isDraggingMark else { return }
-            let start = pane.pair.camera(pane.side).zoom ?? pane.pair.fit(size: bounds.size, density: pane.density)
+            let start = pane.pair.camera(pane.side).zoom ?? pane.pair.fit(pane.side, size: bounds.size, density: pane.density)
             let point = convert(event.locationInWindow, from: nil)
             pane.pair.zoom(pane.side, to: start * (1 + event.magnification),
                            size: bounds.size, density: pane.density, anchor: point)
