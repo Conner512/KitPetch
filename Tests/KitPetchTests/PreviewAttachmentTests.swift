@@ -49,11 +49,11 @@ final class PreviewAttachmentTests: XCTestCase, PreviewFixtures {
                 let generation = board.changeCount
                 let before = app.store.records
                 app.panels.suspendForCapture()
-                XCTAssertNil(app.panels.beginAttachment(for: id))
+                XCTAssertNil(app.panels.beginDrag(for: id))
                 app.panels.finishCapture()
-                var outgoing = app.panels.beginAttachment(for: id)
-                let item = try XCTUnwrap(outgoing?.pasteboardItem())
-                XCTAssertNil(app.panels.beginAttachment(for: id))
+                var outgoing = app.panels.beginDrag(for: id)
+                let item = try XCTUnwrap(outgoing?.attachment?.pasteboardItem())
+                XCTAssertNil(app.panels.beginDrag(for: id))
                 let url = try XCTUnwrap(item.string(forType: .fileURL).flatMap(URL.init(string:)))
                 XCTAssertEqual(url.pathExtension, "png")
                 let bytes = try Data(contentsOf: url)
@@ -61,17 +61,16 @@ final class PreviewAttachmentTests: XCTestCase, PreviewFixtures {
                 XCTAssertEqual(item.data(forType: .png), bytes)
                 XCTAssertEqual(ComparisonPixels.decode(bytes)?.width, StillFormat.pixels(of: image)?.width)
                 outgoing?.finish([])
-                app.panels.endAttachment(for: id)
                 outgoing = nil
                 XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
                 XCTAssertEqual(app.panels.previewIDs.first, id)
                 XCTAssertEqual(app.store.records, before)
                 XCTAssertEqual(board.changeCount, generation)
-                XCTAssertNotNil(app.panels.beginAttachment(for: id))
-                app.panels.endAttachment(for: id)
+                let retry = try XCTUnwrap(app.panels.beginDrag(for: id))
+                retry.finish([])
                 if let record = before.first, history {
                     app.store.delete(record.id)
-                    XCTAssertNil(app.panels.beginAttachment(for: id))
+                    XCTAssertNil(app.panels.beginDrag(for: id))
                 }
             }
         }
@@ -110,7 +109,7 @@ final class PreviewAttachmentTests: XCTestCase, PreviewFixtures {
     func testClickAndAttemptedDragNeverBothFire() async throws {
         var clicks = 0, attempts = 0
         let surface = PreviewDragSurface.Surface(.init(image: DesignFixture.note(), click: { clicks += 1 },
-            begin: { attempts += 1; return nil }, end: { XCTFail("Unstarted drag ended") }))
+            begin: { attempts += 1; return nil }))
         surface.frame = CGRect(x: 0, y: 0, width: 200, height: 120)
         func event(_ type: NSEvent.EventType, _ x: CGFloat) throws -> NSEvent {
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 60), modifierFlags: [],
@@ -147,7 +146,7 @@ final class PreviewAttachmentTests: XCTestCase, PreviewFixtures {
         let available = await panels.hasCodes(for: ref.sessionID)
         XCTAssertTrue(available)
         XCTAssertTrue(panels.beginEditing(ref))
-        XCTAssertNil(panels.beginAttachment(for: ref.sessionID))
+        XCTAssertNil(panels.beginDrag(for: ref.sessionID))
         let duringEdit = await panels.hasCodes(for: ref.sessionID)
         XCTAssertFalse(duringEdit)
         show(DesignFixture.note())

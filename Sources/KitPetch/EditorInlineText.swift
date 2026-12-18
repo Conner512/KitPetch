@@ -1,17 +1,79 @@
 import AppKit
 
+private extension NSLayoutManager {
+    /// A user-set width may eventually be too narrow for the vertical space,
+    /// especially after typing more lines. Find the nearest width that fits.
+    func layoutText(_ container: NSTextContainer, width: CGFloat, limit: CGSize) {
+        func layout(at width: CGFloat) {
+            if container.size.width != width {
+                container.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            }
+            ensureLayout(for: container)
+        }
+        layout(at: width)
+        guard width < limit.width, usedRect(for: container).height > limit.height else { return }
+        var low = width, high = limit.width
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            layout(at: middle)
+            if usedRect(for: container).height > limit.height { low = middle }
+            else { high = middle }
+        }
+        layout(at: high)
+    }
+}
+
 extension EditorMark {
     // Keep both the label and its optional border inside the crop when
     // committing text or changing the font size, border or badge diameter.
     @MainActor mutating func fitLabel(in crop: CGRect) {
-        if case .text = kind { wrapTextIfNeeded(in: crop) }
+        if case .text = kind {
+            if var textBox {
+                let padding = borderStyle?.padding ?? .zero
+                textBox.width = availableTextWidth(in: crop)
+                textBox.height = min(textBox.height, max(1, crop.height - 2 * padding.height))
+                self.textBox = textBox
+            }
+            wrapTextIfNeeded(in: crop)
+        }
         let box = bounds
         move(by: CGPoint(x: max(crop.minX - box.minX, min(0, crop.maxX - box.maxX)),
                          y: min(crop.maxY - box.maxY, max(0, crop.minY - box.minY))))
     }
 
     func availableTextWidth(in crop: CGRect) -> CGFloat {
-        max(1, crop.width - 2 * (borderStyle?.padding.width ?? 0))
+        let maximum = crop.width - 2 * (borderStyle?.padding.width ?? 0)
+        return max(1, min(textBox?.width ?? maximum, maximum))
+    }
+
+    /// Resize the content box around its opposite edge. Reflow from the
+    /// source string every time, so drag reversals never accumulate breaks.
+    @MainActor func resizedText(from box: CGRect, handle: Int, delta: CGPoint, in crop: CGRect) -> Self {
+        guard case .text = kind, !crop.isEmpty, (0...7).contains(handle) else { return self }
+        let left = handle == 0 || handle == 2 || handle == 4
+        let right = handle == 1 || handle == 3 || handle == 5
+        let bottom = handle == 0 || handle == 3 || handle == 6
+        let top = handle == 1 || handle == 2 || handle == 7
+        guard ((left || right) && delta.x != 0) || ((top || bottom) && delta.y != 0) else { return self }
+        let inset = borderStyle?.padding ?? .zero
+        let minWidth = min(box.width, weight + 2 * inset.width)
+        let minHeight = min(box.height, weight + 2 * inset.height)
+        let x0 = left ? max(crop.minX, min(box.maxX - minWidth, box.minX + delta.x)) : box.minX
+        let x1 = right ? min(crop.maxX, max(box.minX + minWidth, box.maxX + delta.x)) : box.maxX
+        let y0 = bottom ? max(crop.minY, min(box.maxY - minHeight, box.minY + delta.y)) : box.minY
+        let y1 = top ? min(crop.maxY, max(box.minY + minHeight, box.maxY + delta.y)) : box.maxY
+        var next = self
+        let height = (bottom || top) && delta.y != 0 ? y1 - y0 - 2 * inset.height : textBox?.height ?? 1
+        next.textBox = CGSize(width: max(1, x1 - x0 - 2 * inset.width), height: max(1, height))
+        next.wrapTextIfNeeded(in: crop)
+        let size = next.bounds.size
+        // Keep the last visible line when shrinking. A box cannot be made
+        // so narrow that reflow would hide part of the annotation.
+        guard size.height <= max(crop.height, box.height) + 0.01 else { return self }
+        let x = min(max(crop.minX, left ? box.maxX - size.width : x0), crop.maxX - size.width)
+        let y = max(min(crop.maxY, top ? box.minY + size.height : y1), crop.minY + size.height)
+        next.move(by: CGPoint(x: x + inset.width - a.x, y: y - inset.height - a.y))
+        return next
     }
 
     /// Export uses draw(at:), which respects explicit newlines but has no
@@ -26,7 +88,9 @@ extension EditorMark {
         container.lineFragmentPadding = 0
         manager.addTextContainer(container)
         storage.addLayoutManager(manager)
-        manager.ensureLayout(for: container)
+        let padding = borderStyle?.padding ?? .zero
+        manager.layoutText(container, width: width, limit: crop.insetBy(dx: padding.width, dy: padding.height).size)
+        textBox?.width = container.size.width
         let source = label.string as NSString
         var breaks: [Int] = []
         manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: container)) { _, _, _, range, _ in
@@ -57,8 +121,8 @@ extension EditorSurface {
             removeInlineText()
             let box = EditorInlineText(id: mark.id, text: text)
             inlineText = box
-            box.update(mark: mark, crop: stage.document.state.crop, image: contentFrame)
             addSubview(box)
+            box.update(mark: mark, crop: stage.document.state.crop, image: contentFrame)
             window?.makeFirstResponder(box.input)
             box.input.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
             box.scrollToVisible(box.bounds)
@@ -68,6 +132,7 @@ extension EditorSurface {
     private func removeInlineText() {
         guard let box = inlineText else { return }
         inlineText = nil
+        resetDrag()
         if window?.firstResponder === box.input { window?.makeFirstResponder(self) }
         box.input.undoManager?.removeAllActions()
         box.removeFromSuperview()
@@ -90,6 +155,8 @@ final class EditorInlineText: NSView {
     private var weight: CGFloat?
     private var border: EditorTextBorder?
     private var labelRect = CGRect.zero
+    private(set) var selection: EditorSelection?
+    private(set) var sourceFrame = CGRect.zero
     override var isFlipped: Bool { true }
 
     init(id: UUID, text: String) {
@@ -110,7 +177,7 @@ final class EditorInlineText: NSView {
         input.string = text
         input.allowsUndo = true
         input.setAccessibilityLabel("图片上的文字")
-        input.setAccessibilityHelp("回车换行，按 Command 和回车完成，按 Esc 取消。")
+        input.setAccessibilityHelp("拖动框边可调整文字区域。回车换行，按 Command 和回车完成，按 Esc 取消。")
         addSubview(input)
     }
 
@@ -143,11 +210,10 @@ final class EditorInlineText: NSView {
             input.typingAttributes = attributes
             input.insertionPointColor = mark.ink.color
         }
-        let available = mark.availableTextWidth(in: crop)
-        if container.size.width != available {
-            container.size = CGSize(width: available, height: CGFloat.greatestFiniteMagnitude)
-        }
-        manager.ensureLayout(for: container)
+        let inset = mark.borderStyle?.padding ?? .zero
+        manager.layoutText(container, width: mark.availableTextWidth(in: crop),
+                           limit: crop.insetBy(dx: inset.width, dy: inset.height).size)
+        let available = container.size.width
         // usedRect(for:) may count the empty area after a line break as
         // occupied. Measuring each line prevents a jump to full width.
         var extent = CGSize(width: 0, height: lineHeight)
@@ -156,46 +222,38 @@ final class EditorInlineText: NSView {
             extent.height = max(extent.height, used.maxY)
         }
         let sx = image.width / crop.width, sy = image.height / crop.height
-        let width = min(available, extent.width)
-        let height = max(extent.height, manager.extraLineFragmentUsedRect.maxY)
+        let width = mark.textBox == nil ? min(available, extent.width) : available
+        let requestedHeight = min(mark.textBox?.height ?? 0, max(1, crop.height - 2 * inset.height))
+        let height = max(extent.height, manager.extraLineFragmentUsedRect.maxY, requestedHeight)
         border = input.string.isEmpty ? nil : mark.borderStyle
-        let inset = mark.borderStyle?.padding ?? .zero
         // Leave the caret at the click. Slide the label inwards only when
         // it would cross the crop, as the document does when committing.
         let x = max(inset.width, min(crop.width - width - inset.width, mark.a.x - crop.minX))
         let y = max(inset.height, min(crop.height - height - inset.height, crop.maxY - mark.a.y))
-        let boxWidth = border == nil ? min(crop.width, max(86 / sx, width + 5 / sx)) : width
-        let left = min(x, crop.width - boxWidth)
         let padX = max(6 / sx, inset.width), padY = max(5 / sy, inset.height)
+        let boxWidth = input.string.isEmpty && mark.textBox == nil ? min(available, 86 / sx) : width
+        let left = min(x, crop.width - boxWidth - inset.width)
         let size = CGSize(width: boxWidth + 2 * padX, height: height + 2 * padY)
         frame = CGRect(x: image.minX + (left - padX) * sx, y: image.maxY - (y + height + padY) * sy,
                        width: size.width * sx, height: size.height * sy)
         bounds = CGRect(origin: .zero, size: size)
-        labelRect = CGRect(x: x - left + padX, y: padY, width: width, height: height)
+        labelRect = CGRect(x: padX, y: padY, width: boxWidth, height: height)
         input.frame = CGRect(x: x - left + padX, y: padY, width: max(1, boxWidth - (x - left)) + 2 / sx,
                              height: height + 1 / sy)
+        sourceFrame = CGRect(x: crop.minX + left, y: crop.maxY - y - height,
+                             width: boxWidth, height: height).insetBy(dx: -inset.width, dy: -inset.height)
+        if let surface = superview as? EditorSurface {
+            let outline = border?.box(around: labelRect) ?? labelRect
+            selection = EditorSelection(textFrame: convert(outline, to: surface), bordered: border != nil,
+                                        canvas: surface.bounds)
+            surface.needsDisplay = true
+        }
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ink, frame.width > 0 else { return }
-        // The permanent border is also the editing outline while typing.
-        if let border, let ctx = NSGraphicsContext.current?.cgContext {
-            border.draw(around: labelRect, ink: ink, in: ctx)
-            return
-        }
-        let unit = bounds.width / frame.width
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5 * unit, dy: 1.5 * unit),
-                                xRadius: 5 * unit, yRadius: 5 * unit)
-        let contrast = ink == .white ? NSColor.black : .white
-        contrast.withAlphaComponent(ink == .white ? 0.32 : 0.12).setFill()
-        path.fill()
-        contrast.withAlphaComponent(0.8).setStroke()
-        path.lineWidth = 3 * unit
-        path.stroke()
-        ink.color.setStroke()
-        path.lineWidth = 1.5 * unit
-        path.stroke()
+        guard let ink, let border, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        border.draw(around: labelRect, ink: ink, in: ctx)
     }
 }
 

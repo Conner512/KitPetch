@@ -477,7 +477,7 @@ struct ImageEditorView: View {
         case .select: return "选择 · 绘制时也能直接拖动标注，双击修改文字"
         case .mask: hint = "遮盖 · 不透明遮盖、马赛克或模糊"
         case .number: hint = "编号 · 单击放置连续编号"
-        case .text: hint = "文字 · 在图上输入，回车换行，⌘↩ 完成"
+        case .text: hint = "文字 · 在图上输入，拖动边框调整区域，回车换行，⌘↩ 完成"
         default: hint = tool.rawValue
         }
         return hint + "\n直接拖动可移动标注，按住 ⌥ 可在标注上继续绘制"
@@ -803,7 +803,7 @@ private struct EditorDeleteMark: View {
     }
 }
 
-private struct EditorPalette: View {
+struct EditorPalette: View {
     @Binding var selection: EditorInk
     private static let gap: CGFloat = 10
     private static let swatch: CGFloat = 24

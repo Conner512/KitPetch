@@ -6,7 +6,6 @@ import SwiftUI
         case history, current
 
         var other: Self { self == .history ? .current : .history }
-        var title: String { self == .history ? "历史" : "当前" }
     }
 
     enum Tool: String, CaseIterable {
@@ -73,14 +72,46 @@ import SwiftUI
         }
     }
 
+    let manual: Bool
+    func title(_ side: Side) -> String {
+        side == .current ? "当前" : (manual ? "参考" : "历史")
+    }
+
     @Published private var history: Pane
     @Published private var current: Pane
     @Published private(set) var active = Side.history
     @Published private(set) var linked = true
     @Published private(set) var tool = Tool.move
-    @Published var ink = EditorInk.red
+    @Published private var brushInk = EditorInk.red
 
-    init(old: CGImage, current: CGImage, marks: Marks? = nil) {
+    private var activeMark: EditorMark? {
+        let pane = self[active]
+        if let draft = pane.draft { return draft }
+        guard let id = pane.selected else { return nil }
+        return pane.document.state.marks.first { $0.id == id }
+    }
+
+    var canChangeInk: Bool {
+        if let mark = activeMark { return EditorMaskMode(kind: mark.kind) == nil }
+        return tool != .cover && tool != .mosaic
+    }
+
+    /// A selected annotation takes precedence over the next stroke. Change
+    /// a live text draft in place, keeping the entire edit as one undo step.
+    var ink: EditorInk {
+        get { activeMark?.ink ?? (canChangeInk ? brushInk : .black) }
+        set {
+            guard canChangeInk else { return }
+            if brushInk != newValue { brushInk = newValue }
+            guard var mark = activeMark, mark.ink != newValue else { return }
+            mark.ink = newValue
+            if self[active].draft != nil { self[active].draft = mark }
+            else { self[active].document.put(mark) }
+        }
+    }
+
+    init(old: CGImage, current: CGImage, marks: Marks? = nil, manual: Bool = false) {
+        self.manual = manual
         history = Pane(old)
         self.current = Pane(current)
         if let marks {
@@ -103,14 +134,14 @@ import SwiftUI
 
     func setLinked(_ on: Bool) {
         guard linked != on else { return }
+        if on {
+            self[active.other].camera = camera(active)
+        } else {
+            // Recompute the original fit in each viewport at its current size.
+            history.camera = Camera()
+            current.camera = Camera()
+        }
         linked = on
-        if on { self[active.other].camera = camera(active) }
-        else { reset() }
-    }
-
-    func reset() {
-        history.camera = Camera()
-        current.camera = Camera()
     }
 
     func fit(size: CGSize, density: CGFloat) -> CGFloat {
@@ -136,7 +167,7 @@ import SwiftUI
     }
 
     private func update(_ side: Side, _ next: Camera) {
-        if active != side { active = side }
+        if active != side, !editingText { activate(side) }
         if self[side].camera != next { self[side].camera = next }
         if linked, self[side.other].camera != next { self[side.other].camera = next }
     }
@@ -217,7 +248,7 @@ import SwiftUI
     /// Reuse the editor's hit testing, text input, undo and source-pixel
     /// rendering without issuing a second capture or opening an editor window.
     func canvas(_ side: Side) -> EditorCanvas {
-        let brush = EditorBrush(tool: tool.editor, ink: ink, maskMode: tool == .mosaic ? .mosaic : .solid)
+        let brush = EditorBrush(tool: tool.editor, ink: brushInk, maskMode: tool == .mosaic ? .mosaic : .solid)
         return EditorCanvas(document: Binding(get: { self.document(side) }, set: {
             self.activate(side)
             self[side].document = $0

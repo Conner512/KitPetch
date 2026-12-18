@@ -5,23 +5,23 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.0</title>
-      <sparkle:version>45</sparkle:version>
-      <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
+      <title>KitPetch 0.7.1</title>
+      <sparkle:version>46</sparkle:version>
+      <sparkle:shortVersionString>0.7.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[截图对照、二维码与录制
+      <description sparkle:format="plain-text"><![CDATA[文字框调整、连续拖放与手动对照
 
-• 区域截图和录制会预选上次确认的范围，可移动、缩放或重新框选。截图需按回车或点击确认。
-• 从「屏幕录制」统一选择 GIF、MP4 或 MOV。截图和录制均可从浮窗拖出文件。
-• 并排对照支持联动缩放和移动，可在两侧标注、遮挡并导出完整 PNG。
-• 截图含二维码时，点浮窗图标放大，直接点码查看或复制内容。
-• 剪贴板支持单次「去换行粘贴」，保留原记录。
-• 菜单栏可直接检查更新，设置中可按间隔、每天或每周指定时间检查。
+• 关闭文字边框时，输入和选中仅显示临时细蓝框。拖动边或角即可调整文字区域，字号保持不变。
+• 修复浮窗拖放中断后无法再次拖动的问题，兼顾重复拖出和取消后重试。
+• 区域截图工具栏统一按钮尺寸，移除「重新框选」。修改宽高后按一次回车即可截图。
+• 剪贴板图片可以直接拖入截图对照窗口，放在左侧作为参考图。
+• 关闭联动自动恢复两侧初始视图并保留标注。右上角保留唯一的导出入口。
+• 点击色点即可直接选色，支持修改已选标注的颜色。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.0/KitPetch-0.7.0.dmg" type="application/octet-stream" length="6887418" sparkle:edSignature="Iv0+y/NWQ7Zk3zN7YnngUo6Pg7cDhOc1W0V+WmL0xZItrQf+zUXE/RyQJJBIgl4gTS6y2jfI/+JWUi366ocUDg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.1/KitPetch-0.7.1.dmg" type="application/octet-stream" length="6930608" sparkle:edSignature="Mw1pFPVTvFVztVuy5YsfkVprJeDLv6l39RQBPV2R2Pt2jowvjwwoPaxuqxj99aqzqy+ZxgYKsdSStOPPsfaQDw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: WXU5SOlOLb6kDaiWvISLPasup6c5mCZBVj3yzkDBzeyI1gptxyX8gvk1yQ3mtLp1rZwP0mAgs4WVp5daZHydBQ==
-length: 1732
+edSignature: Ksw+9kqilZW5C9m1xLtl+SW4BMHITgt3GqXtWbQXhHHxy3kmorTT0fb8O2dkLxkgzFIbjXm6WcNd81r8TUzOAA==
+length: 1779
 -->

@@ -21,11 +21,10 @@ final class PreviewDropTests: XCTestCase, PreviewFixtures, SilentRecordingFixtur
         let generation = board.changeCount
         let history = app.store.records
         let previews = app.panels.previewIDs
-        var outgoing = app.panels.beginAttachment(for: id)
-        let item = try XCTUnwrap(outgoing?.pasteboardItem())
+        var outgoing = app.panels.beginDrag(for: id)
+        let item = try XCTUnwrap(outgoing?.attachment?.pasteboardItem())
         if receiver == .immediate { try copyFile(item, into: inbox) }
         outgoing?.finish(receiver == .rejected ? [] : .copy, grace: .seconds(1))
-        app.panels.endAttachment(for: id)
         outgoing = nil
         XCTAssertEqual(app.panels.previewIDs, previews)
         if receiver != .rejected {
@@ -43,8 +42,8 @@ final class PreviewDropTests: XCTestCase, PreviewFixtures, SilentRecordingFixtur
         let delivered = try FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)
         if receiver == .rejected {
             XCTAssertTrue(delivered.isEmpty)
-            XCTAssertNotNil(app.panels.beginAttachment(for: id), "A rejected drag must leave the card usable")
-            app.panels.endAttachment(for: id)
+            let retry = try XCTUnwrap(app.panels.beginDrag(for: id), "A rejected drag must leave the card usable")
+            retry.finish([])
             app.panels.closeAllPreviews()
             return nil
         }

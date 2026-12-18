@@ -18,30 +18,19 @@ struct ComparisonTools: View {
                 .labelsHidden().pickerStyle(.segmented).frame(width: 112)
             } else {
                 Label("并排对照", systemImage: "rectangle.split.2x1")
-                    .help("未能可靠对齐，已并排显示")
+                    .help(pair.manual ? "对照拖入的参考图和当前截图" : "未能可靠对齐，已并排显示")
             }
-            HStack(spacing: 0) {
-                Button {
-                    pair.setLinked(!pair.linked)
-                } label: {
-                    Label("联动", systemImage: pair.linked ? "link" : "link.badge.plus")
-                        .foregroundStyle(pair.linked ? KP.accent : KP.muted)
-                        .padding(.horizontal, 7).frame(height: 30).contentShape(Rectangle())
-                }
-                .accessibilityValue(pair.linked ? "已开启" : "已关闭")
-                .help("同步缩放和移动。关闭时两侧恢复初始视图，保留标注")
-                Menu {
-                    Toggle("联动", isOn: Binding(get: { pair.linked }, set: { pair.setLinked($0) }))
-                    Button("恢复初始视图") { pair.reset() }
-                    Divider()
-                    Button("导出并排图…", action: export)
-                } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .frame(width: 18).padding(.trailing, 4)
-                .accessibilityLabel("对照菜单").help("对照菜单")
-            }.background(KPGlass(radius: 16))
+            Button {
+                pair.setLinked(!pair.linked)
+            } label: {
+                Label("联动", systemImage: pair.linked ? "link" : "link.badge.plus")
+                    .foregroundStyle(pair.linked ? KP.accent : KP.muted)
+                    .padding(.horizontal, 10).frame(height: 30)
+                    .background(KPGlass(radius: 16)).contentShape(Capsule())
+            }
+            .accessibilityAddTraits(pair.linked ? .isSelected : [])
+            .accessibilityValue(pair.linked ? "已开启" : "已关闭")
+            .help(pair.linked ? "关闭联动并恢复两侧初始视图，保留标注" : "联动两侧的缩放与移动")
             Spacer(minLength: 0)
             HStack(spacing: 2) {
                 ForEach(ComparisonWorkspace.Tool.allCases, id: \.self) { tool in
@@ -59,30 +48,19 @@ struct ComparisonTools: View {
                     .help(tool.help)
                 }
                 Divider().frame(height: 16).padding(.horizontal, 4)
-                Menu {
-                    Picker("标注颜色", selection: $pair.ink) {
-                        ForEach(EditorInk.allCases, id: \.self) { ink in
-                            Label(ink.rawValue, systemImage: "circle.fill")
-                                .foregroundStyle(Color(nsColor: ink.color)).tag(ink)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "circle.fill").font(.system(size: 16))
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 27, height: 27)
-                .tint(Color(nsColor: pair.ink.color))
-                .help("设置形状和文字的颜色，实色遮挡始终为黑色").accessibilityLabel("标注颜色")
+                ComparisonInkButton(pair: pair)
+                    .id(ObjectIdentifier(pair))
             }.padding(3).background(KPGlass(radius: 18))
             Spacer(minLength: 0)
             HStack(spacing: 0) {
                 Button { pair.undo() } label: {
                     Image(systemName: "arrow.uturn.backward").frame(width: 27, height: 30).contentShape(Rectangle())
                 }.keyboardShortcut(pair.editingText ? nil : KeyboardShortcut("z", modifiers: .command))
-                .disabled(!pair.canUndo).help("撤销\(pair.active.title)截图的标注").accessibilityLabel("撤销")
+                .disabled(!pair.canUndo).help("撤销\(pair.title(pair.active))截图的标注").accessibilityLabel("撤销")
                 Button { pair.redo() } label: {
                     Image(systemName: "arrow.uturn.forward").frame(width: 27, height: 30).contentShape(Rectangle())
                 }.keyboardShortcut(pair.editingText ? nil : KeyboardShortcut("z", modifiers: [.command, .shift]))
-                .disabled(!pair.canRedo).help("重做\(pair.active.title)截图的标注").accessibilityLabel("重做")
+                .disabled(!pair.canRedo).help("重做\(pair.title(pair.active))截图的标注").accessibilityLabel("重做")
             }
             Button("导出并排图…", action: export)
                 .buttonStyle(.borderedProminent).controlSize(.regular)
@@ -91,6 +69,35 @@ struct ComparisonTools: View {
         .lineLimit(1).buttonStyle(.plain)
         .font(.system(size: 13, weight: .medium))
         .padding(.horizontal, 14)
+    }
+}
+
+/// Native menu symbols all inherit the same tint. Use the editor's color
+/// swatches directly so each preview matches the pixels drawn on the image.
+@MainActor
+private struct ComparisonInkButton: View {
+    @ObservedObject var pair: ComparisonWorkspace
+    @State private var picking = false
+
+    var body: some View {
+        Button { picking.toggle() } label: {
+            Circle()
+                .fill(Color(nsColor: pair.ink.color))
+                .overlay(Circle().strokeBorder(Color.gray.opacity(0.45)))
+                .frame(width: 18, height: 18)
+                .frame(width: 30, height: 30).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("标注颜色")
+        .accessibilityValue(pair.ink.rawValue)
+        .disabled(!pair.canChangeInk)
+        .help(pair.canChangeInk ? "标注颜色 · " + pair.ink.rawValue : "马赛克和实色遮挡不支持改色")
+        .popover(isPresented: $picking) {
+            EditorPalette(selection: Binding(get: { pair.ink }, set: {
+                pair.ink = $0
+                picking = false
+            })).padding(12)
+        }
     }
 }
 
@@ -113,17 +120,21 @@ struct ComparisonPairStage: View {
         GeometryReader { proxy in
             let size = CGSize(width: proxy.size.width, height: max(1, proxy.size.height - 40))
             let crop = pair.document(side).state.crop
+            let title = pair.title(side)
+            let dimensions = "\(Int(crop.width)) × \(Int(crop.height)) px"
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Button { pair.activate(side) } label: {
-                        Text(side.title).fontWeight(.semibold)
+                        Text(title).fontWeight(.semibold)
                             .foregroundStyle(pair.active == side && (!pair.linked || pair.canUndo || pair.canRedo)
                                              ? KP.accent : Color.primary)
-                    }.buttonStyle(.plain).help("切换到\(side.title)截图")
+                    }.buttonStyle(.plain).help("切换到\(title)截图")
                     ViewThatFits(in: .horizontal) {
-                        Text(verbatim: "\(date)   \(Int(crop.width)) × \(Int(crop.height)) px")
-                        Text(date)
-                        Text(verbatim: "\(Int(crop.width)) × \(Int(crop.height)) px")
+                        if !date.isEmpty {
+                            Text(verbatim: "\(date)   \(dimensions)")
+                            Text(date)
+                        }
+                        Text(verbatim: dimensions)
                     }.foregroundStyle(KP.muted)
                     Spacer(minLength: 2)
                     ComparisonZoomControls(
@@ -131,13 +142,13 @@ struct ComparisonPairStage: View {
                             pair.zoom(side, to: $0, size: size, density: density)
                         }),
                         fit: pair.fit(size: size, density: density),
-                        side: side, shortcuts: pair.active == side && !pair.editingText
+                        sideTitle: title, shortcuts: pair.active == side && !pair.editingText
                     )
                 }
                 .font(.system(size: 12)).monospacedDigit().lineLimit(1)
                 .frame(height: 40).padding(.horizontal, 14)
                 ComparisonPane(pair: pair, side: side, density: density)
-                    .accessibilityLabel("\(side.title)截图")
+                    .accessibilityLabel("\(title)截图")
             }
         }
     }
@@ -147,15 +158,15 @@ struct ComparisonPairStage: View {
 struct ComparisonZoomControls: View {
     @Binding var zoom: CGFloat?
     let fit: CGFloat
-    var side: ComparisonWorkspace.Side?
+    var sideTitle: String?
     var shortcuts = true
 
     private static let levels: [CGFloat] = [0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8]
 
     var body: some View {
         let level = zoom ?? fit
-        let edge: CGFloat = side == nil ? 28 : 25
-        let title = (side?.title ?? "") + "截图"
+        let edge: CGFloat = sideTitle == nil ? 28 : 25
+        let title = (sideTitle ?? "") + "截图"
         HStack(spacing: 0) {
             Button { zoom = Self.levels.last { $0 < level - 0.001 } } label: {
                 Image(systemName: "minus").frame(width: edge, height: edge).contentShape(Circle())
@@ -172,7 +183,7 @@ struct ComparisonZoomControls: View {
             } label: {
                 Text(zoom == nil ? "适合窗口" : "\(Int((level * 100).rounded()))%").monospacedDigit()
             }
-            .menuStyle(.borderlessButton).frame(width: side == nil ? 86 : 76)
+            .menuStyle(.borderlessButton).frame(width: sideTitle == nil ? 86 : 76)
             .accessibilityLabel("\(title)缩放比例").help("双指捏合缩放，双击切换实际像素与适合窗口")
             Button { zoom = Self.levels.first { $0 > level + 0.001 } } label: {
                 Image(systemName: "plus").frame(width: edge, height: edge).contentShape(Circle())
@@ -196,7 +207,8 @@ extension ComparisonSession {
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd HH.mm.ss.SSS"
         panel.nameFieldStringValue = "KitPetch 对照 " + format.string(from: Date()) + ".png"
-        panel.message = "按原始尺寸保存完整画面，左侧为历史截图，右侧为当前截图。"
+        let reference = manualActive ? "参考图" : "历史截图"
+        panel.message = "按原始尺寸保存完整画面，左侧为\(reference)，右侧为当前截图。"
         panel.beginSheetModal(for: window) { [weak self, weak pair, weak window] response in
             guard response == .OK, let self, let pair, let window, self.workspace === pair,
                   let url = panel.url else { return }

@@ -6,6 +6,8 @@ private typealias CompareState<Value> = State<Value>
 struct ComparisonView: View {
     @ObservedObject var session: ComparisonSession
     var thumbnailProvider: ((UUID) async -> CGImage?)?
+    var openClipboard: (() -> Void)?
+    @CompareState private var targeted = false
     @Environment(\.displayScale) private var density
     @CompareState private var sideBySide = false
     @CompareState private var zoom: CGFloat?
@@ -54,6 +56,24 @@ struct ComparisonView: View {
             }
             .background(KP.background)
         }
+        .onDrop(of: ComparisonImageDrop.accepted, isTargeted: $targeted) { providers in
+            session.acceptDrop(providers)
+        }
+        .overlay {
+            if targeted {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(KP.accent.opacity(0.07))
+                    .strokeBorder(KP.accent, lineWidth: 2)
+                    .overlay {
+                        Label(session.manualActive || session.old != nil ? "松开以替换左侧参考图" : "松开以并排对照", systemImage: "photo.badge.plus")
+                            .font(.system(size: 14, weight: .medium))
+                            .padding(.horizontal, 18).frame(height: 42)
+                            .background(.regularMaterial, in: Capsule())
+                    }
+                    .padding(6).allowsHitTesting(false)
+            }
+        }
+        .onChange(of: session.manualActive) { _, _ in sideBySide = false; zoom = nil }
         .onChange(of: session.selectedID) { _, _ in sideBySide = false; zoom = nil }
         .onChange(of: sideBySide) { _, _ in session.workspace?.commitText(); zoom = nil }
         .tint(KP.accent)
@@ -136,6 +156,30 @@ struct ComparisonView: View {
         }.monospacedDigit().font(.system(size: 12)).lineLimit(1)
     }
 
+    @ViewBuilder private var manualControls: some View {
+        if session.hasManualReference {
+            HStack(spacing: 0) {
+                Button(action: session.showManualReference) {
+                    Label("手动参考", systemImage: "photo")
+                        .padding(.leading, 10).padding(.trailing, 4).frame(height: 26)
+                        .contentShape(Rectangle())
+                }
+                .help("查看手动拖入的图片")
+                .accessibilityAddTraits(session.manualActive ? [.isSelected] : [])
+                Button(action: session.removeManualReference) {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
+                        .frame(width: 24, height: 26).contentShape(Rectangle())
+                }.accessibilityLabel("移除手动参考图").help("移除手动参考图及其对照标注")
+            }
+            .foregroundStyle(session.manualActive ? KP.accent : KP.muted)
+            .background(session.manualActive ? KP.highlight : KP.canvas.opacity(0.55), in: Capsule())
+        }
+        Button { openClipboard?() } label: {
+            Label(session.hasManualReference ? "剪贴板" : "从剪贴板拖入图片", systemImage: "clipboard")
+                .foregroundStyle(KP.accent).frame(height: 26).contentShape(Rectangle())
+        }.help("打开剪贴板，将一张图片拖到对照窗口。也可从访达拖入本机图片。")
+    }
+
     private func history(compact: Bool, width: CGFloat) -> some View {
         let cards = session.candidates
         let shown = max(1, Int((width - 22) / (compact ? 142 : 164)))
@@ -149,13 +193,19 @@ struct ComparisonView: View {
                         .padding(.horizontal, 7).padding(.vertical, 2)
                         .background(Color.primary.opacity(0.07), in: Capsule())
                 }
-                if session.searching { ProgressView().controlSize(.small) }
-                if let message = session.status {
+                if session.loadingDrop || session.searching { ProgressView().controlSize(.small) }
+                if session.loadingDrop {
+                    Text("正在读取图片…").foregroundStyle(KP.muted)
+                } else if let error = session.dropError {
+                    Text(error).foregroundStyle(.orange).help(error).truncationMode(.tail)
+                } else if let message = session.status {
                     Text(message).foregroundStyle(KP.muted).help(message)
-                } else if !cards.isEmpty && session.selectedID == nil {
+                } else if !cards.isEmpty && session.selectedID == nil && !session.manualActive {
                     Text("选择一张历史截图开始对照").foregroundStyle(KP.muted)
                 }
                 Spacer(minLength: 6)
+                manualControls.fixedSize()
+                Divider().frame(height: 16)
                 Button {
                     if session.searching { session.cancelSearch() }
                     else { session.searchAgain() }

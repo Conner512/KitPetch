@@ -41,7 +41,7 @@ struct ComparisonPane: NSViewRepresentable {
             }
             pane = next
             editor.stage = canvas
-            setAccessibilityLabel(next.side.title + "截图")
+            setAccessibilityLabel(next.pair.title(next.side) + "截图")
             position()
         }
 

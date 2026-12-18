@@ -5,8 +5,18 @@ import SwiftUI
 /// A drag owns its input even if the preview closes while the receiver reads.
 final class PreviewAttachment: Sendable {
     let url: URL
-    private let recording: RecordingScratch?
-    private let directory: URL?
+    // Hold the file, not the full-size PNG buffer, for deferred readers.
+    private final class Lease: Sendable {
+        let recording: RecordingScratch?
+        let directory: URL?
+        init(recording: RecordingScratch? = nil, directory: URL? = nil) {
+            self.recording = recording
+            self.directory = directory
+        }
+        deinit { if let directory { try? FileManager.default.removeItem(at: directory) } }
+    }
+
+    private let lease: Lease?
     private let inlinePNG: Data?
 
     /// Reuse a completed auto-save only if it still contains what we wrote.
@@ -34,8 +44,7 @@ final class PreviewAttachment: Sendable {
     init?(recording: RecordingScratch) {
         guard FileManager.default.isReadableFile(atPath: recording.url.path) else { return nil }
         self.url = recording.url
-        self.recording = recording
-        self.directory = nil
+        self.lease = Lease(recording: recording)
         self.inlinePNG = nil
     }
 
@@ -43,8 +52,7 @@ final class PreviewAttachment: Sendable {
         guard !png.isEmpty else { return nil }
         if let existing = saved?.current {
             url = existing
-            directory = nil
-            recording = nil
+            lease = nil
             inlinePNG = png
             return
         }
@@ -57,13 +65,8 @@ final class PreviewAttachment: Sendable {
             catch { try? FileManager.default.removeItem(at: directory); return nil }
         } catch { return nil }
         self.url = url
-        self.directory = directory
-        self.recording = nil
-        self.inlinePNG = nil
-    }
-
-    deinit {
-        if let directory { try? FileManager.default.removeItem(at: directory) }
+        lease = Lease(directory: directory)
+        inlinePNG = png
     }
 
     /// Offer one item, with the file URL first for attachment targets, while
@@ -72,24 +75,21 @@ final class PreviewAttachment: Sendable {
         let item = NSPasteboardItem()
         item.setString(url.absoluteString, forType: .fileURL)
         if let inlinePNG { item.setData(inlinePNG, forType: .png) }
-        else if directory != nil, let bytes = try? Data(contentsOf: url, options: .mappedIfSafe) {
-            item.setData(bytes, forType: .png)
-        }
         return item
     }
 
     private static let receipt = ".kitpetch-drop"
-    private static let graceSeconds: TimeInterval = 600
+    static let graceSeconds: TimeInterval = 600
 
     func finish(_ operation: NSDragOperation, grace: Duration = .seconds(PreviewAttachment.graceSeconds)) {
-        guard !operation.isEmpty, directory != nil || recording != nil else { return }
+        guard !operation.isEmpty, let lease else { return }
         // Only mark our own temporary files. The receiver may defer opening
         // the URL until after the card closes or the app restarts for an update.
         let receipt = url.deletingLastPathComponent().appendingPathComponent(Self.receipt)
         try? Data(url.lastPathComponent.utf8).write(to: receipt, options: .atomic)
-        Task { [self] in
+        Task { [lease] in
             try? await Task.sleep(for: grace)
-            withExtendedLifetime(self) {}
+            withExtendedLifetime(lease) {}
         }
     }
 
@@ -141,21 +141,68 @@ final class PreviewAttachment: Sendable {
 
 }
 
+/// AppKit may finish an old drag after a view has been replaced or a new
+/// gesture has already begun. Each gesture owns its own immutable callback.
+@MainActor
+final class PreviewDragSource: NSObject, NSDraggingSource {
+    private(set) var attachment: PreviewAttachment?
+    private let ended: (PreviewDragSource) -> Void
+    private var recovery: Task<Void, Never>?
+
+    init(_ attachment: PreviewAttachment, ended: @escaping (PreviewDragSource) -> Void) {
+        self.attachment = attachment
+        self.ended = ended
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        .copy
+    }
+    func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        finish(operation)
+    }
+
+    func finish(_ operation: NSDragOperation, grace: Duration = .seconds(PreviewAttachment.graceSeconds)) {
+        guard let attachment else { return }
+        self.attachment = nil
+        recovery?.cancel()
+        recovery = nil
+        attachment.finish(operation, grace: grace)
+        ended(self)
+    }
+
+    // If AppKit never delivers endedAt, release the preview timer once the
+    // button is up. A receiver may already be reading the URL, so keep it
+    // available for the normal grace period on an ambiguous completion.
+    func recoverAfterMouseUp(interval: Duration = .milliseconds(350),
+                             isPressed: @escaping @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }) {
+        guard attachment != nil, recovery == nil else { return }
+        recovery = Task { [weak self] in
+            repeat {
+                do { try await Task.sleep(for: interval) } catch { return }
+                guard self != nil, !Task.isCancelled else { return }
+            } while isPressed()
+            self?.finish(.copy)
+        }
+    }
+}
+
 /// A press becomes exactly one click or one native drag. SwiftUI buttons
 /// for the surrounding toolbar remain above this surface in the view tree.
 struct PreviewDragSurface: NSViewRepresentable {
     let image: NSImage
     let click: () -> Void
-    let begin: () -> PreviewAttachment?
-    let end: () -> Void
+    let begin: () -> PreviewDragSource?
 
     func makeNSView(context: Context) -> Surface { Surface(self) }
     func updateNSView(_ view: Surface, context: Context) { view.content = self }
+    static func dismantleNSView(_ view: Surface, coordinator: ()) { view.reset() }
 
-    final class Surface: NSView, NSDraggingSource {
+    class Surface: NSView {
         var content: PreviewDragSurface
         private var down: CGPoint?
-        private var active: PreviewAttachment?
+        private weak var lastSource: PreviewDragSource?
+
         init(_ content: PreviewDragSurface) {
             self.content = content
             super.init(frame: .zero)
@@ -165,8 +212,18 @@ struct PreviewDragSurface: NSViewRepresentable {
         override var mouseDownCanMoveWindow: Bool { false }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) {
-            guard active == nil else { return }
+            // A new physical press always supersedes the previous gesture.
+            reset()
             down = event.locationInWindow
+        }
+        func reset() {
+            down = nil
+            lastSource?.finish(.copy)
+            lastSource = nil
+        }
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { reset() }
+            super.viewWillMove(toWindow: newWindow)
         }
         override func mouseUp(with event: NSEvent) {
             guard down != nil else { return }
@@ -177,22 +234,21 @@ struct PreviewDragSurface: NSViewRepresentable {
             let location = event.locationInWindow
             guard let start = down, hypot(start.x - location.x, start.y - location.y) >= 4 else { return }
             down = nil
-            guard let attachment = content.begin() else { return }
-            active = attachment
+            guard let source = content.begin(), let attachment = source.attachment else { return }
+            lastSource = source
             let item = NSDraggingItem(pasteboardWriter: attachment.pasteboardItem())
             let size = content.image.size
             let scale = min(1, bounds.width / max(1, size.width), bounds.height / max(1, size.height))
             let frame = CGRect(x: bounds.midX - size.width * scale / 2, y: bounds.midY - size.height * scale / 2,
                                width: size.width * scale, height: size.height * scale)
             item.setDraggingFrame(frame, contents: content.image)
-            beginDraggingSession(with: [item], event: event, source: self)
+            startDrag(item, event: event, source: source)
         }
-        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
-        func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
-        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-            active?.finish(operation)
-            active = nil
-            content.end()
+
+        func startDrag(_ item: NSDraggingItem, event: NSEvent, source: PreviewDragSource) {
+            guard window != nil else { source.finish([]); return }
+            beginDraggingSession(with: [item], event: event, source: source)
+            source.recoverAfterMouseUp()
         }
     }
 }

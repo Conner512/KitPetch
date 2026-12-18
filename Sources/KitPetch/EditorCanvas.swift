@@ -94,6 +94,7 @@ final class EditorSurface: NSView {
     private var current: CGPoint?
     private var moving: EditorMark?
     private var handle: Int?
+    private var inlineResizeFrame: CGRect?
     private var penSamples: [CGPoint] = []
 
     override var acceptsFirstResponder: Bool { true }
@@ -145,15 +146,35 @@ final class EditorSurface: NSView {
             // grab an unselected image by its edge to leave the middle usable.
             if mark.photo != nil, mark.id != selected, stage.brush.tool != .select,
                mark.bounds.insetBy(dx: tolerance, dy: tolerance).contains(pixel) { continue }
-            if mark.contains(pixel, tolerance: tolerance) { return (mark, nil) }
+            guard mark.contains(pixel, tolerance: tolerance) else { continue }
+            if mark.id != selected, mark.textBorder {
+                let guide = EditorSelection(mark, crop: state.crop, frame: frame, canvas: bounds)
+                return (mark, guide.handle(at: point))
+            }
+            return (mark, nil)
         }
         return nil
+    }
+
+    // The edge of an inline box can lie over the NSTextView, especially
+    // near a crop boundary. Keep the middle available to the text system.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if let inlineText, inlineText.selection?.handle(at: convert(point, from: superview)) != nil {
+            return self
+        }
+        return hit
     }
 
     func cursor(at point: CGPoint, modifiers: NSEvent.ModifierFlags = []) -> NSCursor {
         guard let stage else { return .arrow }
         if stage.colorPicking.wrappedValue { return contentFrame.contains(point) ? .crosshair : .arrow }
-        if stage.textDraft.wrappedValue != nil { return inlineText?.frame.contains(point) == true ? .iBeam : .arrow }
+        if stage.textDraft.wrappedValue != nil {
+            if let selection = inlineText?.selection, let edge = handle ?? selection.handle(at: point) {
+                return selection.cursor(for: edge)
+            }
+            return inlineText?.frame.contains(point) == true ? .iBeam : .arrow
+        }
         if let moving {
             guard let handle else { return .closedHand }
             return EditorSelection(moving, crop: stage.document.state.crop, frame: contentFrame, canvas: bounds)
@@ -191,6 +212,11 @@ final class EditorSurface: NSView {
     private func pending(_ stage: EditorCanvas) -> EditorMark? {
         guard let start, let current else { return nil }
         if var next = moving {
+            if case .text = next.kind, let handle {
+                let delta = CGPoint(x: current.x - start.x, y: current.y - start.y)
+                return next.resizedText(from: inlineResizeFrame ?? next.bounds, handle: handle,
+                                        delta: delta, in: stage.document.state.crop)
+            }
             let dx = (current.x - start.x).rounded()
             let dy = (current.y - start.y).rounded()
             if let photo = next.photo {
@@ -255,13 +281,23 @@ final class EditorSurface: NSView {
             pickColor(at: event.locationInWindow)
             return
         }
-        if stage.textDraft.wrappedValue != nil {
+        let crop = stage.document.state.crop
+        let hit = convert(event.locationInWindow, from: nil)
+        if let draft = stage.textDraft.wrappedValue {
+            if let box = inlineText, let edge = box.selection?.handle(at: hit) {
+                resetDrag()
+                start = location(hit, in: crop, frame: contentFrame)
+                current = start
+                moving = draft
+                handle = edge
+                inlineResizeFrame = box.sourceFrame
+                refreshCursor(at: event.locationInWindow)
+                return
+            }
             finishInlineText(true)
             return
         }
         window?.makeFirstResponder(self)
-        let crop = stage.document.state.crop
-        let hit = convert(event.locationInWindow, from: nil)
         resetDrag()
         defer { refreshCursor(at: event.locationInWindow) }
         let p = location(hit, in: crop, frame: contentFrame)
@@ -290,8 +326,16 @@ final class EditorSurface: NSView {
         autoscroll(with: event)
         let point = convert(event.locationInWindow, from: nil)
         advance(to: location(point, in: stage.document.state.crop, frame: contentFrame), tool: stage.brush.tool)
+        if inlineResizeFrame != nil { updateDraftSize(stage) }
         refreshCursor(at: event.locationInWindow)
         needsDisplay = true
+    }
+
+    private func updateDraftSize(_ stage: EditorCanvas) {
+        guard let draft = stage.textDraft.wrappedValue, draft.id == moving?.id,
+              let resized = pending(stage), resized != draft else { return }
+        stage.textDraft.wrappedValue = resized
+        syncInlineText()
     }
 
     private func advance(to point: CGPoint, tool: EditorTool) {
@@ -313,6 +357,10 @@ final class EditorSurface: NSView {
         guard let stage, let start else { return }
         let p = location(convert(event.locationInWindow, from: nil), in: stage.document.state.crop, frame: contentFrame)
         advance(to: p, tool: stage.brush.tool)
+        if inlineResizeFrame != nil {
+            updateDraftSize(stage)
+            return
+        }
         if let moving {
             if let mark = pending(stage), mark != moving { stage.document.put(mark) }
             return
@@ -341,6 +389,7 @@ final class EditorSurface: NSView {
         start = nil
         moving = nil
         handle = nil
+        inlineResizeFrame = nil
         current = nil
         penSamples.removeAll()
         needsDisplay = true
@@ -378,7 +427,7 @@ final class EditorSurface: NSView {
         let frame = contentFrame
         let sx = bounds.width / size.width, sy = bounds.height / size.height
         guard sx > 0, sy > 0 else { return }
-        if let mark = pending(stage) {
+        if inlineResizeFrame == nil, let mark = pending(stage) {
             if let i = state.marks.firstIndex(where: { $0.id == mark.id }) {
                 state.marks[i] = mark
             } else {
@@ -420,7 +469,9 @@ final class EditorSurface: NSView {
             NSBezierPath(roundedRect: CGRect(origin: origin, size: size).insetBy(dx: -5, dy: -3),
                          xRadius: 5, yRadius: 5).fill()
             caption.draw(at: origin, withAttributes: attributes)
-        } else if stage.brush.tool != .crop, stage.textDraft.wrappedValue == nil,
+        } else if stage.textDraft.wrappedValue != nil {
+            inlineText?.selection?.draw(in: ctx)
+        } else if stage.brush.tool != .crop,
                   let mark = state.marks.first(where: { $0.id == stage.selected }) {
             EditorSelection(mark, crop: state.crop, frame: frame, canvas: bounds).draw(in: ctx)
         }

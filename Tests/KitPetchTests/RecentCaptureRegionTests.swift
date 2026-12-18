@@ -163,23 +163,35 @@ final class RecentCaptureRegionTests: XCTestCase {
         }
     }
 
-    func testStillActionsFitAndCanReselectEvenFromFullScreen() throws {
+    func testStillActionsUseEqualCapsulesWithoutASeparateResetAndCanRedraw() throws {
         _ = NSApplication.shared
-        for width in [360, 546, 620, 1440] {
+        for width in [320, 360, 463, 464, 480, 546, 620, 1440] {
             let frame = CGRect(x: 0, y: 0, width: width, height: 800)
             let panel = RegionPanel(displayFrame: frame, screen: nil)
             defer { panel.close() }
             let view = RegionSelectionView(size: frame.size, visible: frame, scale: 2,
                                            state: CaptureProgress(tool: .area, video: .mp4))
             panel.contentView = view
-            let reset = try XCTUnwrap(buttons(view).first { $0.title == "重新框选" })
+            XCTAssertFalse(buttons(view).contains { $0.title == "重新框选" })
+            let full = try XCTUnwrap(buttons(view).first { $0.accessibilityLabel() == "全屏" })
             let confirm = try XCTUnwrap(buttons(view).first { $0.title == "确认截图" })
             XCTAssertFalse(confirm.isEnabled)
             var results = [CGRect]()
             view.onConfirm = { selected, _ in results.append(selected) }
-            view.setSelection(frame)
+            full.performClick(nil)
             view.layoutSubtreeIfNeeded()
             XCTAssertTrue(frame.contains(view.bar.frame))
+            XCTAssertTrue(confirm.isEnabled)
+            let primaryFrame = confirm.convert(confirm.bounds, to: view.bar)
+            let fullFrame = full.convert(full.bounds, to: view.bar)
+            XCTAssertEqual(primaryFrame.size, fullFrame.size)
+            XCTAssertEqual(primaryFrame.height, 34)
+            XCTAssertEqual(primaryFrame.midY, fullFrame.midY)
+            XCTAssertLessThan(fullFrame.maxX, primaryFrame.minX)
+            XCTAssertTrue(view.bar.bounds.contains(primaryFrame))
+            XCTAssertTrue(view.bar.bounds.contains(fullFrame))
+            XCTAssertEqual(confirm.layer?.cornerRadius, full.layer?.cornerRadius)
+            XCTAssertFalse(buttons(view).contains { $0.title == "重新框选" })
             let rows = view.bar.subviews.compactMap { $0 as? NSStackView }
             XCTAssertEqual(rows.count, 2)
             for row in rows {
@@ -191,10 +203,78 @@ final class RecentCaptureRegionTests: XCTestCase {
             XCTAssertTrue(results.isEmpty)
             view.confirmSelection()
             XCTAssertEqual(results, [CGRect(x: 50, y: 300, width: 2, height: 2)])
-            reset.performClick(nil)
+            try drag(view, from: CGPoint(x: 100, y: 400), to: CGPoint(x: 240, y: 650))
+            XCTAssertEqual(results.count, 1)
+            confirm.performClick(nil)
+            XCTAssertEqual(results.last, CGRect(x: 100, y: 400, width: 140, height: 250))
+            view.clear()
             XCTAssertFalse(confirm.isEnabled)
             view.pressReturn()
-            XCTAssertEqual(results.count, 1)
+            XCTAssertEqual(results.count, 2)
+        }
+    }
+
+    func testReturnAndKeypadEnterConfirmOnceUsingTheLiveFieldValue() throws {
+        _ = NSApplication.shared
+        let frame = CGRect(origin: .zero, size: display.size)
+        let panel = RegionPanel(displayFrame: frame, screen: nil)
+        defer { panel.close() }
+        func send(_ key: UInt16, repeating: Bool = false) throws {
+            let characters = key == 36 ? "\r" : "\u{03}"
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: key == 36 ? [] : .numericPad, timestamp: 0, windowNumber: panel.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: repeating, keyCode: key))
+            panel.sendEvent(event)
+        }
+        func fields(_ view: NSView) -> [NSTextField] {
+            if let field = view as? NSTextField, field.isEditable { return [field] }
+            return view.subviews.flatMap { fields($0) }
+        }
+        for key: UInt16 in [36, 76] {
+            for tool: CaptureTool in [.area, .video] {
+                let view = RegionSelectionView(size: frame.size, visible: frame, scale: 2,
+                                               state: CaptureProgress(tool: tool, video: .mov))
+                panel.contentView = view
+                XCTAssertFalse(panel.isVisible)
+                var submitted = [CGRect]()
+                view.onConfirm = { selection, action in
+                    XCTAssertEqual(action, .captureStill)
+                    submitted.append(selection)
+                }
+                try send(key)
+                XCTAssertTrue(submitted.isEmpty)
+                let start = CGPoint(x: 100, y: 200)
+                try drag(view, from: start, to: CGPoint(x: 800, y: 700))
+                try send(key, repeating: true)
+                XCTAssertTrue(submitted.isEmpty)
+                try send(key)
+                if tool == .area {
+                    XCTAssertEqual(submitted, [CGRect(x: 100, y: 200, width: 700, height: 500)])
+                } else { XCTAssertTrue(submitted.isEmpty) }
+                submitted.removeAll()
+                view.setSelection(rect)
+                view.layoutSubtreeIfNeeded()
+                let dimensions = fields(view.bar)
+                XCTAssertEqual(dimensions.count, 2)
+                let field = try XCTUnwrap(key == 36 ? dimensions.first : dimensions.last)
+                XCTAssertTrue(panel.makeFirstResponder(field))
+                let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+                editor.selectAll(nil)
+                editor.insertText("501", replacementRange: editor.selectedRange())
+                XCTAssertNotNil(field.currentEditor())
+                XCTAssertTrue(submitted.isEmpty)
+                try send(key)
+                if tool == .area {
+                    let size = CGSize(width: key == 36 ? 250.5 : rect.width,
+                                      height: key == 76 ? 250.5 : rect.height)
+                    XCTAssertEqual(submitted, [CGRect(x: rect.minX, y: rect.maxY - size.height,
+                                                       width: size.width, height: size.height)])
+                } else {
+                    XCTAssertTrue(submitted.isEmpty)
+                    XCTAssertNil(field.currentEditor())
+                }
+            }
         }
     }
 }

@@ -77,7 +77,8 @@ final class ImagePanels {
         var timer: Task<Void, Never>?
         var qrTask: Task<Void, Never>?
         var showingCodes = false
-        var dragging = false
+        var dragSource: PreviewDragSource?
+        var dragging: Bool { dragSource != nil }
         var acting = false
         var showingMenu = false
         var depth = 0
@@ -145,19 +146,22 @@ final class ImagePanels {
         return item.state.showCodes != nil && !item.state.editing
     }
 
-    func beginAttachment(for id: UUID) -> PreviewAttachment? {
+    func beginDrag(for id: UUID) -> PreviewDragSource? {
         guard !capturing, let item = previews.first(where: { $0.reference.sessionID == id }),
               item.depth == 0, !item.acting, !item.dragging, !item.state.editing,
               item.recording?.busy != true, let attachment = item.drag() else { return nil }
-        item.dragging = true
+        let source = PreviewDragSource(attachment) { [weak self, weak item] completed in
+            guard let self, let item, item.dragSource === completed else { return }
+            item.dragSource = nil
+            guard previews.contains(where: { $0 === item }) else { return }
+            if let panel = item.panel {
+                setHover(!capturing && item.depth == 0 && panel.frame.contains(NSEvent.mouseLocation), for: item)
+            }
+            schedule(item)
+        }
+        item.dragSource = source
         pauseTimer(item)
-        return attachment
-    }
-
-    func endAttachment(for id: UUID) {
-        guard let item = previews.first(where: { $0.reference.sessionID == id }), item.dragging else { return }
-        item.dragging = false
-        schedule(item)
+        return source
     }
 
     var comparisonBlocked: ((ShotReference) -> Void)?
@@ -190,6 +194,7 @@ final class ImagePanels {
         }
         guard let item = previews.first(where: { $0.reference.pinID == reference.pinID }) else { return false }
         if item.showingCodes { qrPreview.close() }
+        item.dragSource?.finish(.copy)
         item.restoreEditor = restore
         item.state.editing = true
         item.state.hovered = false
@@ -238,6 +243,7 @@ final class ImagePanels {
         capturing = true
         qrPreview.close()
         for item in previews {
+            item.dragSource?.finish(.copy)
             pauseTimer(item)
             item.state.playback?.stop()
             item.panel?.orderOut(nil)
@@ -346,7 +352,10 @@ final class ImagePanels {
                 }
                 let slot = placements[index]
                 item.depth = slot.depth
-                if slot.depth > 0 { item.state.playback?.stop() }
+                if slot.depth > 0 {
+                    item.dragSource?.finish(.copy)
+                    item.state.playback?.stop()
+                }
                 if item.state.sheetInset != slot.sheetInset { item.state.sheetInset = slot.sheetInset }
                 let panel = item.panel ?? makeWindow(for: item, frame: slot.frame)
                 if panel.frame != slot.frame { panel.setFrame(slot.frame, display: true) }
@@ -434,10 +443,7 @@ final class ImagePanels {
         }
         let card = CaptureCard(image: item.thumbnail, state: item.state, drag: { [weak self, weak item] in
             guard let self, let item, previews.contains(where: { $0 === item }) else { return nil }
-            return beginAttachment(for: item.reference.sessionID)
-        }, endDrag: { [weak self, weak item] in
-            guard let self, let item, item.dragging else { return }
-            endAttachment(for: item.reference.sessionID)
+            return beginDrag(for: item.reference.sessionID)
         }, action: run,
                                dismiss: closeButton, restore: { [weak self, weak item] in
             if let recording = item?.recording { recording.edit() }
@@ -560,6 +566,7 @@ final class ImagePanels {
     }
 
     private func disposeWindow(_ item: Preview) {
+        item.dragSource?.finish(.copy)
         item.state.playback?.stop()
         let old = item.panel
         item.panel = nil
@@ -709,8 +716,7 @@ struct CaptureCard: View {
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @Environment(\.accessibilityReduceTransparency) private var opaque
     private var retry: Bool { state.outcome.copyFailed && state.outcome.copyStatus == nil }
-    private let drag: (() -> PreviewAttachment?)?
-    private let endDrag: () -> Void
+    private let drag: (() -> PreviewDragSource?)?
     let action: (PreviewAction) -> Void
     let dismiss: () -> Void
     private let restore: () -> Void
@@ -720,7 +726,7 @@ struct CaptureCard: View {
 
     init(image: NSImage, copyStatus: ShotCopyStatus?, copyFailed: Bool = false,
          hovered: Bool = false, stackCount: Int = 0, editing: Bool = false, canCompare: Bool = false,
-         showCodes: (() -> Void)? = nil, drag: (() -> PreviewAttachment?)? = nil,
+         showCodes: (() -> Void)? = nil, drag: (() -> PreviewDragSource?)? = nil,
          highlight: (action: PreviewAction, pressed: Bool)? = nil,
          recording: RecordingInfo? = nil, playback: RecordingPlayback? = nil, action: @escaping (PreviewAction) -> Void, dismiss: @escaping () -> Void) {
         let outcome = CaptureOutcome(copyStatus: copyStatus, copyFailed: copyFailed)
@@ -733,17 +739,16 @@ struct CaptureCard: View {
         state.recording = recording
         state.playback = playback
         state.togglePlayback = { [weak playback] in playback?.toggle() }
-        self.init(image: image, state: state, drag: drag, endDrag: {}, action: action, dismiss: dismiss, restore: {}, cycle: {})
+        self.init(image: image, state: state, drag: drag, action: action, dismiss: dismiss, restore: {}, cycle: {})
         self.highlight = highlight
     }
 
-    fileprivate init(image: NSImage, state: CaptureCardState, drag: (() -> PreviewAttachment?)?, endDrag: @escaping () -> Void,
+    fileprivate init(image: NSImage, state: CaptureCardState, drag: (() -> PreviewDragSource?)?,
                      action: @escaping (PreviewAction) -> Void, dismiss: @escaping () -> Void,
                      restore: @escaping () -> Void, cycle: @escaping () -> Void) {
         self.baseImage = image
         self.state = state
         self.drag = drag
-        self.endDrag = endDrag
         self.action = action
         self.dismiss = dismiss
         self.restore = restore
@@ -836,7 +841,7 @@ struct CaptureCard: View {
                         PreviewDragSurface(image: image, click: {
                             if state.recording == nil { action(.edit) }
                             else if state.recording?.phase == .ready { state.togglePlayback?() }
-                        }, begin: drag, end: endDrag)
+                        }, begin: drag)
                     }
                 }
                 .background {

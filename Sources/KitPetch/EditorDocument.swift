@@ -81,6 +81,9 @@ struct EditorMark: Identifiable, Equatable {
     var ink: EditorInk
     var weight: CGFloat
     var textBorder = false
+    // Source-pixel content area, excluding the independent border padding.
+    // New text follows the ink until the user drags an edge.
+    var textBox: CGSize?
     // Keep automatic line breaks out of the editable string. Removing a
     // border or shrinking the font can give the original text room again.
     var wrappedText: String?
@@ -118,7 +121,8 @@ struct EditorMark: Identifiable, Equatable {
     }
 
     fileprivate func labelRect(_ size: CGSize) -> CGRect {
-        CGRect(x: a.x, y: a.y - size.height, width: size.width, height: size.height)
+        let height = max(size.height, textBox?.height ?? 0)
+        return CGRect(x: a.x, y: a.y - height, width: max(size.width, textBox?.width ?? 0), height: height)
     }
 
     var bounds: CGRect {
@@ -399,11 +403,14 @@ struct EditorDocument {
                 ctx.fill(mark.bounds)
             case .text:
                 guard let label = mark.label else { continue }
-                let rect = mark.labelRect(label.size())
+                let size = label.size()
+                let rect = mark.labelRect(size)
                 mark.borderStyle?.draw(around: rect, ink: mark.ink, in: ctx)
                 NSGraphicsContext.saveGraphicsState()
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
-                label.draw(at: rect.origin)
+                // Extra height expands the box downwards. Keep the first
+                // line anchored exactly where it was while typing.
+                label.draw(at: CGPoint(x: mark.a.x, y: mark.a.y - size.height))
                 NSGraphicsContext.restoreGraphicsState()
             case .number(let index):
                 drawNumber(index, mark: mark, in: ctx)

@@ -7,12 +7,20 @@ import SwiftUI
     @Published var selectedID: UUID?
     @Published var old: CGImage? {
         didSet {
-            let marks = selectedID.flatMap { annotations[$0] }
-            workspace = old.map { ComparisonWorkspace(old: $0, current: current, marks: marks) }
+            let marks = manualActive ? manualMarks : selectedID.flatMap { annotations[$0] }
+            workspace = old.map { ComparisonWorkspace(old: $0, current: current, marks: marks, manual: manualActive) }
         }
     }
     private(set) var workspace: ComparisonWorkspace?
     private var annotations = [UUID: ComparisonWorkspace.Marks]()
+    // A dropped reference is scoped to this window, never a search candidate.
+    @Published private var manualReference: CGImage?
+    private var manualMarks: ComparisonWorkspace.Marks?
+    private var dropTask: Task<Void, Never>?
+    @Published private(set) var loadingDrop = false
+    @Published private(set) var dropError: String?
+    var hasManualReference: Bool { manualReference != nil }
+    var manualActive: Bool { manualReference != nil && old === manualReference && selectedID == nil }
     weak var hostWindow: NSWindow?
     @Published var alignment: ComparisonAlignment?
     @Published var status: String? = "正在查找相似截图…"
@@ -47,7 +55,10 @@ import SwiftUI
 
     func close() {
         cancelSearch()
+        cancelDrop()
         resetSelection()
+        manualReference = nil
+        manualMarks = nil
         annotations.removeAll()
         candidates.removeAll()
         query = nil
@@ -56,7 +67,10 @@ import SwiftUI
     }
 
     private func resetSelection() {
-        if let selectedID, let workspace, service?.allows(selectedID) == true {
+        if manualActive, let workspace {
+            workspace.commitText()
+            manualMarks = workspace.marks
+        } else if let selectedID, let workspace, service?.allows(selectedID) == true {
             workspace.commitText()
             annotations[selectedID] = workspace.marks
         }
@@ -67,6 +81,63 @@ import SwiftUI
         selectedID = nil
         selectionError = nil
         selecting = false
+    }
+
+    private func cancelDrop() {
+        dropTask?.cancel()
+        dropTask = nil
+        loadingDrop = false
+        dropError = nil
+    }
+
+    @discardableResult
+    func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard let service, service.session === self, service.rules?.enabled == true,
+              hostWindow?.attachedSheet == nil else { return false }
+        cancelDrop()
+        guard providers.count == 1, let request = ComparisonImageDrop(providers[0]) else {
+            dropError = "请一次拖入一张图片"
+            return false
+        }
+        // Do not discard the previous image or its marks until a new image
+        // decodes successfully. A newer selection cancels this entire task.
+        loadingDrop = true
+        dropTask = Task(priority: .userInitiated) { [weak self] in
+            let image: CGImage
+            do {
+                image = try await request.read()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                loadingDrop = false
+                dropTask = nil
+                dropError = error.localizedDescription
+                return
+            }
+            guard !Task.isCancelled, let self, service.session === self else { return }
+            loadingDrop = false
+            dropTask = nil
+            guard hostWindow?.attachedSheet == nil else { return }
+            resetSelection()
+            manualMarks = nil
+            manualReference = image
+            old = image
+            if let hostWindow, hostWindow.isVisible, NSApp.isActive { hostWindow.makeKey() }
+        }
+        return true
+    }
+
+    func showManualReference() {
+        cancelDrop()
+        guard let manualReference, !manualActive else { return }
+        resetSelection()
+        old = manualReference
+    }
+
+    func removeManualReference() {
+        cancelDrop()
+        if manualActive { resetSelection() }
+        manualReference = nil
+        manualMarks = nil
     }
 
     func validateSelection() {
@@ -89,7 +160,8 @@ import SwiftUI
     func searchAgain() {
         guard let service, service.rules?.enabled == true else { return }
         search?.cancel()
-        resetSelection()
+        cancelDrop()
+        if !manualActive { resetSelection() }
         candidates.removeAll()
         searching = true
         status = "正在查找相似截图…"
@@ -158,6 +230,7 @@ import SwiftUI
 
     func select(_ id: UUID) {
         guard let service, let query, candidates.contains(where: { $0.id == id }) else { return }
+        cancelDrop()
         guard service.allows(id) else { unavailable(id); return }
         guard selectedID != id else { return }
         resetSelection()
@@ -191,7 +264,10 @@ extension AppController {
         let session = ComparisonSession(current: image, date: reference.capturedAt)
         let window = mainWindow(title: "截图对照", width: 1060, height: 720,
                                 minimum: CGSize(width: 740, height: 460))
-        let host = NSHostingView(rootView: ComparisonView(session: session))
+        let host = NSHostingView(rootView: ComparisonView(session: session, openClipboard: { [weak self] in
+            guard let self else { return }
+            if let panel { focus(panel) } else { togglePanel() }
+        }))
         host.sizingOptions = []
         session.hostWindow = window
         window.contentView = host
