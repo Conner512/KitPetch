@@ -101,7 +101,7 @@ actor ComparisonRepository {
                         // Compute the exact cost up front only at the single-record boundary.
                         let size = png.count + thumb.count
                         let nearLimit = size <= rules.limit && rules.limit - size < 64 * 1_024
-                        let prepared = nearLimit ? ComparisonFeatures.extract(input.image) : nil
+                        let prepared = nearLimit ? ComparisonFeatures.extract(input.image, contentRect: input.record.contentRect) : nil
                         let data = prepared?.encoded
                         try store.save(input.record, png: png, thumbnail: thumb, limit: rules.limit,
                                        featureReserve: data?.count ?? 0)
@@ -131,7 +131,7 @@ actor ComparisonRepository {
                                 return
                             }
                             rebuildReads += 1
-                            let features = ComparisonFeatures.extract(image)
+                            let features = ComparisonFeatures.extract(image, contentRect: record.contentRect)
                             do { try store.saveFeatures(features.encoded, for: id, limit: rules.limit) }
                             catch { store.discard(id); throw error }
                             add(features, id: id)
@@ -245,17 +245,21 @@ actor ComparisonRepository {
     }
 
     @discardableResult
-    func enqueue(_ image: NSImage, reference: ShotReference, source: String?, png: Data?) -> Bool {
+    func enqueue(_ image: NSImage, reference: ShotReference, source: String?, png: Data?,
+                 contentRect: CGRect? = nil) -> Bool {
         guard let rules, !reference.excluded, rules.allows(source: source) else { return false }
         guard let pixels = StillFormat.pixels(of: image), pixels.width <= 64_000_000 / max(1, pixels.height) else {
             fail("图像尺寸过大或无法读取，本次未加入对照缓存。")
             return false
         }
         let date = reference.capturedAt
+        let roi = contentRect.map { ComparisonFeatures.sanitizeContentRect($0, width: pixels.width, height: pixels.height) }
+        let effectiveROI = (roi != nil && roi != CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height)) ? roi : nil
         let record = ComparisonRecord(id: reference.sessionID, date: date, source: source,
                                       width: pixels.width, height: pixels.height,
                                       scale: CGFloat(pixels.width) / max(1, image.size.width),
-                                      expiresAt: rules.days == 0 ? nil : date.addingTimeInterval(Double(rules.days) * 86_400))
+                                      expiresAt: rules.days == 0 ? nil : date.addingTimeInterval(Double(rules.days) * 86_400),
+                                      contentRect: effectiveROI)
         let input = PendingComparison(record: record, image: pixels, png: png)
         guard input.cost <= budget - pendingBytes, jobs.count < 36 else {
             fail("正在处理较多截图，本次未加入对照缓存。")

@@ -124,7 +124,7 @@ private struct PlayingFrames: View {
     @ObservedObject var player: RecordingTransport
     let poster: NSImage
     let edit: RecordingFrameEdit
-    @State private var ready = false
+    @ViewState private var ready = false
 
     var body: some View {
         ZStack {

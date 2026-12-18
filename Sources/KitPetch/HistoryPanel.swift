@@ -83,9 +83,9 @@ struct HistoryPanelView: View {
     var useRecognizedText: (ClipRecord, Bool) -> Void = { _, _ in }
     var requestRecognition: (ClipRecord) -> Void = { _ in }
     var mergeText: ([ClipRecord]) -> Bool = { _ in false }
-    @State var filter: HistoryFilter = .all
-    @State var showingTemplates = false
-    @State var merging: HistoryTextSelection? = nil
+    @ViewState var filter: HistoryFilter = .all
+    @ViewState var showingTemplates = false
+    @ViewState var merging: HistoryTextSelection? = nil
     let perform: (HistoryAction, UUID?) -> Void
 
     static let headerHeight: CGFloat = 58

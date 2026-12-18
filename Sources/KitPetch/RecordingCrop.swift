@@ -84,7 +84,7 @@ struct RecordingSizing {
 struct RecordingCropOverlay: View {
     @Binding var sizing: RecordingSizing
     let pause: () -> Void
-    @State private var gesture: (original: RecordingSizing, action: RegionGeometry.Drag)?
+    @ViewState private var gesture: (original: RecordingSizing, action: RegionGeometry.Drag)?
 
     var body: some View {
         GeometryReader { proxy in

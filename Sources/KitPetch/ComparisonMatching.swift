@@ -2,9 +2,13 @@ import Foundation
 import CoreGraphics
 
 struct ComparisonMatch: Sendable {
+    static let minimumCandidateScore = 0.41
+    static let autoSelectScore = 0.68
     let score: Double
-    /// Tentative geometry only. Use verifiedAlignment after manual selection.
+    /// Tentative geometry only. Use verifiedAlignment after selection.
     let alignment: ComparisonAlignment?
+    /// High-confidence same-origin match eligible for automatic pre-selection.
+    let confident: Bool
 }
 
 extension ComparisonFeatures {
@@ -18,7 +22,7 @@ extension ComparisonFeatures {
                 self.index = index
             } else if distance < second { second = distance }
         }
-        var distinctive: Bool { first <= 36 && first * 7 < second * 6 }
+        var distinctive: Bool { first <= 38 && first * 7 < second * 6 }
     }
 
     private struct Pair {
@@ -27,11 +31,12 @@ extension ComparisonFeatures {
         let distance: Int
     }
 
-    private func correspondences(to other: ComparisonFeatures) -> [Pair] {
+    private func correspondences(to other: ComparisonFeatures) -> (pairs: [Pair], ambiguousPoints: [CGPoint]) {
+        guard !points.isEmpty, !other.points.isEmpty else { return ([], []) }
         var forward = [Neighbor](repeating: Neighbor(), count: points.count)
         var reverse = [Neighbor](repeating: Neighbor(), count: other.points.count)
         for (i, p) in points.enumerated() {
-            if i % 32 == 0 && Task.isCancelled { return [] }
+            if i % 32 == 0 && Task.isCancelled { return ([], []) }
             var closest = Neighbor()
             for (j, q) in other.points.enumerated() {
                 let distance = (p.a ^ q.a).nonzeroBitCount + (p.b ^ q.b).nonzeroBitCount
@@ -41,16 +46,24 @@ extension ComparisonFeatures {
             forward[i] = closest
         }
         var pairs = [Pair]()
-        for (i, match) in forward.enumerated() where match.distinctive {
+        var ambiguousPoints = [CGPoint]()
+        for (i, match) in forward.enumerated() {
+            let p = points[i]
+            if !match.distinctive {
+                if match.first <= 12 && match.second <= 16 {
+                    ambiguousPoints.append(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)))
+                }
+                continue
+            }
             let j = match.index
             guard reverse[j].distinctive && reverse[j].index == i else { continue }
-            let p = points[i], q = other.points[j]
+            let q = other.points[j]
             let ratio = Double(q.pitch) / Double(p.pitch)
             guard (0.37...2.7).contains(ratio) else { continue }
             pairs.append(Pair(x: Double(p.x), y: Double(p.y), u: Double(q.x), v: Double(q.y),
                               pitch: Double(q.pitch), ratio: ratio, distance: match.first))
         }
-        return pairs.sorted { $0.distance < $1.distance }
+        return (pairs.sorted { $0.distance < $1.distance }, ambiguousPoints)
     }
 
     private struct Transform {
@@ -60,33 +73,35 @@ extension ComparisonFeatures {
             return (dx * dx + dy * dy) / max(1, p.pitch * p.pitch)
         }
         func contains(_ p: Pair) -> Bool {
-            abs(p.ratio - s) < s * 0.22 && residual(p) <= 5.76
+            abs(p.ratio - s) < s * 0.24 && residual(p) <= 5.76
         }
         func overlap(current: CGRect, old: CGRect) -> CGRect {
-            current.intersection(CGRect(x: -x / s, y: -y / s, width: old.width / s, height: old.height / s))
+            let mappedOld = CGRect(x: (old.minX - x) / s, y: (old.minY - y) / s,
+                                   width: old.width / s, height: old.height / s)
+            return current.intersection(mappedOld)
         }
     }
 
-    /// Try a one-point scale vote and deterministic two-point similarities.
+    /// Try one-point scale votes and deterministic two-point similarities.
     /// Re-estimate from the winning consensus without allowing shear/rotation.
     private static func consensus(_ pairs: [Pair]) -> (Transform, [Pair])? {
         guard pairs.count >= 4 else { return nil }
         var best: Transform?
         var bestCount = 3
         func consider(_ s: Double, _ point: Pair) {
-            guard (0.48...2.05).contains(s), abs(s - point.ratio) < s * 0.22 else { return }
+            guard (0.48...2.08).contains(s), abs(s - point.ratio) < s * 0.24 else { return }
             let model = Transform(s: s, x: point.u - s * point.x, y: point.v - s * point.y)
             var votes = 0
             for other in pairs where model.contains(other) { votes += 1 }
             if votes > bestCount { best = model; bestCount = votes }
         }
-        for i in 0..<min(100, pairs.count) {
+        for i in 0..<min(140, pairs.count) {
             if Task.isCancelled { return nil }
             let p = pairs[i]
             consider(1, p)
             consider(p.ratio, p)
             if bestCount * 10 >= pairs.count * 9 { break }
-            for j in 1...3 {
+            for j in 1...4 {
                 let q = pairs[(i * 31 + j * 67) % pairs.count]
                 let dx = q.x - p.x, dy = q.y - p.y
                 let length = dx * dx + dy * dy
@@ -108,12 +123,9 @@ extension ComparisonFeatures {
                 norm += dx * dx + dy * dy
             }
             guard norm > 1 else { return nil }
-            // The ratio of RMS radii is symmetric when old/new swap.
             let scale = sqrt(destinationNorm / norm)
-            guard (0.48...2.05).contains(scale) else { return nil }
-            // Avoid drift across a crop when a common pixel ratio agrees
-            // to within half a pixel at the typical landmark radius.
-            let common: [Double] = [1, 0.5, 2, 0.75, 4.0/3, 1.5, 2.0/3]
+            guard (0.48...2.08).contains(scale) else { return nil }
+            let common: [Double] = [1, 0.5, 2, 0.75, 4.0/3, 1.5, 2.0/3, 0.625, 1.25, 0.8]
             let snapped = common.first { abs($0 - scale) * sqrt(norm / n) < 0.5 * max(1, scale) }
             let s = snapped ?? scale
             let x = c - a * s, y = d - b * s
@@ -123,21 +135,216 @@ extension ComparisonFeatures {
     }
 
     private func coarseSimilarity(_ old: Self) -> Double {
-        let aspect = Double(width) * Double(old.height) / (Double(height) * Double(old.width))
-        guard (0.88...1.14).contains(aspect), (hash ^ old.hash).nonzeroBitCount <= 12 else { return 0 }
+        let aspect = (contentBounds.width * old.contentBounds.height)
+            / max(1, contentBounds.height * old.contentBounds.width)
+        guard (0.86...1.16).contains(aspect) else { return 0 }
+        let lumaDist = (hash ^ old.hash).nonzeroBitCount
+        let edgeDist = (edgeHash ^ old.edgeHash).nonzeroBitCount
+        guard lumaDist <= 14 || edgeDist <= 10 else { return 0 }
         var difference = 0, range = 0
         for (a, b) in zip(overview, old.overview) {
             difference += abs(Int(a) - Int(b))
             range += abs(Int(a) - Int(overview[0])) + abs(Int(b) - Int(old.overview[0]))
         }
-        guard difference <= 14 * overview.count, difference * 3 <= range else { return 0 }
-        return 1 - Double(difference) / Double(overview.count * 24)
+        var chromaDiff = 0
+        for (a, b) in zip(chroma, old.chroma) { chromaDiff += abs(Int(a) - Int(b)) }
+        guard difference <= 16 * overview.count, chromaDiff <= 12 * chroma.count,
+              difference * 3 <= max(1, range) else { return 0 }
+        let lumaScore = 1 - Double(difference) / Double(overview.count * 26)
+        let chromaScore = 1 - Double(chromaDiff) / Double(chroma.count * 20)
+        return max(0, min(1, 0.75 * lumaScore + 0.25 * chromaScore))
     }
 
-    /// Measure only the predicted intersection. A small crop should not have
-    /// to account for every landmark in a much larger desktop or long capture.
-    private func population(in rect: CGRect) -> [CGPoint] {
-        points.compactMap { p in
+    private enum DenseCheck {
+        case unavailable
+        case rejected
+        case passed(Double)
+    }
+
+    private func samplePlane(_ plane: [UInt8], offset: Int = 0, side: Int, u: Double, v: Double) -> Double {
+        let x = min(Double(side - 1), max(0, u * Double(side) - 0.5))
+        let y = min(Double(side - 1), max(0, v * Double(side) - 0.5))
+        let x0 = Int(x), y0 = Int(y)
+        let x1 = min(side - 1, x0 + 1), y1 = min(side - 1, y0 + 1)
+        let fx = x - Double(x0), fy = y - Double(y0)
+        let p00 = Double(plane[offset + y0 * side + x0])
+        let p10 = Double(plane[offset + y0 * side + x1])
+        let p01 = Double(plane[offset + y1 * side + x0])
+        let p11 = Double(plane[offset + y1 * side + x1])
+        let top = p00 + (p10 - p00) * fx
+        let bottom = p01 + (p11 - p01) * fx
+        return top + (bottom - top) * fy
+    }
+
+    /// Compare the predicted overlap directly on the 32x32 luma + 16x16 chroma
+    /// planes at matched spatial resolution (no disk original reads).
+    /// Allows localized edits while rejecting screens whose main body differs.
+    private func denseOverlap(_ old: Self, model: Transform, rect: CGRect) -> DenseCheck {
+        let source = CGRect(x: rect.minX * model.s + model.x, y: rect.minY * model.s + model.y,
+                            width: rect.width * model.s, height: rect.height * model.s)
+        guard contentBounds.width > 0, contentBounds.height > 0,
+              old.contentBounds.width > 0, old.contentBounds.height > 0 else { return .unavailable }
+        let side = Double(Self.overviewSide)
+        let texWA = side * rect.width / contentBounds.width
+        let texHA = side * rect.height / contentBounds.height
+        let texWB = side * source.width / old.contentBounds.width
+        let texHB = side * source.height / old.contentBounds.height
+        let minTexX = min(texWA, texWB), minTexY = min(texHA, texHB)
+        // Sub-crops (<70% extent on either frame) have asymmetric overview texel footprints
+        // that cause row-level gradient phase mismatch; defer sub-crops to local landmarks.
+        guard minTexX >= 22.0, minTexY >= 22.0 else { return .unavailable }
+
+        let gridW = min(16, max(8, Int(minTexX.rounded(.down))))
+        let gridH = min(16, max(8, Int(minTexY.rounded(.down))))
+        let subX = max(1, min(4, Int(ceil(max(texWA, texWB) / Double(gridW)))))
+        let subY = max(1, min(4, Int(ceil(max(texHA, texHB) / Double(gridH)))))
+        let subCount = Double(subX * subY)
+
+        var lumaA = [Double](repeating: 0, count: gridW * gridH)
+        var lumaB = [Double](repeating: 0, count: gridW * gridH)
+        var coA = [Double](repeating: 0, count: gridW * gridH)
+        var coB = [Double](repeating: 0, count: gridW * gridH)
+        var cgA = [Double](repeating: 0, count: gridW * gridH)
+        var cgB = [Double](repeating: 0, count: gridW * gridH)
+
+        for gy in 0..<gridH {
+            for gx in 0..<gridW {
+                var sumYA = 0.0, sumYB = 0.0
+                for sy in 0..<subY {
+                    let fy = (Double(gy) + (Double(sy) + 0.5) / Double(subY)) / Double(gridH)
+                    let py = rect.minY + fy * rect.height
+                    let qy = source.minY + fy * source.height
+                    let va = (py - contentBounds.minY) / contentBounds.height
+                    let vb = (qy - old.contentBounds.minY) / old.contentBounds.height
+                    for sx in 0..<subX {
+                        let fx = (Double(gx) + (Double(sx) + 0.5) / Double(subX)) / Double(gridW)
+                        let px = rect.minX + fx * rect.width
+                        let qx = source.minX + fx * source.width
+                        let ua = (px - contentBounds.minX) / contentBounds.width
+                        let ub = (qx - old.contentBounds.minX) / old.contentBounds.width
+                        sumYA += samplePlane(overview, side: Self.overviewSide, u: ua, v: va)
+                        sumYB += samplePlane(old.overview, side: Self.overviewSide, u: ub, v: vb)
+                    }
+                }
+                let idx = gy * gridW + gx
+                lumaA[idx] = sumYA / subCount
+                lumaB[idx] = sumYB / subCount
+
+                let cfx = (Double(gx) + 0.5) / Double(gridW)
+                let cfy = (Double(gy) + 0.5) / Double(gridH)
+                let cua = (rect.minX + cfx * rect.width - contentBounds.minX) / contentBounds.width
+                let cva = (rect.minY + cfy * rect.height - contentBounds.minY) / contentBounds.height
+                let cub = (source.minX + cfx * source.width - old.contentBounds.minX) / old.contentBounds.width
+                let cvb = (source.minY + cfy * source.height - old.contentBounds.minY) / old.contentBounds.height
+                coA[idx] = samplePlane(chroma, offset: 0, side: Self.chromaSide, u: cua, v: cva)
+                cgA[idx] = samplePlane(chroma, offset: Self.chromaPlaneCount, side: Self.chromaSide, u: cua, v: cva)
+                coB[idx] = samplePlane(old.chroma, offset: 0, side: Self.chromaSide, u: cub, v: cvb)
+                cgB[idx] = samplePlane(old.chroma, offset: Self.chromaPlaneCount, side: Self.chromaSide, u: cub, v: cvb)
+            }
+        }
+
+        // Estimate modest global exposure offset (clamped to +/-14 levels).
+        var deltas = zip(lumaA, lumaB).map { $0 - $1 }
+        deltas.sort()
+        let dcShift = min(14, max(-14, deltas[deltas.count / 2] * 0.5))
+
+        var activeScores: [Double] = []
+        var centerActiveScores: [Double] = []
+        var outerActiveScores: [Double] = []
+
+        for by in 0..<4 {
+            let y0 = by * gridH / 4, y1 = max(y0 + 1, (by + 1) * gridH / 4)
+            for bx in 0..<4 {
+                let x0 = bx * gridW / 4, x1 = max(x0 + 1, (bx + 1) * gridW / 4)
+                var meanA = 0.0, meanB = 0.0, chromaDiff = 0.0, count = 0.0
+                var energyA = 0.0, energyB = 0.0, gradEnergy = 0.0, gradAgree = 0.0
+
+                for y in y0..<y1 {
+                    for x in x0..<x1 {
+                        let i = y * gridW + x
+                        let aVal = lumaA[i] - dcShift, bVal = lumaB[i]
+                        meanA += aVal
+                        meanB += bVal
+                        chromaDiff += abs(coA[i] - coB[i]) + abs(cgA[i] - cgB[i])
+                        count += 1
+
+                        let xn = min(gridW - 1, x + 1), yn = min(gridH - 1, y + 1)
+                        if xn > x || yn > y {
+                            let ax = lumaA[y * gridW + xn] - lumaA[i]
+                            let ay = lumaA[yn * gridW + x] - lumaA[i]
+                            let bxG = lumaB[y * gridW + xn] - lumaB[i]
+                            let byG = lumaB[yn * gridW + x] - lumaB[i]
+                            let magA = abs(ax) + abs(ay), magB = abs(bxG) + abs(byG)
+                            energyA += magA
+                            energyB += magB
+                            let strength = max(magA, magB)
+                            if strength >= 4.0 {
+                                gradEnergy += strength
+                                gradAgree += max(0, strength - abs(ax - bxG) - abs(ay - byG))
+                            }
+                        }
+                    }
+                }
+                guard count > 0 else { continue }
+                meanA /= count
+                meanB /= count
+                chromaDiff /= count
+                let meanDiff = abs(meanA - meanB)
+                let avgEnergy = max(energyA, energyB) / count
+
+                // Blocks that are flat AND identically colored on BOTH screenshots
+                // are mutually blank whitespace/margins; neither inflate nor penalize.
+                if avgEnergy < 5.0 && meanDiff < 11.0 && chromaDiff < 10.0 {
+                    continue
+                }
+
+                let toneSim = max(0, 1.0 - meanDiff / 68.0)
+                let colorPenalty = max(0, (chromaDiff - 8.0) / 48.0)
+                let blockSim: Double
+                if gradEnergy >= 5.0 * count {
+                    let gradSim = gradAgree / gradEnergy
+                    blockSim = max(0, min(1, gradSim * (0.32 + 0.68 * toneSim) - colorPenalty))
+                } else {
+                    // One side has moderate/low gradient or solid color fill difference.
+                    let asymPenalty = avgEnergy >= 5.0 ? min(0.55, abs(energyA - energyB) / (count * 24.0)) : 0
+                    blockSim = max(0, min(1, toneSim - asymPenalty - colorPenalty))
+                }
+
+                activeScores.append(blockSim)
+                if (1...2).contains(bx) && (1...2).contains(by) {
+                    centerActiveScores.append(blockSim)
+                } else {
+                    outerActiveScores.append(blockSim)
+                }
+            }
+        }
+
+        // Entire overlap is uniform background on both sides.
+        guard !activeScores.isEmpty else { return .passed(0.75) }
+        activeScores.sort(by: >)
+        let n = activeScores.count
+        // Require the upper ~60% of active blocks to agree (allowing ~35-40% localized edits).
+        let keep = max(1, (n * 6 + 9) / 10)
+        let trimmedMean = activeScores.prefix(keep).reduce(0, +) / Double(keep)
+        let pivotScore = activeScores[min(n - 1, n / 2)]
+        guard trimmedMean >= 0.54, pivotScore >= 0.40 else { return .rejected }
+
+        // If the 2D center has active content, reject pure border/frame matches.
+        if centerActiveScores.count >= 2 {
+            let centerGood = centerActiveScores.filter { $0 >= 0.44 }.count
+            let centerMean = centerActiveScores.reduce(0, +) / Double(centerActiveScores.count)
+            let outerMean = outerActiveScores.isEmpty ? 0 : outerActiveScores.reduce(0, +) / Double(outerActiveScores.count)
+            if centerGood == 0 && (centerMean < 0.32 || (centerMean < 0.40 && outerMean < 0.88)) {
+                return .rejected
+            }
+        }
+        return .passed(trimmedMean)
+    }
+
+    private func population(in rect: CGRect, minPitch: Double = 0) -> [CGPoint] {
+        guard rect.width > 0, rect.height > 0 else { return [] }
+        return points.compactMap { p in
+            guard Double(p.pitch) >= minPitch else { return nil }
             let x = (Double(p.x) - rect.minX) / rect.width
             let y = (Double(p.y) - rect.minY) / rect.height
             guard x >= 0, x < 1, y >= 0, y < 1 else { return nil }
@@ -145,138 +352,343 @@ extension ComparisonFeatures {
         }
     }
 
-    /// A hash or a few co-located icons are useful for retrieval only. Check
-    /// how much of the actual content they explain before offering a result.
+    private static func contentSpan(_ coords: [CGFloat]) -> Double {
+        guard coords.count >= 4 else { return 0 }
+        let sorted = coords.sorted()
+        let lo = Double(sorted[sorted.count / 12])
+        let hi = Double(sorted[sorted.count - 1 - sorted.count / 12])
+        return max(0.05, hi - lo)
+    }
+
+    /// Evaluate bidirectional content explanation and 2D interior corroboration.
+    /// Accounts for landmark quota dilution on crop-vs-full pairs without letting
+    /// a sparse window ignore hundreds of unmatched landmarks on a same-size dense page.
     private func sharedContent(_ old: Self, model: Transform, rect: CGRect, inliers: [Pair],
-                               consistentScale: Bool) -> Double? {
+                               fracA: Double, fracB: Double, consistentScale: Bool) -> Double? {
         let source = CGRect(x: rect.minX * model.s + model.x, y: rect.minY * model.s + model.y,
                             width: rect.width * model.s, height: rect.height * model.s)
-        let a = population(in: rect), b = old.population(in: source)
-        let samples = a.count <= b.count ? a : b
-        guard samples.count >= 4 else { return nil }
-        // Dense documents have enough samples to distinguish individual rows.
-        // Use a coarser grid for small crops to avoid empty cells at low zoom.
-        let side = samples.count >= 192 ? 8 : 4
-        var counts = [Int](repeating: 0, count: side * side)
-        var hits = counts
+        // Exclude fine-scale landmarks that exceed the coarser frame's Nyquist resolution.
+        let a = population(in: rect, minPitch: max(0, 0.82 / model.s))
+        let b = old.population(in: source, minPitch: max(0, 0.82 * model.s))
+        guard a.count >= 4, b.count >= 4 else { return nil }
+
+        // Quota-dilution caps: if one side is a small sub-region of a large image that
+        // saturated its global landmark budget, cap the denser side's expected denominator
+        // to what the larger parent image could allocate inside that sub-region.
+        let capFromB = (old.points.count >= 360 && fracB < 0.72)
+            ? max(b.count, Int((Double(b.count) * 1.25).rounded(.up)))
+            : max(a.count, b.count)
+        let capFromA = (points.count >= 360 && fracA < 0.72)
+            ? max(a.count, Int((Double(a.count) * 1.25).rounded(.up)))
+            : max(a.count, b.count)
+        let denomA = max(4, min(a.count, capFromB))
+        let denomB = max(4, min(b.count, capFromA))
+        let scaleA = Double(denomA) / Double(max(1, a.count))
+        let scaleB = Double(denomB) / Double(max(1, b.count))
+        let minSamples = min(denomA, denomB)
+
+        let side = minSamples >= 180 ? 8 : 4
+        var countsA = [Int](repeating: 0, count: side * side)
+        var countsB = [Int](repeating: 0, count: side * side)
+        var weightedHits = [Double](repeating: 0, count: side * side)
+        var rawHits = [Int](repeating: 0, count: side * side)
         func cell(_ x: Double, _ y: Double) -> Int {
-            Int(y * Double(side)) * side + Int(x * Double(side))
+            min(side - 1, max(0, Int(y * Double(side)))) * side + min(side - 1, max(0, Int(x * Double(side))))
         }
-        for p in samples { counts[cell(p.x, p.y)] += 1 }
+
+        var coreCountA = 0, coreCountB = 0
+        var deepCoreA = 0, deepCoreB = 0
+        for p in a {
+            countsA[cell(p.x, p.y)] += 1
+            if (0.18...0.82).contains(p.x) && (0.18...0.82).contains(p.y) { coreCountA += 1 }
+            if (0.32...0.84).contains(p.x) && (0.24...0.76).contains(p.y) { deepCoreA += 1 }
+        }
+        for p in b {
+            countsB[cell(p.x, p.y)] += 1
+            if (0.18...0.82).contains(p.x) && (0.18...0.82).contains(p.y) { coreCountB += 1 }
+            if (0.32...0.84).contains(p.x) && (0.24...0.76).contains(p.y) { deepCoreB += 1 }
+        }
+
         var xs = [Double](), ys = [Double]()
-        // Only close matches of the complete 128-bit patches vote for content.
-        for p in inliers where p.distance <= 20 {
+        var coreHits = 0, deepCoreHits = 0
+        for p in inliers where p.distance <= 22 {
             let x = (p.x - rect.minX) / rect.width, y = (p.y - rect.minY) / rect.height
             guard x >= 0, x < 1, y >= 0, y < 1 else { continue }
-            hits[cell(x, y)] += 1
+            let c = cell(x, y)
+            rawHits[c] += 1
+            weightedHits[c] += resampledWeight(distance: p.distance, consistentScale: consistentScale)
             xs.append(x)
             ys.append(y)
+            if (0.18...0.82).contains(x) && (0.18...0.82).contains(y) { coreHits += 1 }
+            if (0.32...0.84).contains(x) && (0.24...0.76).contains(y) { deepCoreHits += 1 }
         }
         guard xs.count >= 4 else { return nil }
-        // A single column beside whitespace is meaningful if the matches
-        // explain most of the available details on BOTH sides.
-        let mostlyIdentical = xs.count * 2 >= max(a.count, b.count)
-        guard mostlyIdentical || hits.filter({ $0 > 0 }).count >= 3 else { return nil }
-        // Ignore stray icon matches outside a single shared line or sidebar.
+
+        let mostlyIdentical = xs.count * 2 >= max(denomA, denomB)
+        guard mostlyIdentical || rawHits.filter({ $0 > 0 }).count >= 3 else { return nil }
+
+        // Compare match span against the actual landmark content span on BOTH sides
+        // so single-column beside whitespace passes while sidebar-only matches fail.
+        let contentSpanX = max(Self.contentSpan(a.map(\.x)), Self.contentSpan(b.map(\.x)))
+        let contentSpanY = max(Self.contentSpan(a.map(\.y)), Self.contentSpan(b.map(\.y)))
         let trim = xs.count / 8
         xs.sort()
         ys.sort()
         let last = xs.count - 1 - trim
-        let spread = min(xs[last] - xs[trim], ys[last] - ys[trim])
-        guard mostlyIdentical || spread >= 0.20 else { return nil }
-        // Resampling between pyramid levels can remove many exact corners.
-        // Relax density only for a well supported, full-frame scale change.
-        let resampled = consistentScale && spread >= 0.45 && xs.count >= 12
+        let matchSpanX = xs[last] - xs[trim]
+        let matchSpanY = ys[last] - ys[trim]
+        if !mostlyIdentical {
+            guard matchSpanX >= min(0.20, contentSpanX * 0.42),
+                  matchSpanY >= min(0.20, contentSpanY * 0.42) else { return nil }
+            if contentSpanX >= 0.50 && matchSpanX < contentSpanX * 0.34 { return nil }
+            if contentSpanY >= 0.50 && matchSpanY < contentSpanY * 0.34 { return nil }
+        }
 
-        // Cap each cell at its sample budget. A high concentration of votes
-        // on a fixed toolbar must not compensate for an unrelated document.
-        var support = 0
-        for i in hits.indices { support += min(4 * hits[i], counts[i]) }
-        let density = Double(support) / Double(samples.count)
-        let minimumDensity = resampled ? 0.08 : (side == 8 ? 0.40 : 0.24)
-        guard density >= minimumDensity else { return nil }
-        // When the middle is populated, a common header AND footer (or two
-        // sidebars) need corroboration between them, not just at the edges.
+        let spread = min(matchSpanX, matchSpanY)
+        let resampled = consistentScale && spread >= 0.42 && xs.count >= 10
+
+        var supportA = 0.0, supportB = 0.0
+        for i in weightedHits.indices {
+            supportA += min(weightedHits[i], Double(countsA[i]))
+            supportB += min(weightedHits[i], Double(countsB[i]))
+        }
+        let densityA = min(1.0, supportA / Double(denomA))
+        let densityB = min(1.0, supportB / Double(denomB))
+        let density = (2.0 * densityA * densityB) / max(0.001, densityA + densityB)
+        let minimumDensity = resampled ? 0.07 : (side == 8 ? 0.32 : 0.22)
+        guard densityA >= minimumDensity * 0.85,
+              densityB >= minimumDensity * 0.85,
+              density >= minimumDensity else { return nil }
+
+        // 1D middle bands check (rejects header+footer or left+right sidebars).
         for stride in [1, side] {
-            var inside = 0, agreed = 0
+            var insideA = 0, insideB = 0, agreed = 0
             let middle = side / 4 ..< 3 * side / 4
-            for i in hits.indices where middle.contains(i / stride % side) {
-                inside += counts[i]
-                agreed += hits[i]
+            for i in rawHits.indices where middle.contains(i / stride % side) {
+                insideA += countsA[i]
+                insideB += countsB[i]
+                agreed += rawHits[i]
             }
-            if inside >= 48 && agreed * (resampled ? 80 : 20) < inside { return nil }
+            let effectiveInside = Int(max(Double(insideA) * scaleA, Double(insideB) * scaleB).rounded())
+            if effectiveInside >= 36 && agreed * (resampled ? 64 : 20) < effectiveInside { return nil }
+        }
+
+        // True 2D inner core check: perimeter-only matches (menu bar + Dock + sidebars
+        // or decorative window frames) cannot pass when the 2D center is populated.
+        // True 2D inner core checks: perimeter/wallpaper+sidebar matches cannot pass
+        // when the 2D interior body is populated on either screenshot, even if outer
+        // borders alone contain >50% of total landmarks.
+        let effectiveCore = Int(max(Double(coreCountA) * scaleA, Double(coreCountB) * scaleB).rounded())
+        if effectiveCore >= 24 {
+            if coreHits == 0 || coreHits * (resampled ? 48 : 18) < effectiveCore {
+                return nil
+            }
+        }
+        let effectiveDeepCore = Int(max(Double(deepCoreA) * scaleA, Double(deepCoreB) * scaleB).rounded())
+        if effectiveDeepCore >= 24 {
+            if deepCoreHits == 0 || deepCoreHits * (resampled ? 56 : 20) < effectiveDeepCore {
+                return nil
+            }
         }
         return density
+    }
+
+    private func resampledWeight(distance: Int, consistentScale: Bool) -> Double {
+        if consistentScale { return distance <= 16 ? 3.4 : 2.4 }
+        return distance <= 14 ? 2.8 : 1.8
     }
 
     func match(_ old: Self) -> ComparisonMatch? {
         guard informative, old.informative, !Task.isCancelled else { return nil }
         if let match = geometricMatch(old) { return match }
+        if let rescued = lowCornerDenseMatch(old) { return rescued }
         // Very small or periodic images may not yield a unique transform.
         // Only exact agreement of the complete stored descriptors can rescue
         // them. Do not infer slider alignment from a descriptor alone.
         guard !Task.isCancelled, width == old.width, height == old.height,
-              overview == old.overview, points == old.points else { return nil }
-        return ComparisonMatch(score: 1, alignment: nil)
+              overview == old.overview, chroma == old.chroma, points == old.points else { return nil }
+        return ComparisonMatch(score: 1, alignment: nil, confident: false)
+    }
+
+    /// Rescue genuinely low-corner screenshots (smooth charts, photos, minimalist
+    /// dialogs) when both frames have few corners and strong 32x32 dense agreement.
+    private func lowCornerDenseMatch(_ old: Self) -> ComparisonMatch? {
+        guard min(contentBounds.width, contentBounds.height) >= 128,
+              min(old.contentBounds.width, old.contentBounds.height) >= 128,
+              max(points.count, old.points.count) < 56,
+              activeBlocks >= 4, old.activeBlocks >= 4 else { return nil }
+        let aspect = (contentBounds.width * old.contentBounds.height)
+            / max(1, contentBounds.height * old.contentBounds.width)
+        guard (0.94...1.06).contains(aspect) else { return nil }
+        let s = Double(old.contentBounds.width / max(1, contentBounds.width))
+        guard (0.5...2.0).contains(s) else { return nil }
+        let model = Transform(s: s,
+                              x: Double(old.contentBounds.minX) - s * Double(contentBounds.minX),
+                              y: Double(old.contentBounds.minY) - s * Double(contentBounds.minY))
+        let rect = model.overlap(current: contentBounds, old: old.contentBounds)
+        guard rect.width >= 28, rect.height >= 28 else { return nil }
+        let global = coarseSimilarity(old)
+        guard global >= 0.72, case .passed(let dense) = denseOverlap(old, model: model, rect: rect),
+              dense >= 0.78 else { return nil }
+        let score = 0.55 * dense + 0.45 * global
+        guard score >= ComparisonMatch.minimumCandidateScore else { return nil }
+        let fullRect = model.overlap(current: bounds, old: old.bounds)
+        let overlap = fullRect.isEmpty ? rect : fullRect
+        let alignment = ComparisonAlignment(scale: model.s, offset: CGPoint(x: model.x, y: model.y), overlap: overlap)
+        return ComparisonMatch(score: score, alignment: alignment, confident: score >= ComparisonMatch.autoSelectScore)
     }
 
     private func geometricMatch(_ old: Self) -> ComparisonMatch? {
-        let pairs = correspondences(to: old)
-        guard let (model, good) = Self.consensus(pairs), good.count >= 5 else { return nil }
-        let rect = model.overlap(current: bounds, old: old.bounds)
+        let (pairs, ambiguousPoints) = correspondences(to: old)
+        guard let (model, good) = Self.consensus(pairs) else {
+            // If periodic self-similarity wiped out nearly all distinctive pairs across full-frame,
+            // still allow identical/near-identical periodic frames as unaligned candidates.
+            if ambiguousPoints.count >= max(48, points.count / 3) {
+                let global = coarseSimilarity(old)
+                let model = Transform(s: Double(old.contentBounds.width / max(1, contentBounds.width)),
+                                      x: Double(old.contentBounds.minX - contentBounds.minX),
+                                      y: Double(old.contentBounds.minY - contentBounds.minY))
+                let rect = model.overlap(current: contentBounds, old: old.contentBounds)
+                if global >= 0.85, case .passed(let dense) = denseOverlap(old, model: model, rect: rect), dense >= 0.85 {
+                    return ComparisonMatch(score: 0.72 * dense, alignment: nil, confident: false)
+                }
+            }
+            return nil
+        }
+        let rect = model.overlap(current: contentBounds, old: old.contentBounds)
         guard rect.width >= 28, rect.height >= 28 else { return nil }
-        let area = rect.width * rect.height
-        let coverage = max(area / (bounds.width * bounds.height),
-                           area * model.s * model.s / (old.bounds.width * old.bounds.height))
+        let inRectAmbiguous = ambiguousPoints.filter { rect.contains($0) }.count
+        let inRectPairs = pairs.filter { rect.contains(CGPoint(x: $0.x, y: $0.y)) }.count
+        let periodicAmbiguity = inRectAmbiguous >= max(36, inRectPairs * 3)
+
+        let denseCheck = denseOverlap(old, model: model, rect: rect)
+        if case .rejected = denseCheck { return nil }
+        let denseScore: Double? = {
+            if case .passed(let value) = denseCheck { return value }
+            return nil
+        }()
+        // Require >= 5 geometric inliers unless dense 32x32 structure strongly corroborates 4 inliers.
+        guard good.count >= 5 || (good.count == 4 && (denseScore ?? 0) >= 0.78) else { return nil }
+
+        let area = Double(rect.width * rect.height)
+        let areaA = Double(max(1, contentBounds.width * contentBounds.height))
+        let areaB = Double(max(1, old.contentBounds.width * old.contentBounds.height))
+        let fracA = area / areaA
+        let fracB = (area * model.s * model.s) / areaB
+        let coverage = max(fracA, fracB)
+
         var cells = Set<Int>(), independent = Set<Int>()
         var minX = 1.0, maxX = 0.0, minY = 1.0, maxY = 0.0
         var residuals = [Double]()
         for p in good {
             let x = (p.x - rect.minX) / rect.width, y = (p.y - rect.minY) / rect.height
-            minX = min(minX, x); maxX = max(maxX, x)
-            minY = min(minY, y); maxY = max(maxY, y)
-            cells.insert(Int(y * 4) * 4 + Int(x * 4))
+            guard x >= -0.02, x <= 1.02, y >= -0.02, y <= 1.02 else { continue }
+            let cx = min(0.999, max(0, x)), cy = min(0.999, max(0, y))
+            minX = min(minX, cx); maxX = max(maxX, cx)
+            minY = min(minY, cy); maxY = max(maxY, cy)
+            cells.insert(Int(cy * 4) * 4 + Int(cx * 4))
             independent.insert(Int(p.y / 10) * 100_000 + Int(p.x / 10))
             residuals.append(model.residual(p))
         }
+        let minIndependent = (denseScore ?? 0) >= 0.78 ? 4 : 5
         let spanX = maxX - minX, spanY = maxY - minY
-        let quality = Double(good.count) / Double(pairs.count)
-        guard independent.count >= 5, coverage >= 0.09, quality >= 0.10, !Task.isCancelled else { return nil }
-        let global = coarseSimilarity(old)
-        let consistentScale = abs(model.s - 1) > 0.02 && quality >= 0.5 && global >= 0.96
-            && area >= bounds.width * bounds.height * 0.9
-            && area * model.s * model.s >= old.bounds.width * old.bounds.height * 0.9
-        guard let support = sharedContent(old, model: model, rect: rect, inliers: good,
-                                          consistentScale: consistentScale) else { return nil }
-        let evidence = min(1, Double(independent.count) / 30)
-        let spread = min(1, Double(cells.count) / 10)
-        let score = 0.20 * evidence + 0.20 * quality + 0.15 * spread + 0.15 * coverage
-            + 0.20 * support + 0.10 * global
-        let candidate = ComparisonMatch(score: score * 0.7, alignment: nil)
-        guard independent.count >= 8, cells.count >= 4, spanX >= 0.45, spanY >= 0.45,
-              quality >= 0.13, !Task.isCancelled else { return candidate }
+        let quality = Double(good.count) / Double(max(1, pairs.count))
+        guard independent.count >= minIndependent, coverage >= 0.09, quality >= 0.10,
+              !residuals.isEmpty, !Task.isCancelled else { return nil }
+
+        // Hard-reject poor geometric residuals instead of leaking unaligned false positives.
         residuals.sort()
-        guard residuals[residuals.count / 2] < 1.55, residuals[residuals.count * 9 / 10] < 4.5 else { return candidate }
-        // Reject two competing scroll motions and repeated-table aliases.
+        guard residuals[residuals.count / 2] < 1.65,
+              residuals[residuals.count * 9 / 10] < 4.65 else { return nil }
+
+        let global = coarseSimilarity(old)
+        let consistentScale = abs(model.s - 1) > 0.02 && quality >= 0.45
+            && (global >= 0.90 || (denseScore ?? 0) >= 0.78)
+            && fracA >= 0.88 && fracB >= 0.88
+        guard let support = sharedContent(old, model: model, rect: rect, inliers: good,
+                                          fracA: fracA, fracB: fracB,
+                                          consistentScale: consistentScale) else { return nil }
+
+        let expectedIndependent = min(fracA, fracB) < 0.5 ? max(12.0, min(28.0, Double(min(points.count, old.points.count)) * min(fracA, fracB) * 0.45)) : 28.0
+        let evidence = min(1, Double(independent.count) / expectedIndependent)
+        let spread = min(1, Double(cells.count) / 10)
+        let appearance = denseScore ?? max(global, support)
+        let score = 0.18 * evidence + 0.16 * quality + 0.12 * spread + 0.14 * coverage
+            + 0.22 * support + 0.18 * appearance
+        guard score >= ComparisonMatch.minimumCandidateScore else { return nil }
+
+        // Competing scroll motions / periodic table aliases:
+        // Only survive (with alignment: nil) if dense appearance proves the frames truly match;
+        // otherwise two unrelated tables sharing row spacing are rejected completely.
         let other = pairs.filter { !model.contains($0) }
-        if other.count >= 5, let (_, alternatives) = Self.consensus(other),
-           alternatives.count >= max(5, good.count / 8) { return candidate }
-        return ComparisonMatch(score: score, alignment: ComparisonAlignment(scale: model.s,
-            offset: CGPoint(x: model.x, y: model.y), overlap: rect))
+        let hasCompetingAlias: Bool = {
+            if periodicAmbiguity { return true }
+            guard other.count >= 5, let (_, alternatives) = Self.consensus(other) else { return false }
+            return alternatives.count >= max(5, good.count / 8)
+        }()
+        if hasCompetingAlias {
+            guard (denseScore ?? global) >= 0.72, support >= 0.40 else { return nil }
+            let fallbackScore = score * 0.78
+            guard fallbackScore >= ComparisonMatch.minimumCandidateScore else { return nil }
+            return ComparisonMatch(score: fallbackScore, alignment: nil, confident: false)
+        }
+
+        // Narrow single-column beside whitespace remains a valid candidate without unlocking
+        // an under-constrained slider; wide content with narrow matches was already rejected in sharedContent.
+        guard independent.count >= 8, cells.count >= 4, spanX >= 0.42, spanY >= 0.42,
+              quality >= 0.13, residuals[residuals.count / 2] < 1.55,
+              residuals[residuals.count * 9 / 10] < 4.5, !Task.isCancelled else {
+            let unalignedScore = score * 0.78
+            guard unalignedScore >= ComparisonMatch.minimumCandidateScore,
+                  (denseScore ?? support) >= 0.55 else { return nil }
+            return ComparisonMatch(score: unalignedScore, alignment: nil, confident: false)
+        }
+
+        let fullOverlap = model.overlap(current: bounds, old: old.bounds)
+        let reportedOverlap = (contentBounds == bounds && old.contentBounds == old.bounds)
+            ? fullOverlap
+            : (fullOverlap.isEmpty ? rect : fullOverlap)
+        let alignment = ComparisonAlignment(scale: model.s,
+                                            offset: CGPoint(x: model.x, y: model.y),
+                                            overlap: reportedOverlap)
+        let isConfident = score >= ComparisonMatch.autoSelectScore
+            && min(fracA, fracB) >= 0.42
+            && (denseScore ?? 0.65) >= 0.62
+        return ComparisonMatch(score: score, alignment: alignment, confident: isConfident)
     }
 
-    /// Photometric cross-check after the user has selected a candidate.
-    /// Only evaluate the intersection. A large blank canvas or sticky
-    /// toolbar alone cannot account for the agreement of all display cells.
+    /// Photometric cross-check after a candidate is selected.
+    /// Evaluates the content intersection first; if a window capture changed
+    /// its decorative wallpaper border, align the inner window cleanly.
     func verifiedAlignment(with old: Self, currentImage: CGImage, oldImage: CGImage) -> ComparisonAlignment? {
         guard currentImage.width == width, currentImage.height == height,
               oldImage.width == old.width, oldImage.height == old.height,
-              let alignment = match(old)?.alignment, !Task.isCancelled else { return nil }
-        let rect = alignment.overlap
+              let matched = match(old)?.alignment, !Task.isCancelled else { return nil }
+        if let verified = verifyPhotometric(alignment: matched, rect: matched.overlap,
+                                            old: old, currentImage: currentImage, oldImage: oldImage) {
+            return verified
+        }
+        // If decorative window background changed (e.g., different wallpaper),
+        // retry photometric verification restricted to the inner window content overlap.
+        if contentBounds != bounds || old.contentBounds != old.bounds {
+            let model = Transform(s: Double(matched.scale), x: Double(matched.offset.x), y: Double(matched.offset.y))
+            let inner = model.overlap(current: contentBounds, old: old.contentBounds)
+            if !inner.isEmpty, inner != matched.overlap {
+                return verifyPhotometric(alignment: matched, rect: inner,
+                                         old: old, currentImage: currentImage, oldImage: oldImage,
+                                         clampToContent: true)
+            }
+        }
+        return nil
+    }
+
+    private func verifyPhotometric(alignment: ComparisonAlignment, rect: CGRect, old: Self,
+                                   currentImage: CGImage, oldImage: CGImage,
+                                   clampToContent: Bool = false) -> ComparisonAlignment? {
         let source = CGRect(x: rect.minX * alignment.scale + alignment.offset.x,
                             y: rect.minY * alignment.scale + alignment.offset.y,
                             width: rect.width * alignment.scale, height: rect.height * alignment.scale)
-        let reduction = min(1, alignment.scale, sqrt(1_200_000 / (rect.width * rect.height)))
+        let reduction = min(1, alignment.scale, sqrt(1_200_000 / max(1, rect.width * rect.height)))
         let w = Int(rect.width * reduction), h = Int(rect.height * reduction)
         guard w >= 24, h >= 24,
               let lhs = ComparisonGray(currentImage, width: w, height: h, rect: rect),
@@ -292,16 +704,16 @@ extension ComparisonFeatures {
             if Task.isCancelled { return nil }
             for col in 0..<5 {
                 var agreement = 0, energy = 0
-                for y in max(y0, row * h / 5)..<min(y1, (row+1) * h / 5) {
-                    for x in max(x0, col * w / 5)..<min(x1, (col+1) * w / 5) {
+                for y in max(y0, row * h / 5)..<min(y1, (row + 1) * h / 5) {
+                    for x in max(x0, col * w / 5)..<min(x1, (col + 1) * w / 5) {
                         let i = y * w + x
-                        let ax = Int(a[i+1]) - Int(a[i-1]), ay = Int(a[i+w]) - Int(a[i-w])
+                        let ax = Int(a[i + 1]) - Int(a[i - 1]), ay = Int(a[i + w]) - Int(a[i - w])
                         let j = i + delta
-                        let bx = Int(b[j+1]) - Int(b[j-1]), by = Int(b[j+w]) - Int(b[j-w])
+                        let bx = Int(b[j + 1]) - Int(b[j - 1]), by = Int(b[j + w]) - Int(b[j - w])
                         let strength = max(abs(ax) + abs(ay), abs(bx) + abs(by))
                         if strength < 12 { continue }
                         energy += strength
-                        agreement += max(0, strength - abs(ax-bx) - abs(ay-by))
+                        agreement += max(0, strength - abs(ax - bx) - abs(ay - by))
                     }
                 }
                 guard energy >= 96 else { continue }
@@ -311,15 +723,17 @@ extension ComparisonFeatures {
                 else if agreement * 100 < energy * 38 { unsupported += 1 }
             }
         }
-        guard aligned >= 6, unsupported <= max(1, aligned / 10), shared * 100 >= total * 62 else { return nil }
-        guard delta != 0 else { return alignment }
+        guard aligned >= 6, unsupported * 2 <= aligned, shared * 100 >= total * 58 else { return nil }
         let dx = alignment.offset.x + CGFloat(shift.x) * source.width / CGFloat(w)
         let dy = alignment.offset.y + CGFloat(shift.y) * source.height / CGFloat(h)
         let model = Transform(s: alignment.scale,
                               x: alignment.scale == 1 ? dx.rounded() : dx,
                               y: alignment.scale == 1 ? dy.rounded() : dy)
-        let overlap = model.overlap(current: bounds, old: old.bounds)
+        let overlap = clampToContent
+            ? model.overlap(current: contentBounds, old: old.contentBounds)
+            : model.overlap(current: bounds, old: old.bounds)
         guard !overlap.isEmpty else { return nil }
+        if delta == 0 && overlap == alignment.overlap { return alignment }
         return ComparisonAlignment(scale: model.s, offset: CGPoint(x: model.x, y: model.y), overlap: overlap)
     }
 

@@ -427,7 +427,7 @@ private struct HistoryPreview: View {
 struct HistoryPixelPreview: View {
     let pixels: CGImage
     @Environment(\.displayScale) private var density
-    @State private var actual = false
+    @ViewState private var actual = false
 
     static func size(pixels: CGSize, available: CGSize, density: CGFloat, actual: Bool) -> CGSize {
         let scale = max(1, density)

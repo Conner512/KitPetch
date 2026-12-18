@@ -297,7 +297,7 @@ private struct IslandOutline: Shape {
 
 private struct IslandButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) var reduced
-    @State private var inside = false
+    @ViewState private var inside = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

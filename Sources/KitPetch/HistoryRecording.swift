@@ -96,7 +96,7 @@ struct HistoryRecordingCard: View {
     let recording: HistoryRecording
     let store: HistoryStore
     let preview: () -> Void
-    @State private var artwork: HistoryRecording.CardArtwork?
+    @ViewState private var artwork: HistoryRecording.CardArtwork?
 
     var body: some View {
         let playable = recording.canPreview(in: store)
@@ -153,8 +153,8 @@ struct HistoryRecordingCard: View {
 struct HistoryRecordingPreview: View {
     let recording: HistoryRecording
     let store: HistoryStore
-    @State private var clip: RecordingClip?
-    @State private var failed = false
+    @ViewState private var clip: RecordingClip?
+    @ViewState private var failed = false
 
     var body: some View {
         Group {
@@ -177,7 +177,7 @@ struct HistoryRecordingPreview: View {
 private struct HistoryRecordingPlayer: View {
     let clip: RecordingClip
     @StateObject private var playback: RecordingPlayback
-    @State private var hovered = false
+    @ViewState private var hovered = false
 
     init(clip: RecordingClip) {
         self.clip = clip
