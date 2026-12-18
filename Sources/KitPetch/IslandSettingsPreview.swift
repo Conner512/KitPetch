@@ -6,7 +6,7 @@ struct IslandSettingsPreview: View {
     let musicEnabled: Bool
 
     @StateObject private var demo = ShelfState()
-    @State private var replay = 0
+    @ViewState private var replay = 0
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {

@@ -103,8 +103,9 @@ extension AppController {
                 if prefs.autoSave { saved = autoSave(png) }
             } else { toast("无法转换成 PNG，请在编辑器中重试。", warning: true) }
         }
+        let contentRect = composition?.contentRect
         if prefs.comparison.enabled && !reference.excluded {
-            comparisons.enqueue(image, reference: reference, source: source, png: encoded)
+            comparisons.enqueue(image, reference: reference, source: source, png: encoded, contentRect: contentRect)
         }
         let outcome = CaptureOutcome(copyStatus: copyStatus, copyFailed: prefs.autoCopy && copyStatus == nil, saved: saved != nil)
         // An uncopied, unsaved shot must always have a way out.
@@ -174,7 +175,7 @@ extension AppController {
                 guard self.prefs.comparison.enabled, !reference.excluded,
                       let pixels = original.flatMap(StillFormat.pixels) ?? stored.flatMap(ComparisonPixels.decode)
                 else { return false }
-                self.showComparison(pixels, reference: reference)
+                self.showComparison(pixels, reference: reference, contentRect: composition?.contentRect)
                 return true
             case .copy, .save:
                 guard let png = stored ?? original?.outputPNG() else {
@@ -400,7 +401,7 @@ private struct EditorSession: View {
     let needsOutput: Bool
     let hadPreview: Bool
     let background: ShotBackground
-    @State private var supplement: ShotRestriction?
+    @ViewState private var supplement: ShotRestriction?
 
     private var isCurrent: Bool {
         controller.editor != nil && controller.editorReference?.sessionID == reference.sessionID

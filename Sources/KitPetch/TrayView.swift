@@ -10,7 +10,7 @@ struct TrayView: View {
     var dropping = false
     var interactive = true
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var hovered: URL?
+    @ViewState private var hovered: URL?
 
     var body: some View {
         Group {

@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor final class ComparisonSession: ObservableObject {
     let current: CGImage
     let date: Date
+    let contentRect: CGRect?
     @Published var candidates: [ComparisonCandidate] = []
     @Published var selectedID: UUID?
     @Published var old: CGImage? {
@@ -32,15 +33,22 @@ import SwiftUI
     private var query: ComparisonFeatures?
     private var search: Task<Void, Never>?
     private var selection: Task<Void, Never>?
+    private var scores = [UUID: Double]()
+    private var confidentIDs = Set<UUID>()
+    private var autoSelect = false
+    private var didAutoSelect = false
 
-    init(current: CGImage, date: Date) {
+    init(current: CGImage, date: Date, contentRect: CGRect? = nil) {
         self.current = current
         self.date = date
+        self.contentRect = contentRect
     }
 
-    func start(_ service: ComparisonService, id: UUID) {
+    func start(_ service: ComparisonService, id: UUID, autoSelect: Bool = false) {
         service.session?.close()
         captureID = id
+        self.autoSelect = autoSelect
+        self.didAutoSelect = false
         self.service = service
         service.session = self
         searchAgain()
@@ -61,6 +69,10 @@ import SwiftUI
         manualMarks = nil
         annotations.removeAll()
         candidates.removeAll()
+        scores.removeAll()
+        confidentIDs.removeAll()
+        autoSelect = false
+        didAutoSelect = false
         query = nil
         if service?.session === self { service?.session = nil }
         service = nil
@@ -144,6 +156,8 @@ import SwiftUI
         guard let service else { return }
         annotations = annotations.filter { service.allows($0.key) }
         candidates.removeAll { !service.allows($0.id) }
+        scores = scores.filter { service.allows($0.key) }
+        confidentIDs = confidentIDs.filter { service.allows($0) }
         if let selectedID, !service.allows(selectedID) { unavailable(selectedID) }
         if !searching, candidates.isEmpty, service.records.allSatisfy({ $0.id == captureID || $0.date > date }) {
             status = "没有历史截图"
@@ -153,6 +167,8 @@ import SwiftUI
     private func unavailable(_ id: UUID) {
         resetSelection()
         annotations[id] = nil
+        scores[id] = nil
+        confidentIDs.remove(id)
         candidates.removeAll { $0.id == id }
         selectionError = "这张截图已过期或不可用"
     }
@@ -163,13 +179,16 @@ import SwiftUI
         cancelDrop()
         if !manualActive { resetSelection() }
         candidates.removeAll()
+        scores.removeAll()
+        confidentIDs.removeAll()
         searching = true
         status = "正在查找相似截图…"
+        let roi = contentRect
         search = Task(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             // Reuse across every page and selection, including a manual retry.
             if query == nil {
-                let value = await Self.extract(current)
+                let value = await Self.extract(current, contentRect: roi)
                 guard !Task.isCancelled else { return }
                 query = value
             }
@@ -188,8 +207,15 @@ import SwiftUI
                         let ids = Array(fresh[begin..<min(begin + 12, fresh.count)])
                         let hits = await Self.review(query, ids, repository: service.repository)
                         guard !Task.isCancelled else { return }
-                        // Already visible cards keep their order and selection.
-                        candidates.append(contentsOf: hits.compactMap { service.candidate($0) })
+                        var added = false
+                        for hit in hits {
+                            guard let item = service.candidate(hit.id) else { continue }
+                            scores[hit.id] = hit.score
+                            if hit.confident { confidentIDs.insert(hit.id) }
+                            candidates.append(item)
+                            added = true
+                        }
+                        if added { sortCandidates() }
                         status = "继续查找中…"
                         await Task.yield()
                     }
@@ -203,22 +229,42 @@ import SwiftUI
             status = candidates.isEmpty ? (hasHistory ? "没找到相似截图" : "没有历史截图") : nil
             searching = false
             search = nil
+            if autoSelect, !didAutoSelect, selectedID == nil, !manualActive, !loadingDrop,
+               let top = candidates.first, confidentIDs.contains(top.id) {
+                didAutoSelect = true
+                select(top.id, automatic: true)
+            }
         }
     }
 
-    nonisolated private static func extract(_ image: CGImage) async -> ComparisonFeatures {
-        ComparisonFeatures.extract(image)
+    private func sortCandidates() {
+        candidates.sort { lhs, rhs in
+            let ls = scores[lhs.id] ?? 0, rs = scores[rhs.id] ?? 0
+            if ls != rs { return ls > rs }
+            if lhs.date != rhs.date { return lhs.date > rhs.date }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+    }
+
+    private struct ReviewedHit: Sendable {
+        let id: UUID
+        let score: Double
+        let confident: Bool
+    }
+
+    nonisolated private static func extract(_ image: CGImage, contentRect: CGRect?) async -> ComparisonFeatures {
+        ComparisonFeatures.extract(image, contentRect: contentRect)
     }
 
     nonisolated private static func review(_ query: ComparisonFeatures, _ ids: [UUID],
-                                            repository: ComparisonRepository) async -> [UUID] {
-        var scored: [(UUID,Double)] = []
+                                            repository: ComparisonRepository) async -> [ReviewedHit] {
+        var scored: [ReviewedHit] = []
         for id in ids {
             if Task.isCancelled { return [] }
             guard let features = await repository.descriptor(id), let match = query.match(features) else { continue }
-            scored.append((id, match.score))
+            scored.append(ReviewedHit(id: id, score: match.score, confident: match.confident))
         }
-        return scored.sorted { $0.1 > $1.1 }.map(\.0)
+        return scored.sorted { $0.score > $1.score }
     }
 
     func thumbnail(_ id: UUID) async -> CGImage? {
@@ -228,8 +274,9 @@ import SwiftUI
         return image
     }
 
-    func select(_ id: UUID) {
+    func select(_ id: UUID, automatic: Bool = false) {
         guard let service, let query, candidates.contains(where: { $0.id == id }) else { return }
+        if !automatic { didAutoSelect = true }
         cancelDrop()
         guard service.allows(id) else { unavailable(id); return }
         guard selectedID != id else { return }
@@ -244,6 +291,10 @@ import SwiftUI
             let transform = await Self.align(query, features, current, image)
             guard !Task.isCancelled, selectedID == id else { return }
             guard service.allows(id) else { unavailable(id); return }
+            if automatic && transform == nil {
+                resetSelection()
+                return
+            }
             alignment = transform
             old = image
             selecting = false
@@ -258,10 +309,10 @@ import SwiftUI
 }
 
 extension AppController {
-    func showComparison(_ image: CGImage, reference: ShotReference) {
+    func showComparison(_ image: CGImage, reference: ShotReference, contentRect: CGRect? = nil) {
         guard prefs.comparison.enabled, !reference.excluded, comparisons.rules?.enabled == true else { return }
         comparisonWindow?.close()
-        let session = ComparisonSession(current: image, date: reference.capturedAt)
+        let session = ComparisonSession(current: image, date: reference.capturedAt, contentRect: contentRect)
         let window = mainWindow(title: "截图对照", width: 1060, height: 720,
                                 minimum: CGSize(width: 740, height: 460))
         let host = NSHostingView(rootView: ComparisonView(session: session, openClipboard: { [weak self] in
@@ -272,7 +323,7 @@ extension AppController {
         session.hostWindow = window
         window.contentView = host
         comparisonWindow = window
-        session.start(comparisons, id: reference.sessionID)
+        session.start(comparisons, id: reference.sessionID, autoSelect: true)
         focus(window)
     }
 }

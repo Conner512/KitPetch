@@ -9,6 +9,7 @@ struct ComparisonRecord: Codable, Equatable, Sendable, Identifiable {
     let height: Int
     let scale: CGFloat
     var expiresAt: Date?
+    var contentRect: CGRect? = nil
     var bytes = 0
 
     fileprivate func newer(than other: Self) -> Bool {

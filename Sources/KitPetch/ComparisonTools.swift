@@ -77,7 +77,7 @@ struct ComparisonTools: View {
 @MainActor
 private struct ComparisonInkButton: View {
     @ObservedObject var pair: ComparisonWorkspace
-    @State private var picking = false
+    @ViewState private var picking = false
 
     var body: some View {
         Button { picking.toggle() } label: {

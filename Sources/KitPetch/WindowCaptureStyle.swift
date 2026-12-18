@@ -72,4 +72,21 @@ extension WindowCaptureStyle {
 struct WindowComposition {
     let original: NSImage
     let background: ShotBackground
+
+    /// Top-left pixel bounds of the actual window inside the styled composite,
+    /// allowing comparison indexing to ignore decorative wallpaper/shadow borders.
+    var contentRect: CGRect? {
+        guard background.style != .none,
+              original.size.width.isFinite, original.size.height.isFinite,
+              original.size.width > 0, original.size.height > 0,
+              let pixels = StillFormat.pixels(of: original) else { return nil }
+        let size = CGSize(width: pixels.width, height: pixels.height)
+        let sx = size.width / original.size.width
+        let plan = background.layout(content: size, scale: max(1, sx))
+        guard plan.isValid else { return nil }
+        let rect = CGRect(x: plan.content.minX, y: plan.size.height - plan.content.maxY,
+                          width: plan.content.width, height: plan.content.height)
+        guard rect.width < plan.size.width || rect.height < plan.size.height else { return nil }
+        return rect
+    }
 }

@@ -1118,7 +1118,7 @@ private struct PreviewToolStyle: ButtonStyle {
     var side: CGFloat = 34
     var highlighted = false
     var pressed = false
-    @State private var inside = false
+    @ViewState private var inside = false
     func makeBody(configuration: Configuration) -> some View {
         let opacity = (configuration.isPressed || pressed) ? 0.32 : (inside || highlighted) ? 0.19 : 0
         configuration.label
