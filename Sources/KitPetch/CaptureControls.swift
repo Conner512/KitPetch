@@ -302,6 +302,7 @@ final class CaptureHUD {
         let window = type.init(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel],
                                backing: .buffered, defer: false)
         window.backgroundColor = .clear
+        window.worksWhenModal = true
         window.isOpaque = false
         window.level = .statusBar
         window.hidesOnDeactivate = false
@@ -310,6 +311,13 @@ final class CaptureHUD {
         window.animationBehavior = .none
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .ignoresCycle]
         return window
+    }
+
+    func setHidden(_ hidden: Bool) {
+        for window in windows {
+            if hidden { window.orderOut(nil) }
+            else { window.orderFrontRegardless() }
+        }
     }
 
     func close() {

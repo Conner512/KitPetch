@@ -128,9 +128,11 @@ final class RegionPicker: NSObject {
     private var request: Task<Void, Never>?
     private var session: UUID?
     private var exclusions = Set<String>()
+    private(set) var selectionConfirmed = false
 
     func choose(state: CaptureProgress, hud: CaptureHUD, exclusions: Set<String>) async throws -> CaptureRegion? {
         guard pending == nil else { throw Failure.busy }
+        selectionConfirmed = false
         guard !NSScreen.screens.isEmpty else { throw Failure.unavailable }
         if Task.isCancelled { return nil }
         self.exclusions = exclusions
@@ -178,6 +180,9 @@ final class RegionPicker: NSObject {
 
     private func capture(rect: CGRect, screen: NSScreen, action: RegionAction, toolbar: RecordingToolbar?, hud: CaptureHUD) {
         guard request == nil, let token = session else { return }
+        // Keep this set through the asynchronous display lookup and handoff
+        // to AdvancedCapture, which can still be showing a permission panel.
+        selectionConfirmed = true
         for panel in panels { panel.resolving = true }
         // Query while the picker is visible. Menu-bar apps may have no other
         // windows registered with ScreenCaptureKit before the picker opens.

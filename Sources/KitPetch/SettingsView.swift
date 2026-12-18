@@ -43,7 +43,7 @@ struct SettingsView: View {
                     case .island: island
                     case .hotkeys: ShortcutSettings(keys: controller.keys)
                     case .privacy: privacy
-                    case .updates: updates
+                    case .updates: UpdateSettingsPane(updates: controller.updates, version: version)
                     }
                 } else {
                     searchResults
@@ -548,60 +548,6 @@ struct SettingsView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, 6)
-    }
-
-    private var updates: some View {
-        KPGroup {
-            row("当前版本") {
-                Text(verbatim: version).monospacedDigit().foregroundStyle(KP.muted)
-                Button { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) } label: {
-                    Image(systemName: "folder").frame(width: 22, height: 22).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("在访达中显示").accessibilityLabel("在访达中显示")
-            }
-            divider
-            if let offer = controller.updates.offer {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 7) {
-                            Circle().fill(.red).frame(width: 8, height: 8).accessibilityHidden(true)
-                            Text("有可用更新").fontWeight(.semibold)
-                        }
-                        hint("KitPetch \(offer.version)（构建 \(offer.build)）")
-                    }
-                    Spacer(minLength: 0)
-                    Button("查看新版本…") { controller.updates.check() }
-                        .buttonStyle(KPPrimaryButtonStyle())
-                        .disabled(!controller.updates.canCheck)
-                }
-                .padding(.vertical, 12)
-            } else {
-                row("在线更新", updateStatus) {
-                    Button("检查更新…") { controller.updates.check() }
-                        .disabled(!controller.updates.canCheck)
-                }
-            }
-            divider
-            row("自动检查更新") {
-                UpdateScheduleControls(updates: controller.updates)
-            }
-            divider
-            toggle("接收 Beta 版本", controller.updates.channelLocked ? "请在本次更新操作结束后再切换。" : "",
-                   Binding(get: { controller.updates.betaEnabled }, set: controller.updates.setBetaEnabled))
-                .disabled(controller.updates.channelLocked)
-                .help("开启后从 GitHub 的 beta 分支检查更新，关闭后恢复到 main 分支。切换不会降级。")
-            divider
-            row("发布记录", "查看每次更新的功能和修复说明。") {
-                Button("查看发布记录") { NSWorkspace.shared.open(AppUpdates.releases) }
-            }
-        }
-    }
-
-    private var updateStatus: String {
-        if let reason = controller.updates.unavailable { return reason }
-        if let date = controller.updates.lastCheck {
-            return "上次检查于 " + date.formatted(date: .abbreviated, time: .shortened)
-        }
-        return "从 GitHub 获取版本信息，安装前会询问你。"
     }
 }
 

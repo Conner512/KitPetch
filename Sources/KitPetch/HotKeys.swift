@@ -2,7 +2,9 @@ import AppKit
 import Carbon.HIToolbox
 
 enum ShortcutAction: String, CaseIterable, Codable {
-    case area, window, screen, history, plainText, allInOne, screenText
+    case area, window, screen, history, plainText, allInOne, screenText, scroll, video
+
+    static let captureCommands: [Self] = [.allInOne, .area, .window, .screen, .scroll, .screenText, .video]
 
     var title: String {
         switch self {
@@ -10,6 +12,8 @@ enum ShortcutAction: String, CaseIterable, Codable {
         case .area: return "区域截图"
         case .window: return "窗口截图"
         case .screen: return "全屏截图"
+        case .scroll: return CaptureTool.scroll.title
+        case .video: return CaptureTool.video.title
         case .screenText: return "屏幕取字"
         case .history: return "打开剪贴板"
         case .plainText: return "纯文本粘贴"
@@ -23,6 +27,8 @@ enum ShortcutAction: String, CaseIterable, Codable {
         case .area: key = kVK_ANSI_A
         case .window: key = kVK_ANSI_W
         case .screen: key = kVK_ANSI_F
+        case .scroll: key = kVK_ANSI_L
+        case .video: key = kVK_ANSI_R
         case .screenText: key = kVK_ANSI_T
         case .history: key = kVK_ANSI_V
         case .plainText: return KeyChord(keyCode: UInt16(kVK_ANSI_V), flags: [.command, .shift])
@@ -78,6 +84,7 @@ struct KeyChord: Codable, Hashable {
     /// Replace all registrations and return only the actions that could not be registered.
     func install(_ chords: [ShortcutAction: KeyChord],
                  action: @escaping (ShortcutAction) -> Void) -> Set<ShortcutAction>
+    func suspendBindings()
     func stop()
     @discardableResult func setEscape(_ action: (() -> Void)?) -> Bool
 }
@@ -85,7 +92,6 @@ struct KeyChord: Codable, Hashable {
 @MainActor private final class CarbonHotKeyRegistry: HotKeyRegistry {
     private var handler: EventHandlerRef?
     private var refs: [EventHotKeyRef] = []
-    private var pressed = Set<UInt32>()
     private var escapeRef: EventHotKeyRef?
     private var escape: (() -> Void)?
     private var fire: ((ShortcutAction) -> Void)?
@@ -107,21 +113,16 @@ struct KeyChord: Codable, Hashable {
                  action: @escaping (ShortcutAction) -> Void) -> Set<ShortcutAction> {
         stop()
         let target = GetApplicationEventTarget()
-        var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
-            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
-        }
+        // Carbon reports presses separately from raw auto-repeat. A matching
+        // release may have gone to a menu or another key window.
+        var press = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let result = InstallEventHandler(target, { _, event, context in
             guard let context, let event else { return OSStatus(eventNotHandledErr) }
-            var key = EventHotKeyID()
-            let result = GetEventParameter(event, EventParamName(kEventParamDirectObject),
-                                           EventParamType(typeEventHotKeyID), nil,
-                                           MemoryLayout<EventHotKeyID>.size, nil, &key)
-            guard result == noErr else { return OSStatus(eventNotHandledErr) }
             return MainActor.assumeIsolated {
                 let registry = Unmanaged<CarbonHotKeyRegistry>.fromOpaque(context).takeUnretainedValue()
-                return registry.receive(key, kind: GetEventKind(event))
+                return registry.receive(event) ? noErr : OSStatus(eventNotHandledErr)
             }
-        }, events.count, &events, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        }, 1, &press, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard result == noErr else { return Set(chords.keys) }
         fire = action
         let reserved = enabledSystemShortcuts()
@@ -155,26 +156,28 @@ struct KeyChord: Codable, Hashable {
         return true
     }
 
-    private func receive(_ key: EventHotKeyID, kind: UInt32) -> OSStatus {
-        if key.signature == Self.signature, key.id == UInt32.max, let escape {
-            if kind == UInt32(kEventHotKeyPressed) { escape() }
-            return noErr
-        }
-        guard key.signature == Self.signature, Int(key.id) < ShortcutAction.allCases.count
-        else { return OSStatus(eventNotHandledErr) }
-        if kind == UInt32(kEventHotKeyReleased) {
-            pressed.remove(key.id)
-        } else if pressed.insert(key.id).inserted {
-            fire?(ShortcutAction.allCases[Int(key.id)])
-        }
-        return noErr
+    func receive(_ event: EventRef) -> Bool {
+        guard GetEventClass(event) == kEventClassKeyboard,
+              GetEventKind(event) == kEventHotKeyPressed else { return false }
+        var key = EventHotKeyID()
+        guard GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                EventParamType(typeEventHotKeyID), nil,
+                                MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr,
+              key.signature == Self.signature else { return false }
+        if key.id == UInt32.max, let escape { escape(); return true }
+        guard let fire, Int(key.id) < ShortcutAction.allCases.count else { return false }
+        fire(ShortcutAction.allCases[Int(key.id)])
+        return true
+    }
+
+    func suspendBindings() {
+        refs.forEach { UnregisterEventHotKey($0) }
+        refs.removeAll()
     }
 
     func stop() {
         setEscape(nil)
-        refs.forEach { UnregisterEventHotKey($0) }
-        refs.removeAll()
-        pressed.removeAll()
+        suspendBindings()
         if let handler { RemoveEventHandler(handler) }
         handler = nil
         fire = nil
@@ -196,6 +199,11 @@ struct KeyChord: Codable, Hashable {
     private let defaults: UserDefaults
     private let registry: HotKeyRegistry
     private var running = false
+    private var foreground: ForegroundShortcuts?
+    private var escape: (() -> Void)?
+    private var trackingMenu = false
+    private var appActive = false
+    private var useLocalKeys: Bool { appActive || trackingMenu }
     private var monitor: Any?
     private weak var recordingWindow: NSWindow?
     private static let storageKey = "KitPetch.shortcuts.v1"
@@ -206,7 +214,7 @@ struct KeyChord: Codable, Hashable {
         self.registry = registry ?? CarbonHotKeyRegistry()
         if let data = defaults.data(forKey: Self.storageKey),
            let saved = try? JSONDecoder().decode([ShortcutAction: KeyChord].self, from: data),
-           ShortcutAction.allCases.allSatisfy({ $0 == .plainText || $0 == .allInOne || $0 == .screenText || saved[$0] != nil }),
+           [ShortcutAction.area, .window, .screen, .history].allSatisfy({ saved[$0] != nil }),
            Set(saved.values).count == saved.count,
            saved.values.allSatisfy({ $0.valid }) {
             chords = Self.upgraded(saved)
@@ -218,7 +226,7 @@ struct KeyChord: Codable, Hashable {
     // Preserve user-assigned bindings when upgrading older profiles.
     private static func upgraded(_ saved: [ShortcutAction: KeyChord]) -> [ShortcutAction: KeyChord] {
         var result = saved
-        for action in [ShortcutAction.plainText, .allInOne, .screenText] where result[action] == nil {
+        for action in ShortcutAction.allCases where result[action] == nil {
             if !result.values.contains(action.standard) { result[action] = action.standard }
         }
         return result
@@ -257,26 +265,84 @@ struct KeyChord: Codable, Hashable {
     func start() {
         guard !running else { return }
         running = true
+        foreground = ForegroundShortcuts(keys: self)
         register()
     }
 
     func stop() {
         running = false
+        foreground = nil
+        trackingMenu = false
+        appActive = false
+        escape = nil
         endRecording()
         registry.stop()
     }
 
     private func register() {
-        guard running else { return }
+        guard running, recording == nil else { return }
         let rejected = registry.install(chords) { [weak self] action in
-            guard let self, self.recording == nil, self.running, !self.failures.contains(action) else { return }
-            self.onAction?(action)
+            guard let self, self.running, !self.useLocalKeys, self.recording == nil,
+                  !self.failures.contains(action) else { return }
+            self.invoke(action)
         }
-        failures = rejected.union(Set(ShortcutAction.allCases).subtracting(chords.keys))
+        // Check conflicts even when assigning shortcuts in the frontmost window.
+        if useLocalKeys { registry.suspendBindings() }
+        if let escape { registry.setEscape(escape) }
+        let issues = rejected.union(Set(ShortcutAction.allCases).subtracting(chords.keys))
+        if issues != failures { failures = issues }
     }
 
     @discardableResult func setScreenTextCancel(_ action: (() -> Void)?) -> Bool {
-        registry.setEscape(action)
+        escape = action
+        return registry.setEscape(action)
+    }
+
+    func statusMenu(_ menu: NSMenu, tracking: Bool) {
+        foreground?.track(menu, active: tracking)
+    }
+
+    func appActivationChanged(_ active: Bool) {
+        guard running else { return }
+        let wasLocal = useLocalKeys
+        appActive = active
+        updateDelivery(wasLocal: wasLocal)
+    }
+
+    func menuTrackingChanged(_ tracking: Bool) {
+        let wasLocal = useLocalKeys
+        trackingMenu = tracking
+        updateDelivery(wasLocal: wasLocal)
+    }
+
+    private func updateDelivery(wasLocal: Bool) {
+        guard running, wasLocal != useLocalKeys else { return }
+        // Let the frontmost app receive physical key events; transfer back to
+        // Carbon only after both the application and its menu have lost focus.
+        if useLocalKeys { registry.suspendBindings() } else { register() }
+    }
+
+    func localAction(for event: NSEvent) -> ShortcutAction? {
+        guard running, recording == nil, event.type == .keyDown else { return nil }
+        let chord = KeyChord(keyCode: event.keyCode, flags: event.modifierFlags)
+        return chords.first { $0.value == chord && !failures.contains($0.key) }?.key
+    }
+
+    @discardableResult
+    func consumeLocal(_ event: NSEvent) -> Bool {
+        guard running, recording == nil else { return false }
+        if event.type == .systemDefined, let ref = event.eventRef,
+           let carbon = registry as? CarbonHotKeyRegistry {
+            return carbon.receive(EventRef(ref))
+        }
+        guard let action = localAction(for: event) else { return false }
+        if !event.isARepeat { invoke(action) }
+        return true
+    }
+
+    private func invoke(_ action: ShortcutAction) {
+        foreground?.dismissMenu()
+        onAction?(action)
     }
 
     func record(_ command: ShortcutAction) {

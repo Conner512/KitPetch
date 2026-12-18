@@ -82,6 +82,8 @@ final class StatusMenuTests: XCTestCase {
         for tool in [CaptureTool.scroll, .video] {
             let item = try XCTUnwrap(menu.item(withTitle: tool.title))
             XCTAssertEqual(item.representedObject as? String, tool.rawValue)
+            XCTAssertEqual(item.keyEquivalent, tool == .scroll ? "l" : "r")
+            XCTAssertEqual(item.keyEquivalentModifierMask, [.option, .shift])
             XCTAssertNotNil(item.action)
         }
     }

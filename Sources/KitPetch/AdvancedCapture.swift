@@ -40,6 +40,20 @@ final class AdvancedCapture {
     private var stopwatch = CaptureStopwatch()
     private var starting: Task<Void, Never>?
     private var current: Bool { owner?.advancedCapture === self }
+    var phase: CapturePhase { state.phase }
+    var tool: CaptureTool { state.tool }
+    var canCancelSelectionForShortcut: Bool {
+        current && state.phase == .selecting && !picker.selectionConfirmed
+    }
+
+    @discardableResult
+    func cancelSelectionForShortcut() -> Bool {
+        guard canCancelSelectionForShortcut else { return false }
+        picker.cancel()
+        close()
+        return true
+    }
+
     var menuTitle: String { state.menuTitle }
     var canEnd: Bool { state.phase != .saving }
     var pauseTitle: String? {
@@ -108,6 +122,7 @@ final class AdvancedCapture {
                     beginRecording()
                 } else {
                     beginScroll(result, automatic: useAutomatic)
+                    owner?.resumeShortcut()
                 }
             } catch { close(error.localizedDescription) }
         }
@@ -205,6 +220,7 @@ final class AdvancedCapture {
                 region.rememberSelection()
                 state.phase = .running
                 startClock()
+                owner?.resumeShortcut()
             } catch {
                 if current && state.phase == .starting {
                     close(Task.isCancelled ? "桌面已变化，已取消录制。" : "无法开始录制。\(error.localizedDescription)")
@@ -234,6 +250,10 @@ final class AdvancedCapture {
         }
         clock = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func setControlsHidden(_ hidden: Bool) {
+        if current && tool == .video { hud.setHidden(hidden) }
     }
 
     func togglePause() {
@@ -290,8 +310,7 @@ final class AdvancedCapture {
         scratch = nil
         hud.close()
         scrollPreview.close()
-        owner.isCapturing = false
-        owner.panels.finishCapture()
+        owner.captureDidFinish()
         if let error { owner.toast(error, warning: true) }
     }
 }

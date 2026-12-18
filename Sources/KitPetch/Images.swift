@@ -17,6 +17,13 @@ extension ShotHistory {
 }
 
 extension AppController {
+    // Captures can run alongside an unfinished edit. Protect its source from
+    // quota eviction only while the record is still live.
+    var protectedEditorRecord: UUID? {
+        guard editorDirty, let id = editorRecord, store.accessible(id) else { return nil }
+        return id
+    }
+
     func copySampledColor(_ hex: String, reference: ShotReference, containsExcludedSource: Bool) -> Bool {
         guard reference.recordID.map(store.accessible) ?? true,
               clipboard.write(.text(hex)) else { return false }
@@ -45,12 +52,10 @@ extension AppController {
         closeHistory(animated: false)
         toastPanel?.orderOut(nil)
         guard ensureCaptureAccess() else { return }
-        isCapturing = true
-        panels.suspendForCapture()
+        beginStillCapture()
         captureService.capture(mode, windowStyle: prefs.windowCaptureStyle, excluding: excluded) { [weak self] result, target, error in
             guard let self else { return }
-            self.isCapturing = false
-            self.panels.finishCapture()
+            self.finishStillCapture()
             if let error { self.toast(error, warning: true) }
             guard let result else { return }
             let privacy = self.captureService.privacy
@@ -69,14 +74,12 @@ extension AppController {
               mode != .screenText, ensureCaptureAccess() else { completion(nil, nil); return }
         closeHistory(animated: false)
         toastPanel?.orderOut(nil)
-        isCapturing = true
-        panels.suspendForCapture()
+        beginStillCapture()
         window.orderOut(nil)
         let excluded = prefs.excluded
         captureService.capture(mode, excluding: excluded) { [weak self, weak window] image, _, error in
             guard let self else { return }
-            self.isCapturing = false
-            self.panels.finishCapture()
+            self.finishStillCapture()
             guard let window, window === self.editor, self.editorReference?.sessionID == reference.sessionID else { return }
             var restriction = self.captureService.privacy.restriction(excluding: excluded.union(self.prefs.excluded))
             restriction?.supplement = true
@@ -97,8 +100,8 @@ extension AppController {
             if let png = image.outputPNG() {
                 encoded = png
                 if prefs.autoCopy {
-                    copyStatus = ShotHistory(store: store).copy(png: png, reference: &reference,
-                                                                to: clipboard, preferences: prefs)
+                    copyStatus = ShotHistory(store: store, preserving: protectedEditorRecord)
+                        .copy(png: png, reference: &reference, to: clipboard, preferences: prefs)
                 }
                 if prefs.autoSave { saved = autoSave(png) }
             } else { toast("无法转换成 PNG，请在编辑器中重试。", warning: true) }
@@ -188,8 +191,8 @@ extension AppController {
                     return true
                 }
                 var copy = reference
-                return ShotHistory(store: self.store).copy(png: png, reference: &copy,
-                                                           to: self.clipboard, preferences: self.prefs) != nil
+                return ShotHistory(store: self.store, preserving: self.protectedEditorRecord)
+                    .copy(png: png, reference: &copy, to: self.clipboard, preferences: self.prefs) != nil
             case .edit, .pin:
                 guard let image = original ?? stored.flatMap({ NSImage(data: $0) }) else {
                     self.toast("无法读取原图，请重试。", warning: true)

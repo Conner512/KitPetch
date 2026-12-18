@@ -37,7 +37,7 @@ enum SettingsSection: String, CaseIterable {
         case .screenshot: "设置截图预览、图片格式和录屏保存位置"
         case .clipboard: "管理历史记录、粘贴方式和本地存储"
         case .island: "管理文件托盘和播放控制，选择跟随系统或仅显示 Apple Music"
-        case .hotkeys: "自定义截图、历史面板和纯文本粘贴的组合键"
+        case .hotkeys: "自定义截图、录屏、历史面板和纯文本粘贴的组合键"
         case .privacy: "检查系统权限，选择不记录复制内容的应用"
         case .updates: "设置自动检查时间，选择是否接收 Beta 版本"
         }

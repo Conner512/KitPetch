@@ -49,7 +49,7 @@ struct SettingsHelp: View {
                         }.padding(.trailing, 10)
                     } else {
                         KPGroup {
-                            ForEach([ShortcutAction.allInOne, .area, .window, .screen, .screenText, .history, .plainText], id: \.self) { action in
+                            ForEach(ShortcutAction.captureCommands + [.history, .plainText], id: \.self) { action in
                                 if action != .allInOne { KPDivider() }
                                 HStack(spacing: 10) {
                                     Image(systemName: action.icon).frame(width: 18).foregroundStyle(KP.muted)

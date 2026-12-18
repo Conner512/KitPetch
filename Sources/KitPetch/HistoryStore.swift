@@ -486,8 +486,8 @@ final class HistoryStore: ObservableObject {
     }
 
     @discardableResult
-    func add(_ content: ClipContent, source: String) -> UUID? {
-        write(content, source: source, replacing: nil)
+    func add(_ content: ClipContent, source: String, preserving image: UUID? = nil) -> UUID? {
+        write(content, source: source, replacing: nil, preserving: image)
     }
 
     /// Copying a colour must not evict the image being edited.
@@ -499,7 +499,8 @@ final class HistoryStore: ObservableObject {
     /// Temporary exports are ephemeral. Retain a private clone, or only the
     /// path once the user has saved the result to a destination of their own.
     @discardableResult
-    func addRecording(at url: URL, replacing id: UUID? = nil, saved: Bool = false) -> (id: UUID, url: URL)? {
+    func addRecording(at url: URL, replacing id: UUID? = nil, saved: Bool = false,
+                      preserving image: UUID? = nil) -> (id: UUID, url: URL)? {
         guard let db = database else {
             report("本机历史记录不可用，请检查存储空间及目录权限。")
             return nil
@@ -509,7 +510,8 @@ final class HistoryStore: ObservableObject {
         do {
             let recording = try ManagedRecording.create(from: url, in: folder, at: now(), limit: byteLimit, saved: saved)
             let file = saved ? url : folder.appendingPathComponent(recording.name, isDirectory: false)
-            guard let key = write(.files([file]), source: "KitPetch", replacing: id, recording: recording) else {
+            guard let key = write(.files([file]), source: "KitPetch", replacing: id,
+                                  recording: recording, preserving: image) else {
                 try? recording.remove(in: folder)
                 return nil
             }
@@ -716,7 +718,7 @@ final class HistoryStore: ObservableObject {
             if !cleaned { report("部分录制副本暂时无法清理，下次更新历史时将重试。") }
             return true
         } catch is EditorImageDisplaced {
-            // The HEX value was copied. Only skip its history entry.
+            // Only skip the history entry. The caller keeps its copy or preview.
             return false
         } catch is TemplateBudgetExceeded {
             report("存储空间不足，请移除部分文字收藏、清理历史或提高存储上限。")

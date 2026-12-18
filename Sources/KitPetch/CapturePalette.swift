@@ -38,6 +38,7 @@ final class CapturePalette {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.isFloatingPanel = true
+        panel.worksWhenModal = true
         panel.isReleasedWhenClosed = false
         panel.isRestorable = false
         panel.isExcludedFromWindowsMenu = true

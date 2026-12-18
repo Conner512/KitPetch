@@ -150,7 +150,8 @@ final class RecordingClipboard {
         var destination = url
         var failed = false
         if record && shouldRecord {
-            if let entry = owner.store.addRecording(at: url, replacing: history?.id, saved: lease == nil) {
+            if let entry = owner.store.addRecording(at: url, replacing: history?.id, saved: lease == nil,
+                                                    preserving: owner.protectedEditorRecord) {
                 history = (entry.id, entry.url, lease != nil)
                 destination = entry.url
             } else {

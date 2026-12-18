@@ -60,6 +60,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let captureService = CaptureService()
     let capturePalette = CapturePalette()
     var advancedCapture: AdvancedCapture?
+    private var stillCaptureActive = false
+    private var pendingShortcut: ShortcutAction?
     var pendingRecordingUpdates = 0
     var pendingStillExports = 0
     let imageText: HistoryImageText
@@ -146,11 +148,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let menu = NSMenu()
         menu.delegate = self
         status.menu = menu
-        keys.onAction = { [weak self] action in
-            guard let self else { return }
-            if action == .allInOne, let session = self.advancedCapture { session.finishIfRunning() }
-            else { self.handle(action) }
-        }
+        keys.onAction = { [weak self] action in self?.requestShortcut(action) }
         clipboard.onNew = { [weak self] clip, source in
             guard let self, self.prefs.recording else { return }
             self.store.add(clip, source: source)
@@ -194,6 +192,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         timer?.tolerance = 8
         keys.start()
+        keys.appActivationChanged(NSApp.isActive)
         updateMonitor()
         if let issue = keys.issue { toast(issue, warning: true) }
     }
@@ -243,6 +242,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        pendingShortcut = nil
         closeHistory(animated: false)
         capturePalette.close()
         panels.closeAllPreviews()
@@ -307,7 +307,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        keys.appActivationChanged(true)
+    }
+
     func applicationDidResignActive(_ notification: Notification) {
+        keys.appActivationChanged(false)
         statusMenuSession?.dismiss()
         if presentationDepth == 0 && !isCapturing { closeHistory() }
     }
@@ -332,9 +337,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func menuWillOpen(_ menu: NSMenu) {
         statusMenuSession = StatusMenuSession(menu: menu)
+        keys.statusMenu(menu, tracking: true)
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        keys.statusMenu(menu, tracking: false)
         statusMenuSession = nil
     }
 
@@ -364,9 +371,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             item.representedObject = action.rawValue
             keys.configureMenuShortcut(item, for: action)
         }
-        func capture(_ tool: CaptureTool) {
-            add(tool.title, tool.icon, #selector(menuTool(_:))).representedObject = tool.rawValue
-        }
 
         if !prefs.onboarded {
             add("开始使用…", "hand.wave", #selector(openSettings))
@@ -386,12 +390,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             shortcut(.area)
             shortcut(.window)
             shortcut(.screen)
-            capture(.scroll)
+            shortcut(.scroll)
             if screenText.active {
                 add("取消屏幕取字", "xmark.circle", #selector(cancelScreenText))
             } else { shortcut(.screenText) }
             menu.addItem(.separator())
-            capture(.video)
+            shortcut(.video)
             menu.addItem(.separator())
             shortcut(.history)
             if prefs.fileTray || prefs.musicControls {
@@ -426,14 +430,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         session.requestEnd()
     }
 
-    @objc private func menuTool(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let tool = CaptureTool(rawValue: raw) else { return }
-        DispatchQueue.main.async { [weak self] in self?.launch(tool) }
-    }
-
     @objc private func menuShortcut(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let action = ShortcutAction(rawValue: raw) else { return }
-        DispatchQueue.main.async { [weak self] in self?.handle(action) }
+        requestShortcut(action)
     }
     @objc private func showUpdate() {
         DispatchQueue.main.async { [weak self] in self?.updates.check() }
@@ -467,10 +466,73 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
 
-    func handle(_ action: ShortcutAction) {
-        guard prefs.onboarded, presentationDepth == 0, NSApp.modalWindow == nil else { return }
+    private func requestShortcut(_ action: ShortcutAction) {
+        guard prefs.onboarded else { return }
         statusMenuSession?.dismiss()
-        guard !isCapturing else { return }
+        if action == .plainText {
+            pasteAsPlainText()
+            return
+        }
+        pendingShortcut = action
+        resumeShortcut()
+    }
+
+    // Leave the current menu callback or capture completion before presenting
+    // another picker. A newer request supersedes an older waiting command.
+    func resumeShortcut() {
+        guard pendingShortcut != nil else { return }
+        RunLoop.main.perform(inModes: [.default, .modalPanel]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let action = self.pendingShortcut else { return }
+                self.handle(action)
+            }
+        }
+    }
+
+    func beginStillCapture() {
+        stillCaptureActive = true
+        advancedCapture?.setControlsHidden(true)
+        isCapturing = true
+        panels.suspendForCapture()
+    }
+
+    func finishStillCapture() {
+        stillCaptureActive = false
+        advancedCapture?.setControlsHidden(false)
+        captureDidFinish()
+    }
+
+    func captureDidFinish() {
+        if !stillCaptureActive && advancedCapture == nil {
+            isCapturing = false
+            panels.finishCapture()
+        }
+        resumeShortcut()
+    }
+
+    func handle(_ action: ShortcutAction) {
+        pendingShortcut = nil
+        guard prefs.onboarded else { return }
+        let route = ShortcutRoute.resolve(action, stillActive: stillCaptureActive,
+                                          session: advancedCapture.map { ($0.tool, $0.phase) })
+        switch route {
+        case .replaceStill:
+            pendingShortcut = action
+            captureService.cancelSelectionForShortcut()
+            return
+        case .replaceSelection:
+            pendingShortcut = action
+            advancedCapture?.cancelSelectionForShortcut()
+            return
+        case .wait:
+            pendingShortcut = action
+            return
+        case .finish, .finishAndSwitch:
+            if route == .finishAndSwitch { pendingShortcut = action }
+            advancedCapture?.finishIfRunning()
+            return
+        case .invoke: break
+        }
         let isOpen = capturePalette.isVisible
         capturePalette.close()
         switch action {
@@ -479,21 +541,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             closeHistory(animated: false)
             toastPanel?.orderOut(nil)
             capturePalette.present(on: screen, select: { [weak self] tool in
-                DispatchQueue.main.async { self?.launch(tool) }
+                if let selected = ShortcutAction(rawValue: tool.rawValue) { self?.requestShortcut(selected) }
             }, dismiss: {})
         case .screenText: captureScreenText()
         case .history: togglePanel()
         case .plainText: pasteAsPlainText()
-        case .area: capture(.area)
-        case .window: capture(.window)
-        case .screen: capture(.screen)
-        }
-    }
-
-    private func launch(_ tool: CaptureTool) {
-        guard prefs.onboarded, presentationDepth == 0, !isCapturing, NSApp.modalWindow == nil else { return }
-        capturePalette.close()
-        switch tool {
         case .area: capture(.area)
         case .window: capture(.window)
         case .screen: capture(.screen)
@@ -503,7 +555,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             guard ensureCaptureAccess() else { return }
             isCapturing = true
             panels.suspendForCapture()
-            let session = AdvancedCapture(owner: self, tool: tool)
+            let session = AdvancedCapture(owner: self, tool: action == .scroll ? .scroll : .video)
             advancedCapture = session
             session.choose()
         }

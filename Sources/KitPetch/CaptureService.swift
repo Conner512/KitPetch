@@ -98,8 +98,24 @@ struct CaptureWindowSource {
 
 @MainActor
 final class CaptureService {
-    private var inProgress = false
+    private var captureTask: Task<Void, Never>?
+    private var activePicker: CapturePicker?
     private(set) var privacy = CapturePrivacy()
+
+    var canCancelSelectionForShortcut: Bool {
+        guard let captureTask, !captureTask.isCancelled else { return false }
+        // A nil picker means preparation. Keep the picker after confirmation
+        // so a shortcut cannot interrupt a requested screenshot or composition.
+        return activePicker?.isSelecting ?? true
+    }
+
+    @discardableResult
+    func cancelSelectionForShortcut() -> Bool {
+        guard canCancelSelectionForShortcut else { return false }
+        if let activePicker { activePicker.cancel() }
+        else { captureTask?.cancel() }
+        return true
+    }
 
     // The editor receives the unflattened window and its initial style only
     // during completion. Clipboard and saved files get the composed pixels.
@@ -107,22 +123,23 @@ final class CaptureService {
 
     func capture(_ mode: CaptureMode, windowStyle: WindowCaptureStyle = .transparent,
                  excluding excluded: Set<String> = [], completion: @escaping (NSImage?, NSScreen?, String?) -> Void) {
-        guard !inProgress else {
+        guard captureTask == nil else {
             completion(nil, nil, "正在截图，请先完成或取消当前选区。")
             return
         }
-        inProgress = true
         privacy = CapturePrivacy()
-        Task { @MainActor in
+        captureTask = Task { @MainActor in
             defer {
                 windowComposition = nil
                 privacy = CapturePrivacy()
-                inProgress = false
+                activePicker = nil
+                captureTask = nil
             }
             do {
                 // Let the menu and any previous preview finish dismissing.
                 try await Task.sleep(for: .milliseconds(100))
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                try Task.checkCancellation()
                 let screens = NSScreen.screens.compactMap { screen -> CaptureDisplay? in
                     let id = screen.deviceDescription[.init("NSScreenNumber")] as? NSNumber
                     guard let display = content.displays.first(where: { $0.displayID == id?.uint32Value }) else { return nil }
@@ -138,8 +155,7 @@ final class CaptureService {
                     return
                 }
                 let picker = CapturePicker()
-                // The panels reference their coordinator weakly during the suspended call.
-                defer { withExtendedLifetime(picker) {} }
+                activePicker = picker
                 guard let choice = await picker.choose(mode, screens: screens, windows: candidates,
                                                        includesBackground: windowStyle.mode != .transparent) else {
                     completion(nil, nil, nil)
@@ -185,7 +201,7 @@ final class CaptureService {
                 windowComposition = WindowComposition(original: image, background: background)
                 completion(result, screen, nil)
             } catch {
-                completion(nil, nil, "截图失败，请确认窗口仍可见，并检查屏幕录制权限。")
+                completion(nil, nil, Task.isCancelled ? nil : "截图失败，请确认窗口仍可见，并检查屏幕录制权限。")
             }
         }
     }
@@ -302,6 +318,9 @@ private final class CapturePicker: NSObject {
     private var panels: [PickerPanel] = []
     private var pending: CheckedContinuation<CaptureChoice?, Never>?
 
+    var isSelecting: Bool { pending != nil }
+    func cancel() { finish(nil) }
+
     func choose(_ mode: CaptureMode, screens: [CaptureDisplay], windows: [SCWindow],
                 includesBackground: Bool) async -> CaptureChoice? {
         await withCheckedContinuation { continuation in
@@ -372,6 +391,7 @@ class PickerPanel: CaptureOverlayPanel {
         self.init(contentRect: CGRect(origin: .zero, size: displayFrame.size),
                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false, screen: screen)
         level = .screenSaver
+        worksWhenModal = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         hidesOnDeactivate = false
         isMovable = false

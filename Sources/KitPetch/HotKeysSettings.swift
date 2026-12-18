@@ -17,7 +17,7 @@ struct ShortcutSettings: View {
                     keys.reset()
                 }
             }
-            actions("截图与录制", [.allInOne, .area, .window, .screen, .screenText])
+            actions("截图与录制", ShortcutAction.captureCommands)
             actions("剪贴板", [.history, .plainText])
 
             if let message = (lastEdited == nil ? keys.feedback : nil) ?? keys.issue {
@@ -86,6 +86,8 @@ extension ShortcutAction {
         case .area: return "viewfinder"
         case .window: return "macwindow"
         case .screen: return "display"
+        case .scroll: return CaptureTool.scroll.icon
+        case .video: return CaptureTool.video.icon
         case .screenText: return "text.viewfinder"
         case .history: return "list.clipboard"
         case .allInOne: return "square.grid.2x2"

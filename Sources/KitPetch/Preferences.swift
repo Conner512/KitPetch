@@ -265,13 +265,15 @@ enum ShotCopyStatus: String {
 /// Edits of an existing record replace it even when recording has been paused.
 struct ShotHistory {
     let store: HistoryStore
+    var preserving: UUID? = nil
+
     @discardableResult
     func commit(_ reference: ShotReference, png: Data, copied: Bool, recording: Bool) -> UUID? {
         if let id = reference.recordID {
             return store.replaceImage(id: id, png: png) ? id : nil
         }
         guard copied, recording, !reference.excluded else { return nil }
-        return store.add(.image(png), source: "KitPetch")
+        return store.add(.image(png), source: "KitPetch", preserving: preserving)
     }
 }
 

@@ -207,12 +207,10 @@ extension AppController {
         toastPanel?.orderOut(nil)
         guard ensureCaptureAccess() else { return }
         let generation = clipboard.changeCount
-        isCapturing = true
-        panels.suspendForCapture()
+        beginStillCapture()
         captureService.capture(.screenText) { [weak self] result, _, error in
             guard let self else { return }
-            self.isCapturing = false
-            self.panels.finishCapture()
+            self.finishStillCapture()
             if let error { self.toast(error, warning: true); return }
             guard let result else { return }
             guard let cg = StillFormat.pixels(of: result) else { self.toast("无法读取选区", warning: true); return }

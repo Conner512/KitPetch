@@ -5,21 +5,23 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.4 Beta 1</title>
-      <sparkle:version>49</sparkle:version>
+      <title>KitPetch 0.7.4 Beta 2</title>
+      <sparkle:version>50</sparkle:version>
       <sparkle:shortVersionString>0.7.4</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 1（Build 49）· 截图对照
+      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 2（构建 50）
 
-• 优先匹配窗口实际内容，减少壁纸、阴影和边框变化的干扰。
-• 调整候选排序与自动预选，减少侧栏相同、正文不同造成的误匹配。
-• 改进对画面位移、局部编辑和特征点较少的图表的识别，并在需要时重建旧索引。
+• 将版本信息和更新设置分组。检查更新时，Beta 开关只会暂时停用，文字和按钮保持原位。
+• 在设置、菜单、图片编辑器和对照窗口中可直接使用快捷键。框选时可用另一个快捷键切换工具。
+• 新增 ⌥⇧R 打开屏幕录制、⌥⇧L 打开滚动截图。原有自定义键位优先，可在「设置 › 快捷键」调整。
+• 录屏时可以继续截取区域、窗口或全屏。截图预览在录屏结束后显示。
+• 保护尚未保存的编辑内容，避免新截图或录制写入历史时挤掉正在编辑的原图。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.1/KitPetch-0.7.4-beta.1.dmg" type="application/octet-stream" length="6963742" sparkle:edSignature="xd8h2A9ReqJZGXReNJvfEOqjGUBoYHDtbxAV6zXRwK0hBH85fSBWHXdWhQF1n9xusoYFPgwKc6eSGQhLIjuNBA=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.2/KitPetch-0.7.4-beta.2.dmg" type="application/octet-stream" length="6971408" sparkle:edSignature="8eW5UtkgjOqOya7R+5K1tN1alKp88iK3v4NTAybXPLqz5czRPilJwmAZHKFfX4kqjD+xYKdyg7DPf8UuwUG6Bg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Bh/2v3jj/FZKT4bph9uIFc34I6nGGpHtWemUhUdOaUWPqDvvxl86zb9sdhtM8rJOQAEucAcxccMcb0ucMXebDw==
-length: 1515
+edSignature: 0lRcT8SyTnK4OX9B6DDBohyvlKo7uzUMF8Jnn1eA5LqAD+8hSI694owsclsIIavs/MVSSz0qsF2nNkac2pv+CQ==
+length: 1814
 -->
