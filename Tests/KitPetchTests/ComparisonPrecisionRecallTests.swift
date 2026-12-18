@@ -6,6 +6,15 @@ import XCTest
 final class ComparisonPrecisionRecallTests: XCTestCase {
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 
+    func testExtremeCachedBoundsAreClampedBeforeIntegerConversion() throws {
+        let full = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let outside = CGRect(x: CGFloat.greatestFiniteMagnitude, y: 0, width: 100, height: 100)
+        XCTAssertEqual(ComparisonFeatures.sanitizeContentRect(outside, width: 800, height: 600), full)
+        let large = CGRect(x: 10, y: 20, width: CGFloat.greatestFiniteMagnitude, height: 100)
+        XCTAssertEqual(ComparisonFeatures.sanitizeContentRect(large, width: 800, height: 600),
+                       CGRect(x: 10, y: 20, width: 790, height: 100))
+    }
+
     override func tearDown() {
         try? FileManager.default.removeItem(at: directory)
         super.tearDown()

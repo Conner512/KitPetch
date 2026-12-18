@@ -240,7 +240,7 @@ import SwiftUI
     private func sortCandidates() {
         candidates.sort { lhs, rhs in
             let ls = scores[lhs.id] ?? 0, rs = scores[rhs.id] ?? 0
-            if abs(ls - rs) > 1e-6 { return ls > rs }
+            if ls != rs { return ls > rs }
             if lhs.date != rhs.date { return lhs.date > rhs.date }
             return lhs.id.uuidString < rhs.id.uuidString
         }

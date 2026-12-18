@@ -205,10 +205,14 @@ struct ComparisonFeatures: Sendable {
         let full = CGRect(x: 0, y: 0, width: width, height: height)
         guard let candidate, candidate.origin.x.isFinite, candidate.origin.y.isFinite,
               candidate.width.isFinite, candidate.height.isFinite else { return full }
-        let minX = max(0, Int(candidate.minX.rounded()))
-        let minY = max(0, Int(candidate.minY.rounded()))
-        let maxX = min(width, Int(candidate.maxX.rounded()))
-        let maxY = min(height, Int(candidate.maxY.rounded()))
+        // Clamp before conversion, as even finite cached coordinates can exceed Int.max.
+        func pixel(_ value: CGFloat, limit: Int) -> Int {
+            Int(min(CGFloat(limit), max(0, value)).rounded())
+        }
+        let minX = pixel(candidate.minX, limit: width)
+        let minY = pixel(candidate.minY, limit: height)
+        let maxX = pixel(candidate.maxX, limit: width)
+        let maxY = pixel(candidate.maxY, limit: height)
         guard maxX - minX >= 24, maxY - minY >= 24 else { return full }
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
