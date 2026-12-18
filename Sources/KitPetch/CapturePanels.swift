@@ -146,10 +146,13 @@ final class ImagePanels {
         return item.state.showCodes != nil && !item.state.editing
     }
 
-    func beginDrag(for id: UUID) -> PreviewDragSource? {
+    func beginDrag(for id: UUID, newGesture: Bool = false) -> PreviewDragSource? {
         guard !capturing, let item = previews.first(where: { $0.reference.sessionID == id }),
-              item.depth == 0, !item.acting, !item.dragging, !item.state.editing,
-              item.recording?.busy != true, let attachment = item.drag() else { return nil }
+              item.depth == 0, !item.acting, !item.state.editing, item.recording?.busy != true else { return nil }
+        // SwiftUI can install a new surface before dismantling the previous
+        // one. A fresh physical press can supersede a missing end callback.
+        if newGesture { item.dragSource?.finish(.copy) }
+        guard !item.dragging, let attachment = item.drag() else { return nil }
         let source = PreviewDragSource(attachment) { [weak self, weak item] completed in
             guard let self, let item, item.dragSource === completed else { return }
             item.dragSource = nil
@@ -443,7 +446,7 @@ final class ImagePanels {
         }
         let card = CaptureCard(image: item.thumbnail, state: item.state, drag: { [weak self, weak item] in
             guard let self, let item, previews.contains(where: { $0 === item }) else { return nil }
-            return beginDrag(for: item.reference.sessionID)
+            return beginDrag(for: item.reference.sessionID, newGesture: true)
         }, action: run,
                                dismiss: closeButton, restore: { [weak self, weak item] in
             if let recording = item?.recording { recording.edit() }

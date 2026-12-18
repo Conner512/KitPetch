@@ -5,23 +5,19 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.1</title>
-      <sparkle:version>46</sparkle:version>
-      <sparkle:shortVersionString>0.7.1</sparkle:shortVersionString>
+      <title>KitPetch 0.7.2</title>
+      <sparkle:version>47</sparkle:version>
+      <sparkle:shortVersionString>0.7.2</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[文字框调整、连续拖放与手动对照
+      <description sparkle:format="plain-text"><![CDATA[浮窗拖放修复
 
-• 关闭文字边框时，输入和选中仅显示临时细蓝框。拖动边或角即可调整文字区域，字号保持不变。
-• 修复浮窗拖放中断后无法再次拖动的问题，兼顾重复拖出和取消后重试。
-• 区域截图工具栏统一按钮尺寸，移除「重新框选」。修改宽高后按一次回车即可截图。
-• 剪贴板图片可以直接拖入截图对照窗口，放在左侧作为参考图。
-• 关闭联动自动恢复两侧初始视图并保留标注。右上角保留唯一的导出入口。
-• 点击色点即可直接选色，支持修改已选标注的颜色。
+• 将截图或录制拖到不支持附件的位置后，可回到同一浮窗直接重拖。
+• 修复连续取消、快速重试以及浮窗刷新时，上一轮拖放可能挡住新手势的问题。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.1/KitPetch-0.7.1.dmg" type="application/octet-stream" length="6930608" sparkle:edSignature="Mw1pFPVTvFVztVuy5YsfkVprJeDLv6l39RQBPV2R2Pt2jowvjwwoPaxuqxj99aqzqy+ZxgYKsdSStOPPsfaQDw=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.2/KitPetch-0.7.2.dmg" type="application/octet-stream" length="6932488" sparkle:edSignature="pwBoIbTF+Y5KPTeTi+L9WQ/32lgGuArgOa5RZMC6Le90GYUXMZNZRE6CeBtX1/9g0AsPRvesIw7n3osBxV8zDw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Ksw+9kqilZW5C9m1xLtl+SW4BMHITgt3GqXtWbQXhHHxy3kmorTT0fb8O2dkLxkgzFIbjXm6WcNd81r8TUzOAA==
-length: 1779
+edSignature: dofxF5ZtR4hLhVGwhKPQ428Du3a0SRe6V4DVE1y/6I+vTTjoRQURIPpzhamHuaI1RTHsw5AMKEUWFrVtaMCtAA==
+length: 1336
 -->

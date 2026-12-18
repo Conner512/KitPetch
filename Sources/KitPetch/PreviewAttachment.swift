@@ -81,6 +81,15 @@ final class PreviewAttachment: Sendable {
     private static let receipt = ".kitpetch-drop"
     static let graceSeconds: TimeInterval = 600
 
+    /// The drag manager can still be unwinding a failed drop after endedAt.
+    /// Keep just the file and source alive briefly, without a delivery receipt.
+    @MainActor
+    fileprivate func deferRejectionCleanup(source: PreviewDragSource) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(300)) { [lease] in
+            withExtendedLifetime((lease, source)) {}
+        }
+    }
+
     func finish(_ operation: NSDragOperation, grace: Duration = .seconds(PreviewAttachment.graceSeconds)) {
         guard !operation.isEmpty, let lease else { return }
         // Only mark our own temporary files. The receiver may defer opening
@@ -159,6 +168,11 @@ final class PreviewDragSource: NSObject, NSDraggingSource {
     }
     func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        sessionEnded(operation)
+    }
+
+    func sessionEnded(_ operation: NSDragOperation) {
+        if operation.isEmpty { attachment?.deferRejectionCleanup(source: self) }
         finish(operation)
     }
 
@@ -187,6 +201,15 @@ final class PreviewDragSource: NSObject, NSDraggingSource {
     }
 }
 
+/// An offscreen preview can exercise the same session setup without a
+/// connection to the system drag pasteboard.
+@MainActor
+protocol PreviewDragSession: AnyObject {
+    var animatesToStartingPositionsOnCancelOrFail: Bool { get set }
+}
+
+extension NSDraggingSession: PreviewDragSession {}
+
 /// A press becomes exactly one click or one native drag. SwiftUI buttons
 /// for the surrounding toolbar remain above this surface in the view tree.
 struct PreviewDragSurface: NSViewRepresentable {
@@ -200,7 +223,7 @@ struct PreviewDragSurface: NSViewRepresentable {
 
     class Surface: NSView {
         var content: PreviewDragSurface
-        private var down: CGPoint?
+        private var down: NSEvent?
         private weak var lastSource: PreviewDragSource?
 
         init(_ content: PreviewDragSurface) {
@@ -214,7 +237,7 @@ struct PreviewDragSurface: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             // A new physical press always supersedes the previous gesture.
             reset()
-            down = event.locationInWindow
+            down = event
         }
         func reset() {
             down = nil
@@ -232,7 +255,9 @@ struct PreviewDragSurface: NSViewRepresentable {
         }
         override func mouseDragged(with event: NSEvent) {
             let location = event.locationInWindow
-            guard let start = down, hypot(start.x - location.x, start.y - location.y) >= 4 else { return }
+            guard let press = down else { return }
+            let start = press.locationInWindow
+            guard hypot(start.x - location.x, start.y - location.y) >= 4 else { return }
             down = nil
             guard let source = content.begin(), let attachment = source.attachment else { return }
             lastSource = source
@@ -242,13 +267,20 @@ struct PreviewDragSurface: NSViewRepresentable {
             let frame = CGRect(x: bounds.midX - size.width * scale / 2, y: bounds.midY - size.height * scale / 2,
                                width: size.width * scale, height: size.height * scale)
             item.setDraggingFrame(frame, contents: content.image)
-            startDrag(item, event: event, source: source)
+            // Movement only crosses the threshold. AppKit needs the initiating
+            // mouse-down, and the original thumbnail never leaves the panel.
+            guard let session = makeSession(with: item, press: press, source: source) else {
+                source.finish([])
+                return
+            }
+            session.animatesToStartingPositionsOnCancelOrFail = false
+            source.recoverAfterMouseUp()
         }
 
-        func startDrag(_ item: NSDraggingItem, event: NSEvent, source: PreviewDragSource) {
-            guard window != nil else { source.finish([]); return }
-            beginDraggingSession(with: [item], event: event, source: source)
-            source.recoverAfterMouseUp()
+        func makeSession(with item: NSDraggingItem, press: NSEvent,
+                         source: PreviewDragSource) -> (any PreviewDragSession)? {
+            guard window != nil else { return nil }
+            return beginDraggingSession(with: [item], event: press, source: source)
         }
     }
 }
