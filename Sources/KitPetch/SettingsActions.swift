@@ -39,7 +39,7 @@ enum SettingsSection: String, CaseIterable {
         case .island: "管理文件托盘和播放控制，选择跟随系统或仅显示 Apple Music"
         case .hotkeys: "自定义截图、历史面板和纯文本粘贴的组合键"
         case .privacy: "检查系统权限，选择不记录复制内容的应用"
-        case .updates: "检查新版本，管理自动检查更新"
+        case .updates: "设置自动检查时间，选择是否接收 Beta 版本"
         }
     }
 }

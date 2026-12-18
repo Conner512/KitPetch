@@ -55,17 +55,25 @@ final class LayoutTests: XCTestCase {
         fixture.completeOnboarding(history: true)
         fixture.save(defaults)
         let controller = AppController(defaults: defaults, store: store,
-                                       updates: AppUpdates(defaults: defaults, installedBuild: 47))
+                                       updates: AppUpdates(defaults: defaults, installedBuild: 48))
         for tab in [SettingsSection.screenshot, .hotkeys, .updates, .general, .clipboard, .island] {
             controller.section = tab
             try await render(SettingsView(controller: controller, readClipboardNote: { _ in nil }), tab.rawValue, standard.width, standard.height)
         }
         controller.section = .updates
-        controller.updates.found(build: "48", version: "0.7.3")
+        controller.updates.setAutomatic(false)
+        controller.updates.setBetaEnabled(true)
+        XCTAssertTrue(controller.updates.betaEnabled)
+        XCTAssertFalse(controller.updates.automatic)
+        try await render(SettingsView(controller: controller), "UpdateBetaManual", SettingsStyle.minimumSize.width,
+                         SettingsStyle.minimumSize.height)
+        controller.updates.setAutomatic(true)
+        controller.updates.found(build: "49", version: "0.7.4")
         controller.updates.setSchedule(UpdateSchedule(frequency: .weekly, minuteOfDay: 18 * 60 + 30, weekday: 5))
         try await render(SettingsView(controller: controller), "UpdatePending", SettingsStyle.minimumSize.width,
                          SettingsStyle.minimumSize.height)
-        controller.updates.skipped(build: "48")
+        controller.updates.skipped(build: "49")
+        controller.updates.setBetaEnabled(false)
         controller.section = .island
         try await render(SettingsView(controller: controller), "IslandMinimum", SettingsStyle.minimumSize.width, SettingsStyle.minimumSize.height)
         controller.prefs.playbackSource = .appleMusic

@@ -1,4 +1,6 @@
 // Run from the project root after Scripts/build.sh --dmg.
+// Add --beta when signing or verifying a beta-only release. A shared
+// main/beta starting build uses the unmarked, default channel.
 // Uses the public key embedded in KitPetch for independent verification.
 import Foundation
 import CryptoKit
@@ -19,10 +21,11 @@ let key = try Curve25519.Signing.PublicKey(rawRepresentation: Data(base64Encoded
 let name = "KitPetch-\(release).dmg"
 let download = "https://github.com/Conner512/KitPetch/releases/download/v\(release)/\(name)"
 let tag = "http://www.andymatuschak.org/xml-namespaces/sparkle"
-let args = Array(CommandLine.arguments.dropFirst())
+let betaOnly = CommandLine.arguments.dropFirst().first == "--beta"
+let args = Array(CommandLine.arguments.dropFirst(betaOnly ? 2 : 1))
 let verifyOnly = args.first == "--verify"
-require((verifyOnly && args.count == 3) || (!verifyOnly && args.count == 1),
-        "Usage: swift Scripts/UpdateFeed.swift NOTES.txt | --verify appcast.xml update.dmg")
+require((verifyOnly && args.count == 3) || (!verifyOnly && args.count == 1 && !args[0].hasPrefix("--")),
+        "Usage: swift Scripts/UpdateFeed.swift [--beta] (NOTES.txt | --verify appcast.xml update.dmg)")
 let dmg = verifyOnly ? URL(fileURLWithPath: args[2]) : file("dist/\(name)")
 let data = try Data(contentsOf: dmg, options: [.mappedIfSafe])
 let temp = file(".build/\(UUID().uuidString).xml")
@@ -51,6 +54,7 @@ if !verifyOnly {
     let notes = try String(contentsOfFile: args[0], encoding: .utf8)
     require(!notes.contains("]]>"), "Invalid notes")
     let signature = try sign(dmg)
+    let marker = betaOnly ? "<sparkle:channel>beta</sparkle:channel>\n      " : ""
     let xml = """
     <?xml version="1.0" encoding="utf-8"?>
     <rss version="2.0" xmlns:sparkle="\(tag)">
@@ -61,7 +65,7 @@ if !verifyOnly {
           <title>KitPetch \(release)</title>
           <sparkle:version>\(build)</sparkle:version>
           <sparkle:shortVersionString>\(release)</sparkle:shortVersionString>
-          <sparkle:minimumSystemVersion>\(minimum)</sparkle:minimumSystemVersion>
+          \(marker)<sparkle:minimumSystemVersion>\(minimum)</sparkle:minimumSystemVersion>
           <description sparkle:format="plain-text"><![CDATA[\(notes)]]></description>
           <enclosure url="\(download)" type="application/octet-stream" length="\(data.count)" sparkle:edSignature="\(signature)"/>
         </item>
@@ -85,6 +89,8 @@ require(key.isValidSignature(feedSignature, for: payload), "Invalid feed signatu
 let xml = try XMLDocument(data: payload, options: [.nodeLoadExternalEntitiesNever])
 let channel = xml.rootElement()!.elements(forName: "channel").first!
 let item = channel.elements(forName: "item").first!
+let channels = item.elements(forLocalName: "channel", uri: tag).map { $0.stringValue ?? "" }
+require(channels == (betaOnly ? ["beta"] : []), "Feed does not match the requested update channel")
 let enclosure = item.elements(forName: "enclosure").first!
 require(channel.elements(forLocalName: "bundleIdentifier", uri: tag).first?.stringValue == bundleID &&
         item.elements(forLocalName: "version", uri: tag).first?.stringValue == build &&

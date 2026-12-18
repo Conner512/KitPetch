@@ -5,19 +5,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.2</title>
-      <sparkle:version>47</sparkle:version>
-      <sparkle:shortVersionString>0.7.2</sparkle:shortVersionString>
+      <title>KitPetch 0.7.3</title>
+      <sparkle:version>48</sparkle:version>
+      <sparkle:shortVersionString>0.7.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[浮窗拖放修复
+      <description sparkle:format="plain-text"><![CDATA[Beta 更新通道
 
-• 将截图或录制拖到不支持附件的位置后，可回到同一浮窗直接重拖。
-• 修复连续取消、快速重试以及浮窗刷新时，上一轮拖放可能挡住新手势的问题。
+• 在「设置 › 版本与更新」中打开「接收 Beta 版本」，即可从 GitHub 的 beta 分支获取更新。默认关闭，使用 main 分支。
+• 两个分支分别记录更新提醒和上次检查时间。关闭自动检查后，切换分支不会发起请求。
+• 退出 Beta 时保留当前版本，待主线发布更高构建号时再更新。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.2/KitPetch-0.7.2.dmg" type="application/octet-stream" length="6932488" sparkle:edSignature="pwBoIbTF+Y5KPTeTi+L9WQ/32lgGuArgOa5RZMC6Le90GYUXMZNZRE6CeBtX1/9g0AsPRvesIw7n3osBxV8zDw=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.3/KitPetch-0.7.3.dmg" type="application/octet-stream" length="6941572" sparkle:edSignature="4Shs3bk2AmlBsN9xKp1MFhvi2LOt7ECwLIsfABPyCkzHwtJHLQBBg/ujHYhVh9n98aBZK/KmsqMFpFzMiFSFBA=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: dofxF5ZtR4hLhVGwhKPQ428Du3a0SRe6V4DVE1y/6I+vTTjoRQURIPpzhamHuaI1RTHsw5AMKEUWFrVtaMCtAA==
-length: 1336
+edSignature: 8H2VCDEGuhFCWZNybte0XWZXw8oLFU4XJqKlOdMhd1dv5UoM1OIbl/uVG/ErQSbdx6ynNFNq7WMqV7tI6g9fCA==
+length: 1497
 -->

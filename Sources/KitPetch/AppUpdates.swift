@@ -2,12 +2,42 @@ import AppKit
 import Combine
 import Sparkle
 
+enum UpdateChannel: String {
+    case main, beta
+
+    /// Only the branch component changes. The signed app bundle supplies the
+    /// repository and the filename, never a URL saved in user preferences.
+    func feedURL(from main: URL) -> URL {
+        guard self == .beta else { return main }
+        return main.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(rawValue).appendingPathComponent(main.lastPathComponent)
+    }
+
+    var offerKey: String { self == .main ? "updates.pending.v1" : "updates.pending.beta.v1" }
+    var dateKey: String { "updates.lastCheck." + rawValue }
+}
+
+/// A scheduled alert kept in the background would leave a live session
+/// pointing at the previous branch. The badge already holds the validated
+/// offer. Finish this cycle so the next check always reads the selected feed.
+@MainActor
+private final class UpdateUserDriver: SPUStandardUserDriver {
+    override func showUpdateFound(with item: SUAppcastItem, state: SPUUserUpdateState,
+                                  reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        if !state.userInitiated && state.stage == .notDownloaded {
+            reply(.dismiss)
+        } else {
+            super.showUpdateFound(with: item, state: state, reply: reply)
+        }
+    }
+}
+
 /// Keep a single update session alive when the settings window closes.
 @MainActor
 final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconcurrency SPUStandardUserDriverDelegate {
     static let releases = URL(string: "https://github.com/Conner512/KitPetch/releases")!
     private let windowPlacement = UpdateWindowPlacement()
-    private var controller: SPUStandardUpdaterController?
+    private var updater: SPUUpdater?
     private var subscriptions = Set<AnyCancellable>()
     private weak var owner: AppController?
     @Published private(set) var canCheck = false
@@ -23,7 +53,10 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         let version: String
     }
 
-    private static let offerKey = "updates.pending.v1"
+    private static let betaKey = "updates.betaEnabled"
+    @Published private(set) var betaEnabled: Bool
+    @Published private(set) var channelLocked = false
+    var channel: UpdateChannel { betaEnabled ? .beta : .main }
     private let defaults: UserDefaults
     private let installedBuild: Int
     @Published private(set) var offer: Offer?
@@ -35,23 +68,51 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
          installedBuild: Int = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0) {
         self.defaults = defaults
         self.installedBuild = installedBuild
+        betaEnabled = defaults.bool(forKey: Self.betaKey)
         super.init()
         if let saved = UpdateClock.load(from: defaults) {
             clock = saved
             schedule = saved.schedule
             automatic = saved.enabled
         }
-        if let data = defaults.data(forKey: Self.offerKey) {
-            if let saved = try? JSONDecoder().decode(Offer.self, from: data), saved.build > installedBuild {
-                offer = saved
-            } else {
-                defaults.removeObject(forKey: Self.offerKey)
-            }
+        restoreChannel()
+    }
+
+    private func restoreChannel() {
+        lastCheck = defaults.object(forKey: channel.dateKey) as? Date
+        if let data = defaults.data(forKey: channel.offerKey),
+           let saved = try? JSONDecoder().decode(Offer.self, from: data), saved.build > installedBuild {
+            offer = saved
+        } else {
+            clearOffer()
+        }
+    }
+
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        guard let address = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String,
+              let main = URL(string: address) else { return nil }
+        return channel.feedURL(from: main).absoluteString
+    }
+
+    func allowedChannels(for updater: SPUUpdater) -> Set<String> {
+        betaEnabled ? [UpdateChannel.beta.rawValue] : []
+    }
+
+    func setBetaEnabled(_ enabled: Bool) {
+        guard enabled != betaEnabled, !channelLocked, updater?.sessionInProgress != true else { return }
+        defaults.set(enabled, forKey: Self.betaKey)
+        betaEnabled = enabled
+        restoreChannel()
+        guard automatic, let updater else { return }
+        if schedule.usesClock {
+            updater.checkForUpdateInformation()
+        } else {
+            updater.resetUpdateCycle()
         }
     }
 
     func start(for app: AppController) {
-        guard controller == nil else { return }
+        guard updater == nil else { return }
         guard Bundle.main.bundleIdentifier == PermissionRecovery.appID,
               Bundle.main.bundleURL.pathExtension == "app" else {
             unavailable = "请使用已打包的应用检查更新。"
@@ -59,8 +120,8 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         }
         owner = app
         windowPlacement.observe { [weak app] in app?.settings }
-        let driver = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
-        let updater = driver.updater
+        let driver = UpdateUserDriver(hostBundle: .main, delegate: self)
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
         // Keep the app's regular Sparkle timer off while a wall-clock
         // schedule is active, including the first run-loop after startup.
         if schedule.usesClock && updater.automaticallyChecksForUpdates {
@@ -72,7 +133,9 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
             unavailable = "在线更新未能启动，可从 GitHub 下载新版。"
             return
         }
-        controller = driver
+        self.updater = updater
+        updater.publisher(for: \.sessionInProgress).removeDuplicates()
+            .sink { [weak self] in self?.channelLocked = $0 }.store(in: &subscriptions)
         updater.publisher(for: \.canCheckForUpdates).sink { [weak self] in self?.canCheck = $0 }
             .store(in: &subscriptions)
         updater.publisher(for: \.automaticallyChecksForUpdates).sink { [weak self] value in
@@ -83,8 +146,10 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
             guard seconds.isFinite, (3600...86400).contains(seconds) else { return }
             self?.intervalHours = Int(seconds / 3600)
         }.store(in: &subscriptions)
-        updater.publisher(for: \.lastUpdateCheckDate).sink { [weak self] in self?.lastCheck = $0 }
-            .store(in: &subscriptions)
+        // Before channel selection existed, Sparkle's shared date belonged to main.
+        if lastCheck == nil, defaults.object(forKey: Self.betaKey) == nil, let date = updater.lastUpdateCheckDate {
+            recordCheck(date)
+        }
 
         let center = NotificationCenter.default
         Publishers.Merge3(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification),
@@ -94,6 +159,20 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
             .sink { [weak self] _ in self?.armClock() }
             .store(in: &subscriptions)
         armClock()
+    }
+
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        // A delayed Sparkle cycle reset can race with disabling automatic
+        // checks and changing feeds. Never let it issue an unwanted request.
+        if updateCheck == .updatesInBackground && (!automatic || schedule.usesClock) {
+            throw CancellationError()
+        }
+        recordCheck(updater.lastUpdateCheckDate ?? .now)
+    }
+
+    private func recordCheck(_ date: Date) {
+        lastCheck = date
+        defaults.set(date, forKey: channel.dateKey)
     }
 
     func setAutomatic(_ enabled: Bool) {
@@ -110,7 +189,7 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
 
     func setIntervalHours(_ hours: Int) {
         guard !schedule.usesClock, (1...24).contains(hours), hours != intervalHours else { return }
-        controller?.updater.updateCheckInterval = TimeInterval(hours * 3600)
+        updater?.updateCheckInterval = TimeInterval(hours * 3600)
     }
 
     private func applySchedule() {
@@ -118,16 +197,17 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         setting.save(to: defaults)
         clock = schedule.usesClock ? setting : nil
         let intervalEnabled = automatic && !schedule.usesClock
-        if let updater = controller?.updater, updater.automaticallyChecksForUpdates != intervalEnabled {
+        if let updater, updater.automaticallyChecksForUpdates != intervalEnabled {
             updater.automaticallyChecksForUpdates = intervalEnabled
+            if !intervalEnabled { updater.resetUpdateCycle() }
         }
         armClock()
     }
 
     private func armClock() {
         alarm = nil
-        guard let updater = controller?.updater, var clock, automatic else { return }
-        let step = clock.advance(now: .now, lastCheck: updater.lastUpdateCheckDate)
+        guard let updater, var clock, automatic else { return }
+        let step = clock.advance(now: .now, lastCheck: lastCheck)
         if clock != self.clock {
             self.clock = clock
             clock.save(to: defaults)
@@ -147,23 +227,16 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
     }
 
     func check() {
-        guard canCheck, let controller else { return }
+        guard canCheck, let updater else { return }
         NSApp.activate()
         windowPlacement.prepareForCheck()
-        controller.checkForUpdates(nil)
+        updater.checkForUpdates()
     }
 
     func standardUserDriverWillShowModalAlert() { windowPlacement.willShowModalAlert() }
     func standardUserDriverDidShowModalAlert() { windowPlacement.didShowModalAlert() }
 
     var supportsGentleScheduledUpdateReminders: Bool { true }
-
-    // Let the menu bar show a reminder without opening a window over a capture.
-    // An explicit check brings Sparkle’s existing session to the front.
-    func standardUserDriverShouldHandleShowingScheduledUpdate(_ update: SUAppcastItem,
-                                                             andInImmediateFocus immediateFocus: Bool) -> Bool {
-        false
-    }
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
         found(build: item.versionString, version: item.displayVersionString)
@@ -190,7 +263,7 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         guard let number = Int(build), number > installedBuild else { return }
         let value = Offer(build: number, version: version.isEmpty ? build : version)
         guard offer != value else { return }
-        defaults.set(try? JSONEncoder().encode(value), forKey: Self.offerKey)
+        defaults.set(try? JSONEncoder().encode(value), forKey: channel.offerKey)
         offer = value
     }
 
@@ -200,7 +273,7 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
     }
 
     private func clearOffer() {
-        defaults.removeObject(forKey: Self.offerKey)
+        defaults.removeObject(forKey: channel.offerKey)
         offer = nil
     }
 

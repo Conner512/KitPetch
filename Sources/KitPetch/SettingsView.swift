@@ -585,6 +585,11 @@ struct SettingsView: View {
                 UpdateScheduleControls(updates: controller.updates)
             }
             divider
+            toggle("接收 Beta 版本", controller.updates.channelLocked ? "请在本次更新操作结束后再切换。" : "",
+                   Binding(get: { controller.updates.betaEnabled }, set: controller.updates.setBetaEnabled))
+                .disabled(controller.updates.channelLocked)
+                .help("开启后从 GitHub 的 beta 分支检查更新，关闭后恢复到 main 分支。切换不会降级。")
+            divider
             row("发布记录", "查看每次更新的功能和修复说明。") {
                 Button("查看发布记录") { NSWorkspace.shared.open(AppUpdates.releases) }
             }
