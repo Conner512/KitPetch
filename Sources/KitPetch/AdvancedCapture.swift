@@ -198,10 +198,11 @@ final class AdvancedCapture {
             defer { starting = nil }
             do {
                 try Task.checkCancellation()
-                try await recorder.start(region: region, format: state.format, destination: draft.url) { [weak self] message in
+                try await recorder.start(region: region, format: draft.format, destination: draft.url) { [weak self] message in
                     self?.close(message)
                 }
                 guard current, state.phase == .starting else { return }
+                region.rememberSelection()
                 state.phase = .running
                 startClock()
             } catch {

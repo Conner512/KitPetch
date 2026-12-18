@@ -125,6 +125,9 @@ final class HistoryTextPanelTests: XCTestCase {
             let id = try XCTUnwrap(store.add(.text(value), source: "备忘录"))
             XCTAssertNotNil(store.saveTemplate(id, name: name))
         }
+        _ = try XCTUnwrap(store.add(.text("https://example.org/\r\nproject/kitpetch/\nquick-start"), source: "预览"))
+        try await render(panel(paste: true), "HistorySingleLine", 640)
+        try await render(panel(paste: false), "HistorySingleLineCompact", 220, dark: true)
         XCTAssertTrue(store.clear())
         try await render(panel(paste: true, templates: true), "HistoryTemplates", 640)
         let draft = HistoryTemplateDraft(item: try XCTUnwrap(store.record(template)))
@@ -190,12 +193,20 @@ extension HistoryTextPanelTests {
         try await click(180, 69)  // 复制文字
         XCTAssertEqual(recognized, [true, false])
         XCTAssertTrue(actions.isEmpty)
+        try await click(280, 136) // 选中第二张文本卡片
+        XCTAssertTrue(actions.isEmpty)
+        try await click(314, 69)  // 去换行粘贴
+        XCTAssertEqual(actions, [.pasteSingleLine])
+        XCTAssertEqual(targets, [source])
         XCTAssertEqual(store.records, original)
         XCTAssertEqual(store.content(id), .image(png))
         try await click(206, 241) // 收藏
+        try await click(92, 69)   // 去换行粘贴
+        XCTAssertEqual(actions, [.pasteSingleLine, .pasteSingleLine])
+        XCTAssertEqual(targets, [source, template])
         try await click(44, 30)   // 复制选中的模板
-        XCTAssertEqual(actions, [.copy])
-        XCTAssertEqual(targets, [template])
+        XCTAssertEqual(actions, [.pasteSingleLine, .pasteSingleLine, .copy])
+        XCTAssertEqual(targets, [source, template, template])
         XCTAssertEqual(recognized, [true, false])
     }
 }

@@ -90,7 +90,7 @@ extension AppController {
     func receive(_ image: NSImage, on target: NSScreen?, restriction: ShotRestriction?, composition: WindowComposition? = nil,
                  source: String? = nil) {
         var copyStatus: ShotCopyStatus?
-        var saved = false
+        var saved: PreviewAttachment.SavedImage?
         var reference = ShotReference(id: nil, restriction: restriction)
         var encoded: Data?
         if prefs.autoCopy || prefs.autoSave {
@@ -106,7 +106,7 @@ extension AppController {
         if prefs.comparison.enabled && !reference.excluded {
             comparisons.enqueue(image, reference: reference, source: source, png: encoded)
         }
-        let outcome = CaptureOutcome(copyStatus: copyStatus, copyFailed: prefs.autoCopy && copyStatus == nil, saved: saved)
+        let outcome = CaptureOutcome(copyStatus: copyStatus, copyFailed: prefs.autoCopy && copyStatus == nil, saved: saved != nil)
         // An uncopied, unsaved shot must always have a way out.
         if !prefs.showPreview {
             if !outcome.needsOutput { return }
@@ -115,46 +115,50 @@ extension AppController {
                 return
             }
         }
-        presentShot(image, reference: reference, outcome: outcome, on: target, composition: composition)
+        presentShot(image, reference: reference, outcome: outcome, on: target, composition: composition,
+                    saved: saved)
     }
 
     // Initial captures and committed edits use the same overlay and handlers.
     // Presenting the result must not repeat automatic copy/save/history writes.
     fileprivate func presentShot(_ image: NSImage, reference: ShotReference,
                                  outcome: CaptureOutcome, on target: NSScreen?,
-                                 replacing slot: ImagePanels.EditSlot? = nil, composition: WindowComposition? = nil) {
+                                 replacing slot: ImagePanels.EditSlot? = nil, composition: WindowComposition? = nil,
+                                 saved: PreviewAttachment.SavedImage? = nil) {
         let record = reference.recordID.flatMap { id in store.records.first { $0.id == id } }
         if reference.recordID != nil && record == nil { return }
         if let record, !store.isCurrentAndAccessible(record) { return }
         // A recorded screenshot already has a full-size copy on disk. Do not
         // retain another full raster per item in a long stack.
         let original = record == nil ? image : nil
-        let drag = { [weak self] () -> NSItemProvider in
-            guard let self else { return NSItemProvider() }
-            if let record { return HistoryDrag.provider(for: record, store: self.store) }
-            let provider = NSItemProvider()
-            provider.suggestedName = "KitPetch"
-            provider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { complete in
-                Task { @MainActor in
-                    if let data = original?.outputPNG() { complete(data, nil) }
-                    else { complete(nil, CocoaError(.fileReadCorruptFile)) }
-                }
+        let storedPNG = { [weak self] () -> Data? in
+            guard let self, let record, self.store.isCurrentAndAccessible(record),
+                  case .image(let png) = self.store.content(record.id) else { return nil }
+            return png
+        }
+        let qr = ImagePanels.QRSource(image: {
+            original.flatMap(StillFormat.pixels) ?? storedPNG().flatMap(ComparisonPixels.decode)
+        }, copy: { [weak self] value in
+            self?.clipboard.write(.text(value)) ?? false
+        })
+        let drag = { [weak self] () -> PreviewAttachment? in
+            guard let png = storedPNG() ?? original?.outputPNG(),
+                  let attachment = PreviewAttachment(png: png, saved: saved) else {
+                self?.toast("无法准备截图附件，请重试。", warning: true)
                 return nil
             }
-            return provider
+            return attachment
         }
         panels.previewOnLeft = prefs.previewOnLeft
         panels.preview(image, on: target, outcome: outcome, seconds: prefs.previewSeconds,
                        reference: reference, record: record, replacing: slot,
-                       drag: drag) { [weak self] action in
+                       qr: qr, drag: drag) { [weak self] action in
             guard let self else { return false }
             if let record, !self.store.isCurrentAndAccessible(record) {
                 self.panels.closePreview(matching: reference)
                 return false
             }
-            let stored: Data?
-            if let record, case .image(let png) = self.store.content(record.id) { stored = png }
-            else { stored = nil }
+            let stored = storedPNG()
             guard original != nil || stored != nil else {
                 self.toast("无法读取原图，请重试。", warning: true)
                 return false
@@ -297,7 +301,7 @@ extension AppController {
         return prefs.stillFormat.filename("KitPetch " + format.string(from: Date()))
     }
 
-    private func autoSave(_ png: Data) -> Bool {
+    private func autoSave(_ png: Data) -> PreviewAttachment.SavedImage? {
         do {
             try FileManager.default.createDirectory(at: prefs.directory, withIntermediateDirectories: true)
             let format = prefs.stillFormat
@@ -309,10 +313,10 @@ extension AppController {
             if fallback {
                 toast("无法编码为 \(format.title)，已改存为无损 PNG。", warning: true)
             }
-            return true
+            return .init(url, contents: encoded ?? png)
         } catch {
             toast("未能自动保存，请检查截图目录或磁盘空间。", warning: true)
-            return false
+            return nil
         }
     }
 

@@ -145,6 +145,9 @@ final class CaptureService {
                     completion(nil, nil, nil)
                     return
                 }
+                if mode == .area, let rect = choice.area {
+                    RecentCaptureRegion.remember(rect, on: choice.target.screen)
+                }
                 // The selection panels must be gone before requesting a display frame.
                 try await Task.sleep(for: .milliseconds(75))
                 let screen = choice.target.screen
@@ -309,8 +312,27 @@ private final class CapturePicker: NSObject {
                 NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screenChanged),
                                                                   name: event, object: nil)
             }
+            var recent = mode == .area ? RecentCaptureRegion.load() : nil
             for output in screens {
                 let screen = output.screen
+                if mode == .area {
+                    let panel = RegionPanel(displayFrame: screen.frame, screen: screen)
+                    let state = CaptureProgress(tool: .area, video: .mp4)
+                    let overlay = RegionSelectionView(screen: screen, state: state, recent: recent)
+                    if overlay.hasSelection { recent = nil }
+                    overlay.onStart = { [weak self, weak panel] in
+                        for other in self?.panels ?? [] where other !== panel {
+                            (other.contentView as? RegionSelectionView)?.clear()
+                        }
+                    }
+                    overlay.onCancel = { [weak self] in self?.finish(nil) }
+                    overlay.onConfirm = { [weak self] rect, _ in
+                        self?.finish(CaptureChoice(target: output, window: nil, area: rect, modifiers: []))
+                    }
+                    panels.append(panel)
+                    panel.present(overlay)
+                    continue
+                }
                 let panel = PickerPanel(displayFrame: screen.frame, screen: screen)
                 let overlay = SelectionSurface(mode: mode, displayFrame: screen.frame, scale: screen.backingScaleFactor,
                                                displayName: screen.localizedName, windows: windows,
@@ -322,8 +344,7 @@ private final class CapturePicker: NSObject {
                 panels.append(panel)
                 panel.present(overlay)
             }
-            let focused = panels.first { CaptureGeometry.containsMouse(NSEvent.mouseLocation, in: $0.frame) } ?? panels.first
-            focused?.makeKey()
+            RegionPanel.focus(panels)
         }
     }
 
@@ -380,6 +401,8 @@ class PickerPanel: CaptureOverlayPanel {
     override func cancelOperation(_ sender: Any?) { contentView?.cancelOperation(sender) }
 }
 
+/// Immediate click and OCR tools only. Region screenshots use the adjustable
+/// RegionSelectionView and never submit on mouse-up.
 final class SelectionSurface: NSView {
     var onCancel: (() -> Void)?
     var onConfirm: ((SCWindow?, CGRect?, NSEvent.ModifierFlags) -> Void)?
@@ -464,7 +487,8 @@ final class SelectionSurface: NSView {
     override func mouseUp(with event: NSEvent) {
         guard start != nil else { return }
         defer { start = nil }
-        if mode.usesArea {
+        guard mode != .area else { return }
+        if mode == .screenText {
             mouseDragged(with: event)
             guard let area, area.width >= 2, area.height >= 2 else {
                 self.area = nil

@@ -67,6 +67,7 @@ struct ComparisonCanvas: NSViewRepresentable {
     var region: ComparisonRegion?
     let density: CGFloat
     @Binding var zoom: CGFloat?
+    var pair: ComparisonWorkspace?
 
     func makeNSView(context: Context) -> Surface { Surface() }
     func updateNSView(_ view: Surface, context: Context) { view.update(self) }
@@ -137,7 +138,7 @@ struct ComparisonCanvas: NSViewRepresentable {
                 if region.focus != region.overlap { drawUnavailable(in: visible, excluding: mask, cg: cg) }
                 guard !mask.isEmpty else { return }
                 let x = mask.minX + fraction * mask.width
-                draw(old, in: map.project(region.old), clip: CGRect(x: mask.minX, y: mask.minY, width: x - mask.minX, height: mask.height), cg: cg)
+                draw(old, side: .history, in: map.project(region.old), clip: CGRect(x: mask.minX, y: mask.minY, width: x - mask.minX, height: mask.height), cg: cg)
                 draw(stage.image, in: map.project(region.current), clip: CGRect(x: x, y: mask.minY, width: mask.maxX - x, height: mask.height), cg: cg)
                 drawDivider(x: x, mask: mask, cg: cg)
             } else {
@@ -145,7 +146,7 @@ struct ComparisonCanvas: NSViewRepresentable {
             }
         }
 
-        private func draw(_ image: CGImage, in rect: CGRect, clip: CGRect, cg: CGContext) {
+        private func draw(_ image: CGImage, side: ComparisonWorkspace.Side = .current, in rect: CGRect, clip: CGRect, cg: CGContext) {
             guard !clip.isEmpty else { return }
             cg.saveGState()
             defer { cg.restoreGState() }
@@ -153,7 +154,12 @@ struct ComparisonCanvas: NSViewRepresentable {
             cg.interpolationQuality = rect.width * (stage?.density ?? 1) >= CGFloat(image.width) ? .none : .high
             cg.translateBy(x: rect.minX, y: rect.maxY)
             cg.scaleBy(x: 1, y: -1)
-            cg.draw(image, in: CGRect(origin: .zero, size: rect.size))
+            if let doc = stage?.pair?.document(side), !doc.state.marks.isEmpty {
+                cg.scaleBy(x: rect.width / doc.state.crop.width, y: rect.height / doc.state.crop.height)
+                doc.draw(in: cg, state: doc.state)
+            } else {
+                cg.draw(image, in: CGRect(origin: .zero, size: rect.size))
+            }
         }
 
         private func drawUnavailable(in area: CGRect, excluding mask: CGRect, cg: CGContext) {

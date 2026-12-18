@@ -66,7 +66,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let screenText = ScreenTextSession()
     let shelf: TopShelfController
     private var servicesStarted = false
-    let panels = ImagePanels()
+    let panels: ImagePanels
     let comparisons: ComparisonService
     var comparisonWindow: NSWindow?
     lazy var store = HistoryStore(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -107,7 +107,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     init(defaults: UserDefaults = .standard, store: HistoryStore? = nil, clipboard: ClipboardService? = nil,
          imageText: HistoryImageText? = nil, comparisons: ComparisonService? = nil,
-         updates: AppUpdates? = nil) {
+         updates: AppUpdates? = nil, panels previewPanels: ImagePanels? = nil) {
+        self.panels = previewPanels ?? ImagePanels()
         self.comparisons = comparisons ?? ComparisonService()
         self.defaults = defaults
         self.updates = updates ?? AppUpdates(defaults: defaults)
@@ -131,6 +132,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             NSApp.terminate(nil)
             return
         }
+        PreviewAttachment.recoverPreviousDrops()
         NSApp.appearance = prefs.appearance.value
         updates.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &events)
         updates.start(for: self)
@@ -389,7 +391,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 add("取消屏幕取字", "xmark.circle", #selector(cancelScreenText))
             } else { shortcut(.screenText) }
             menu.addItem(.separator())
-            capture(.gif)
             capture(.video)
             menu.addItem(.separator())
             shortcut(.history)
@@ -404,7 +405,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if updates.reminder {
                 add("发现新版本…", "arrow.down.circle.fill", #selector(showUpdate))
             }
-            add("版本与更新…", "arrow.triangle.2.circlepath", #selector(openVersion))
+            add("检查更新…", "arrow.triangle.2.circlepath", #selector(showUpdate))
             add("使用帮助", "questionmark.circle", #selector(help))
         }
         menu.addItem(.separator())
@@ -418,7 +419,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     @objc private func endAdvanced(_ sender: NSMenuItem) {
-        guard let session = sender.representedObject as? AdvancedCapture, session === advancedCapture else { return }
+        // The menu stays frozen during tracking. A stale Cancel command
+        // must never finish and save a recording that has since started.
+        guard let session = sender.representedObject as? AdvancedCapture, session === advancedCapture,
+              session.canEnd, session.menuTitle == sender.title else { return }
         session.requestEnd()
     }
 
@@ -431,17 +435,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let raw = sender.representedObject as? String, let action = ShortcutAction(rawValue: raw) else { return }
         DispatchQueue.main.async { [weak self] in self?.handle(action) }
     }
-    @objc func openSettings() { openSettingsAfterMenu(nil) }
     @objc private func showUpdate() {
         DispatchQueue.main.async { [weak self] in self?.updates.check() }
     }
-    @objc private func openVersion() { openSettingsAfterMenu(.updates) }
 
-    private func openSettingsAfterMenu(_ section: SettingsSection?) {
+    @objc func openSettings() {
         // Let AppKit finish restoring focus from the status menu first.
         DispatchQueue.main.async { [weak self] in
             self?.showingSettingsHelp = false
-            self?.showSettings(section)
+            self?.showSettings(nil)
         }
     }
 
@@ -495,7 +497,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case .area: capture(.area)
         case .window: capture(.window)
         case .screen: capture(.screen)
-        case .scroll, .gif, .video:
+        case .scroll, .video:
             closeHistory(animated: false)
             toastPanel?.orderOut(nil)
             guard ensureCaptureAccess() else { return }

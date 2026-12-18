@@ -5,7 +5,15 @@ import SwiftUI
     let date: Date
     @Published var candidates: [ComparisonCandidate] = []
     @Published var selectedID: UUID?
-    @Published var old: CGImage?
+    @Published var old: CGImage? {
+        didSet {
+            let marks = selectedID.flatMap { annotations[$0] }
+            workspace = old.map { ComparisonWorkspace(old: $0, current: current, marks: marks) }
+        }
+    }
+    private(set) var workspace: ComparisonWorkspace?
+    private var annotations = [UUID: ComparisonWorkspace.Marks]()
+    weak var hostWindow: NSWindow?
     @Published var alignment: ComparisonAlignment?
     @Published var status: String? = "正在查找相似截图…"
     @Published var searching = true
@@ -40,6 +48,7 @@ import SwiftUI
     func close() {
         cancelSearch()
         resetSelection()
+        annotations.removeAll()
         candidates.removeAll()
         query = nil
         if service?.session === self { service?.session = nil }
@@ -47,6 +56,10 @@ import SwiftUI
     }
 
     private func resetSelection() {
+        if let selectedID, let workspace, service?.allows(selectedID) == true {
+            workspace.commitText()
+            annotations[selectedID] = workspace.marks
+        }
         selection?.cancel()
         selection = nil
         old = nil
@@ -58,6 +71,7 @@ import SwiftUI
 
     func validateSelection() {
         guard let service else { return }
+        annotations = annotations.filter { service.allows($0.key) }
         candidates.removeAll { !service.allows($0.id) }
         if let selectedID, !service.allows(selectedID) { unavailable(selectedID) }
         if !searching, candidates.isEmpty, service.records.allSatisfy({ $0.id == captureID || $0.date > date }) {
@@ -67,6 +81,7 @@ import SwiftUI
 
     private func unavailable(_ id: UUID) {
         resetSelection()
+        annotations[id] = nil
         candidates.removeAll { $0.id == id }
         selectionError = "这张截图已过期或不可用"
     }
@@ -144,6 +159,7 @@ import SwiftUI
     func select(_ id: UUID) {
         guard let service, let query, candidates.contains(where: { $0.id == id }) else { return }
         guard service.allows(id) else { unavailable(id); return }
+        guard selectedID != id else { return }
         resetSelection()
         selectedID = id
         selecting = true
@@ -177,6 +193,7 @@ extension AppController {
                                 minimum: CGSize(width: 740, height: 460))
         let host = NSHostingView(rootView: ComparisonView(session: session))
         host.sizingOptions = []
+        session.hostWindow = window
         window.contentView = host
         comparisonWindow = window
         session.start(comparisons, id: reference.sessionID)

@@ -55,16 +55,17 @@ final class LayoutTests: XCTestCase {
         fixture.completeOnboarding(history: true)
         fixture.save(defaults)
         let controller = AppController(defaults: defaults, store: store,
-                                       updates: AppUpdates(defaults: defaults, installedBuild: 44))
+                                       updates: AppUpdates(defaults: defaults, installedBuild: 45))
         for tab in [SettingsSection.screenshot, .hotkeys, .updates, .general, .clipboard, .island] {
             controller.section = tab
             try await render(SettingsView(controller: controller, readClipboardNote: { _ in nil }), tab.rawValue, standard.width, standard.height)
         }
         controller.section = .updates
-        controller.updates.found(build: "45", version: "0.6.5")
+        controller.updates.found(build: "46", version: "0.7.1")
+        controller.updates.setSchedule(UpdateSchedule(frequency: .weekly, minuteOfDay: 18 * 60 + 30, weekday: 5))
         try await render(SettingsView(controller: controller), "UpdatePending", SettingsStyle.minimumSize.width,
                          SettingsStyle.minimumSize.height)
-        controller.updates.skipped(build: "45")
+        controller.updates.skipped(build: "46")
         controller.section = .island
         try await render(SettingsView(controller: controller), "IslandMinimum", SettingsStyle.minimumSize.width, SettingsStyle.minimumSize.height)
         controller.prefs.playbackSource = .appleMusic
@@ -129,6 +130,9 @@ final class LayoutTests: XCTestCase {
         try await render(card, "CopiedWithHistoryOff", thumbnail.width, thumbnail.height)
         let preview = CaptureCard(image: sample, copyStatus: .recorded, action: { _ in }, dismiss: {})
         try await render(preview, "CapturePreview", thumbnail.width, thumbnail.height)
+        try await render(CaptureCard(image: sample, copyStatus: .recorded, hovered: true, stackCount: 3,
+                                     canCompare: true, showCodes: {}, action: { _ in }, dismiss: {}),
+                         "PreviewCode", thumbnail.width, thumbnail.height)
         let hover = CaptureCard(image: sample, copyStatus: .recorded, hovered: true, action: { _ in }, dismiss: {})
         try await render(hover, "CaptureHover", thumbnail.width, thumbnail.height)
         try await render(CaptureCard(image: sample, copyStatus: nil, copyFailed: true, hovered: true,

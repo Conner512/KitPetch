@@ -4,8 +4,10 @@ import VideoToolbox
 import XCTest
 @testable import KitPetch
 
-final class RecordingClipTests: XCTestCase {
-    private func sandbox() throws -> URL {
+protocol SilentRecordingFixtures: XCTestCase {}
+
+extension SilentRecordingFixtures {
+    func sandbox() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
@@ -42,7 +44,7 @@ final class RecordingClipTests: XCTestCase {
         return try XCTUnwrap(result)
     }
 
-    private func fixture(_ directory: URL, format: RecordingFormat, artwork: CGImage? = nil) async throws -> RecordingClip {
+    func fixture(_ directory: URL, format: RecordingFormat, artwork: CGImage? = nil) async throws -> RecordingClip {
         let url = directory.appendingPathComponent("原录制." + format.rawValue)
         let red = try buffer(0xffff0000, artwork: artwork), blue = try buffer(0xff0000ff, artwork: artwork)
         let width = CVPixelBufferGetWidth(red), height = CVPixelBufferGetHeight(red)
@@ -66,7 +68,7 @@ final class RecordingClipTests: XCTestCase {
         return try await RecordingClip.load(url: url, format: format)
     }
 
-    private func check(_ image: CGImage, blue: Bool) throws {
+    func check(_ image: CGImage, blue: Bool) throws {
         let ctx = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                                          space: CGColorSpaceCreateDeviceRGB(),
                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -76,6 +78,9 @@ final class RecordingClipTests: XCTestCase {
         XCTAssertLessThan(bytes[blue ? 0 : 2], 32)
     }
 
+}
+
+final class RecordingClipTests: XCTestCase, SilentRecordingFixtures {
     func testTrimmingStaticTailsAndBothEdgesPreservesColors() async throws {
         for format in [RecordingFormat.gif, .mov] {
             let dir = try sandbox()
@@ -122,7 +127,10 @@ final class RecordingClipTests: XCTestCase {
                        [url.lastPathComponent, clip.url.lastPathComponent].sorted())
     }
 
-    private func mp4Fixture() async throws -> RecordingClip {
+}
+
+extension SilentRecordingFixtures {
+    func mp4Fixture() async throws -> RecordingClip {
         // Synthetic silent 32×24 red H.264 video with four independent frames.
         let bytes = try XCTUnwrap(Data(base64Encoded: "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAAAINtZGF0AAAAGmWIhAS//ujJ/MsrL+PUN7NGKbNJpxuwcC/hAAAAG2WIggF//u6CvgU2zRA/Bywqy8n5nPjk9cR/wAAAABtliIQF//7ugr4FNs0QPwcsKsvJ+Zz45PXEf8EAAAAbZYiCAX/+7oK+BTbNED8HLCrLyfmc+OT1xH/AAAAC/W1vb3YAAABsbXZoZAAAAAAAAAAAAAAAAAAAA+gAAAfQAAEAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAJMdHJhawAAAFx0a2hkAAAAAwAAAAAAAAAAAAAAAQAAAAAAAAfQAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAgAAAAGAAAAAAAJGVkdHMAAAAcZWxzdAAAAAAAAAABAAAH0AAAAAAAAQAAAAABxG1kaWEAAAAgbWRoZAAAAAAAAAAAAAAAAAAAQAAAAIAAVcQAAAAAAC1oZGxyAAAAAAAAAAB2aWRlAAAAAAAAAAAAAAAAVmlkZW9IYW5kbGVyAAAAAW9taW5mAAAAFHZtaGQAAAABAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAEvc3RibAAAALtzdHNkAAAAAAAAAAEAAACrYXZjMQAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAgABgASAAAAEgAAAAAAAAAAQxMYXZjIGxpYngyNjQAAAAAAAAAAAAAAAAAAAAAAAAAABj//wAAADFhdmNDAWQQCv/hABVnZBAKrLkvy4CIAAADAAgAAAMAICABAAVo7g8si/34+AAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAB7AAAAAAAAAAYc3R0cwAAAAAAAAABAAAABAAAIAAAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAQAAAABAAAAJHN0c3oAAAAAAAAAAAAAAAQAAAAeAAAAHwAAAB8AAAAfAAAAFHN0Y28AAAAAAAAAAQAAADAAAAA9dWR0YQAAADVtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAAhpbHN0"))
         let dir = try sandbox()
@@ -131,6 +139,9 @@ final class RecordingClipTests: XCTestCase {
         return try await RecordingClip.load(url: url, format: .mp4)
     }
 
+}
+
+extension RecordingClipTests {
     func testIntraMP4CutsCanBeSavedEvenWithoutVideoDecoder() async throws {
         let clip = try await mp4Fixture()
         let result = clip.url.deletingLastPathComponent().appendingPathComponent("out.mp4")
@@ -263,13 +274,18 @@ extension RecordingClipTests {
         owner.onToast = { _ in }
         for format in [RecordingFormat.mp4, .gif, .mov] {
             let clip = try await (format == .mp4 ? mp4Fixture() : fixture(directory, format: format))
-            let scratch = try RecordingScratch(format: format, base: directory)
+            let progress = CaptureProgress(tool: .video, video: prefs.videoFormat)
+            progress.selectFormat(format)
+            progress.phase = .starting
+            let scratch = try RecordingScratch(format: progress.format, base: directory)
+            XCTAssertEqual(scratch.url.pathExtension, format.rawValue)
             try FileManager.default.copyItem(at: clip.url, to: scratch.url)
             XCTAssertTrue(clipboard.write(.text("existing copy")))
             let draft = RecordingDraft(owner: owner, source: scratch, elapsed: 2)
             draft.prepare()
             await draft.waitForPreparation()
             XCTAssertEqual(draft.info.phase, .ready)
+            XCTAssertEqual(draft.info.format, format)
             XCTAssertEqual(board.text, "existing copy")
             let entry = try XCTUnwrap(store.records.first)
             XCTAssertTrue(entry.isFile)
@@ -284,6 +300,7 @@ extension RecordingClipTests {
             XCTAssertEqual(owner.pendingRecordingUpdates, 0)
             XCTAssertEqual(store.records.map(\.id), [entry.id])
             let url = try XCTUnwrap(store.managedRecordingURL(for: XCTUnwrap(store.records.first)))
+            XCTAssertEqual(url.pathExtension, format.rawValue)
             XCTAssertEqual(board.pasteboardItems?.first?.string(forType: .fileURL), url.absoluteString)
             XCTAssertEqual(store.content(entry.id), .files([url]))
             let copied = try await RecordingClip.load(url: url, format: format)

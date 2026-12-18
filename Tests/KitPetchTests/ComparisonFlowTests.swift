@@ -108,6 +108,47 @@ final class ComparisonFlowTests: XCTestCase {
         XCTAssertNil(service.notice)
     }
 
+    @MainActor func testSwitchingPairsRetainsOnlyTheirOwnMarksUntilTheSessionEnds() async throws {
+        _ = NSApplication.shared
+        let service = ComparisonService(directory: directory)
+        service.configure(settings)
+        let image = DesignFixture.schedule()
+        let pixels = try XCTUnwrap(StillFormat.pixels(of: image))
+        let a = ShotReference(id: nil), b = ShotReference(id: nil)
+        for shot in [a, b] { XCTAssertTrue(service.enqueue(image, reference: shot, source: "test", png: nil)) }
+        let session = ComparisonSession(current: pixels, date: Date())
+        session.start(service, id: UUID())
+        try await settle(service, session)
+        let order = session.candidates.map(\.id)
+        session.select(a.sessionID)
+        try await settle(service, session)
+        let first = try XCTUnwrap(session.workspace)
+        let cover = EditorMark(kind: .solid, a: .zero, b: CGPoint(x: 40, y: 40), ink: .black, weight: 1)
+        first.canvas(.current).document.put(cover)
+        first.setLinked(false)
+        session.select(a.sessionID)
+        XCTAssertTrue(session.workspace === first)
+        session.select(b.sessionID)
+        try await settle(service, session)
+        let second = try XCTUnwrap(session.workspace)
+        XCTAssertTrue(second.linked)
+        XCTAssertNil(second.marks)
+        session.select(a.sessionID)
+        try await settle(service, session)
+        let back = try XCTUnwrap(session.workspace)
+        XCTAssertTrue(back.linked)
+        XCTAssertEqual(back.document(.current).state.marks, [cover])
+        XCTAssertTrue(back.document(.history).state.marks.isEmpty)
+        XCTAssertEqual(session.candidates.map(\.id), order)
+        session.close()
+        session.start(service, id: UUID())
+        try await settle(service, session)
+        session.select(a.sessionID)
+        try await settle(service, session)
+        XCTAssertNil(try XCTUnwrap(session.workspace).marks)
+        session.close()
+    }
+
     @MainActor func testRecoveredIndexReturnsEveryPageAndDiscardsStaleCallbacks() async throws {
         _ = NSApplication.shared
         let image = DesignFixture.schedule()

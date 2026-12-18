@@ -65,12 +65,21 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertEqual(groups, [
             ["设置…"],
             ["截图工具栏", "区域截图", "窗口截图", "全屏截图", "滚动截图", "屏幕取字"],
-            ["GIF 录制", "屏幕录制"],
+            ["屏幕录制"],
             ["打开剪贴板", "打开文件托盘", "暂停记录", "关闭全部贴图"],
-            ["发现新版本…", "版本与更新…", "使用帮助"],
+            ["发现新版本…", "检查更新…", "使用帮助"],
             ["退出 KitPetch"]
         ])
-        for tool in [CaptureTool.scroll, .gif, .video] {
+        let check = try XCTUnwrap(menu.item(withTitle: "检查更新…"))
+        XCTAssertTrue(check.target === controller)
+        XCTAssertEqual(check.action, NSSelectorFromString("showUpdate"))
+        XCTAssertEqual(check.action, menu.item(withTitle: "发现新版本…")?.action)
+        menu.performActionForItem(at: menu.index(of: check))
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        XCTAssertNil(controller.settings)
+        for tool in [CaptureTool.scroll, .video] {
             let item = try XCTUnwrap(menu.item(withTitle: tool.title))
             XCTAssertEqual(item.representedObject as? String, tool.rawValue)
             XCTAssertNotNil(item.action)

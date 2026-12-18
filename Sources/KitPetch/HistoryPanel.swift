@@ -12,7 +12,7 @@ private enum HistoryPalette {
 }
 
 enum HistoryAction {
-    case copy, paste, plainText, preview, reveal, delete, save, edit, pin, settings, close, resume, pause
+    case copy, paste, plainText, pasteSingleLine, preview, reveal, delete, save, edit, pin, settings, close, resume, pause
 
     // The file destination is chosen by the user in Finder or another app.
     // Never inject a file paste into a previously focused text field.
@@ -468,7 +468,7 @@ struct HistoryPanelView: View {
                                 store: store, item: item, selected: merging == nil ? item.id == current : position != nil,
                                 merging: merging != nil, position: position, cursor: item.id == current && focus == .results,
                                 copiesOnly: copiesOnly || item.isFile,
-                                ocr: recognition(for: item), canPasteOCR: canPasteToField,
+                                ocr: recognition(for: item), canPasteText: canPasteToField,
                                 useOCR: { sendRecognizedText(item, paste: $0) },
                                 favorite: { editTemplate(item) },
                                 pinFocused: $focus, select: {
@@ -711,7 +711,7 @@ private struct HistoryCard: View {
     let cursor: Bool
     let copiesOnly: Bool
     let ocr: String?
-    let canPasteOCR: Bool
+    let canPasteText: Bool
     let useOCR: (Bool) -> Void
     let favorite: () -> Void
     let pinFocused: FocusState<HistoryPanelView.Focus?>.Binding
@@ -791,6 +791,18 @@ private struct HistoryCard: View {
                 // A sibling of the image's single/double-click area so a text
                 // command can never also trigger a paste of the image itself.
                 if let ocr { recognitionRow(ocr) }
+                if selected && item.isText {
+                    Button { action(.pasteSingleLine) } label: {
+                        Text(verbatim: singleLineTitle)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(KP.accent)
+                            .frame(maxWidth: .infinity, minHeight: 26)
+                            .background(KP.highlight, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .padding(.horizontal, 12).padding(.top, 4)
+                    .help("仅本次去掉回车和换行，保留空格和原始记录")
+                }
                 Group {
                     if selected { toolbar }
                     else {
@@ -960,6 +972,8 @@ private struct HistoryCard: View {
         return "收藏为模板"
     }
 
+    private var singleLineTitle: String { canPasteText ? "去换行粘贴" : "去换行复制" }
+
     private func recognitionRow(_ text: String) -> some View {
         VStack(spacing: 3) {
             Button {
@@ -980,7 +994,7 @@ private struct HistoryCard: View {
             }
             .help(showsText ? "查看原图" : "展开识别文字")
             HStack(spacing: 5) {
-                if canPasteOCR {
+                if canPasteText {
                     Button { useOCR(true) } label: {
                         Text("粘贴图片中的文字").lineLimit(1)
                             .frame(maxWidth: .infinity, minHeight: 26)
@@ -991,9 +1005,9 @@ private struct HistoryCard: View {
                 Button { useOCR(false) } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "doc.on.doc")
-                        if !canPasteOCR { Text("复制文字") }
+                        if !canPasteText { Text("复制文字") }
                     }
-                    .frame(minWidth: 32, maxWidth: canPasteOCR ? 32 : .infinity, minHeight: 26)
+                    .frame(minWidth: 32, maxWidth: canPasteText ? 32 : .infinity, minHeight: 26)
                     .background(KP.highlight, in: Capsule())
                     .contentShape(Capsule())
                 }
@@ -1047,6 +1061,7 @@ private struct HistoryCard: View {
     @ViewBuilder
     private var menu: some View {
         if !copiesOnly { Button("粘贴") { action(.paste) } }
+        if item.isText { Button(singleLineTitle) { action(.pasteSingleLine) } }
         Button(copiesOnly ? "复制到剪贴板" : "仅复制") { action(.copy) }
         Button(HistoryAction.previewTitle(for: item, in: store)) { action(.preview) }
         if item.isFile {
@@ -1058,7 +1073,7 @@ private struct HistoryCard: View {
         if item.isImage {
             Divider()
             if ocr != nil {
-                if canPasteOCR { Button("粘贴图片中的文字") { useOCR(true) } }
+                if canPasteText { Button("粘贴图片中的文字") { useOCR(true) } }
                 Button("复制文字") { useOCR(false) }
                 Divider()
             }

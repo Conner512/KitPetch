@@ -44,19 +44,39 @@ final class MenuBarSelectionTests: XCTestCase {
             for scale: CGFloat in [1, 2] {
                 let panel = InsetPickerPanel(displayFrame: display, screen: nil)
                 defer { panel.close() }
-                let view = SelectionSurface(mode: mode, displayFrame: display, scale: scale,
-                                            displayName: "Test", windows: [], includesBackground: false)
+                var results = [CGRect]()
+                let view: NSView
+                if mode == .area {
+                    let region = RegionSelectionView(size: display.size, visible: CGRect(origin: .zero, size: display.size),
+                                                     scale: scale, state: CaptureProgress(tool: .area, video: .mp4))
+                    region.onConfirm = { rect, action in
+                        XCTAssertEqual(action, .captureStill)
+                        results.append(rect)
+                    }
+                    view = region
+                } else {
+                    let ocr = SelectionSurface(mode: mode, displayFrame: display, scale: scale,
+                                               displayName: "Test", windows: [], includesBackground: false)
+                    ocr.onConfirm = { _, rect, _ in if let rect { results.append(rect) } }
+                    view = ocr
+                }
                 panel.present(view)
                 XCTAssertEqual(panel.frame, display)
                 XCTAssertEqual(panel.constrainFrameRect(display, to: NSScreen.main), display)
                 XCTAssertGreaterThan(panel.level.rawValue, NSWindow.Level.statusBar.rawValue)
                 XCTAssertFalse(panel.ignoresMouseEvents)
                 XCTAssertFalse(panel.isMovable)
-                var results = [CGRect]()
-                view.onConfirm = { _, rect, _ in if let rect { results.append(rect) } }
                 for inset: CGFloat in [0, 1 / scale, 12, 23, 31] {
                     let start = CGPoint(x: 305, y: display.height - inset)
+                    let count = results.count
+                    let region = view as? RegionSelectionView
+                    region?.clear()
                     try drag(view, from: start, to: CGPoint(x: 55, y: 700))
+                    if let region {
+                        XCTAssertEqual(results.count, count)
+                        region.pressReturn()
+                    }
+                    XCTAssertEqual(results.count, count + 1)
                     let area = try XCTUnwrap(results.last)
                     XCTAssertEqual(area, CGRect(x: 55, y: 700, width: 250, height: 200 - inset))
                     let source = CaptureGeometry.flipped(area, height: display.height)
@@ -71,11 +91,11 @@ final class MenuBarSelectionTests: XCTestCase {
     func testMenuBarAndDockStartDragsOutsideToolbarSafeArea() throws {
         _ = NSApplication.shared
         let safe = CGRect(x: 0, y: 75, width: 1440, height: 793)
-        for tool in [CaptureTool.scroll, .gif, .video] {
+        for (tool, format) in [(CaptureTool.scroll, RecordingFormat.mp4), (.video, .gif), (.video, .mp4), (.video, .mov)] {
             let panel = RegionPanel(displayFrame: display, screen: nil)
             defer { panel.close() }
             let view = RegionSelectionView(size: display.size, visible: safe, scale: 2,
-                                           state: CaptureProgress(tool: tool, video: .mp4))
+                                           state: CaptureProgress(tool: tool, video: format))
             panel.contentView = view
             var results = [CGRect]()
             view.onConfirm = { rect, _ in results.append(rect) }

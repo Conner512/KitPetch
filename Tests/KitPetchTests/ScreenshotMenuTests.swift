@@ -20,7 +20,7 @@ final class ScreenshotMenuTests: XCTestCase {
         let shot = ShotReference(id: nil)
         var actions: [PreviewAction] = []
         panels.preview(DesignFixture.note(), on: nil, outcome: .init(copyStatus: nil), seconds: 0,
-                       reference: shot, record: nil, drag: { NSItemProvider() }) { actions.append($0); return true }
+                       reference: shot, record: nil, drag: { nil }) { actions.append($0); return true }
         func menu() throws -> NSMenu { try XCTUnwrap(panels.screenshotMenu(for: shot.sessionID)) }
         let first = try menu()
         let item = try XCTUnwrap(first.item(withTitle: "截图对照"))
@@ -55,7 +55,7 @@ final class ScreenshotMenuTests: XCTestCase {
         defer { panels.closeAllPreviews() }
         let protected = ShotReference(id: nil, excluded: true)
         panels.preview(DesignFixture.note(), on: nil, outcome: .init(copyStatus: nil), seconds: 0,
-                       reference: protected, record: nil, drag: { NSItemProvider() }) { _ in
+                       reference: protected, record: nil, drag: { nil }) { _ in
             XCTFail("A restricted menu must not read the original.")
             return false
         }

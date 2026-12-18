@@ -75,10 +75,10 @@ final class RecordingToolbarMotionTests: XCTestCase {
     @MainActor func testFastStartDoesNotReplayOrBlockRecordingControls() throws {
         _ = NSApplication.shared
         let key = RecordingToolbarMotion.transitionKey
-        for tool in [CaptureTool.gif, .video] {
+        for format in RecordingFormat.allCases {
             for width: CGFloat in [360, 860] {
                 let bounds = NSRect(x: 0, y: 0, width: width, height: 580)
-                let state = CaptureProgress(tool: tool, video: .mp4)
+                let state = CaptureProgress(tool: .video, video: format)
                 let picker = RegionSelectionView(size: bounds.size, visible: bounds, scale: 2, state: state)
                 picker.setSelection(bounds.insetBy(dx: 40, dy: 120))
                 let bar = try XCTUnwrap(picker.recordingToolbar)

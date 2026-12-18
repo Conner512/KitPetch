@@ -8,7 +8,7 @@ final class EditingPreviewTests: XCTestCase {
                                 slot: ImagePanels.EditSlot? = nil) {
         panels.preview(DesignFixture.note(), on: nil, outcome: .init(copyStatus: pending ? nil : .recorded),
                        seconds: seconds, reference: ref, record: record, replacing: slot,
-                       drag: { NSItemProvider() }, action: { _ in false })
+                       drag: { nil }, action: { _ in false })
     }
 
     @MainActor func testDimmedCardBringsBackOnlyItsOwnEditorWithoutExportingOrRetiring() {
@@ -17,7 +17,7 @@ final class EditingPreviewTests: XCTestCase {
         panels.preview(DesignFixture.note(), on: nil, outcome: .init(copyStatus: nil),
                        seconds: 0, reference: ref, record: nil, drag: {
             XCTFail("The original may not be dragged while editing")
-            return NSItemProvider()
+            return nil
         }, action: { _ in
             XCTFail("Restoring must not reload the source or invoke a preview action")
             return false
@@ -79,7 +79,7 @@ final class EditingPreviewTests: XCTestCase {
         let original = ShotReference(id: nil)
         controller.panels.preview(image, on: nil, outcome: .init(copyStatus: nil), seconds: 0,
                                   reference: original, record: nil,
-                                  drag: { XCTFail(); return NSItemProvider() },
+                                  drag: { XCTFail(); return nil },
                                   action: { _ in XCTFail(); return false })
         XCTAssertTrue(controller.edit(image, reference: original, needsOutput: true))
         let window = try XCTUnwrap(controller.editor)

@@ -117,28 +117,28 @@ final class PaletteSelection: ObservableObject {
         case 125, 126:
             guard columns < tools.count else { return false }
             let current = highlighted.flatMap { tools.firstIndex(of: $0) } ?? 0
-            let step = code == 125 ? columns : -columns
-            highlighted = tools[(current + step + tools.count) % tools.count]
+            let rowCount = (tools.count + columns - 1) / columns
+            let nextRow = (current / columns + (code == 125 ? 1 : rowCount - 1)) % rowCount
+            highlighted = tools[min(nextRow * columns + current % columns, tools.count - 1)]
         case 123, 124:
             let next = code == 124
             let current = highlighted.flatMap { tools.firstIndex(of: $0) } ?? (next ? -1 : 0)
             highlighted = tools[(current + (next ? 1 : -1) + tools.count) % tools.count]
         default:
-            // The top-row key codes for 5 and 6 are in reverse order.
-            let row: [UInt16] = [18, 19, 20, 21, 23, 22]
-            let keypad: [UInt16] = [83, 84, 85, 86, 87, 88]
-            guard let index = row.firstIndex(of: code) ?? keypad.firstIndex(of: code) else { return false }
+            let row: [UInt16] = [18, 19, 20, 21, 23]
+            let keypad: [UInt16] = [83, 84, 85, 86, 87]
+            guard let index = row.firstIndex(of: code) ?? keypad.firstIndex(of: code),
+                  tools.indices.contains(index) else { return false }
             choose(tools[index])
         }
         return true
     }
 }
 
-/// Choose the shape before scaling. A narrow screen can still display six
-/// full-size hit targets by putting the last three commands on a second row.
+/// Use a second row before scaling down the controls on a narrow display.
 struct PaletteLayout {
     static let regularColumns = CaptureTool.allCases.count
-    static let regularSize = CGSize(width: 620, height: 98)
+    static let regularSize = CGSize(width: 530, height: 98)
     static let compactSize = CGSize(width: 354, height: 180)
     let columns: Int
     let frame: CGRect
@@ -151,7 +151,7 @@ struct PaletteLayout {
             min(1, usableWidth / size.width, usableHeight / size.height)
         }
         let compact = fit(Self.compactSize) > fit(Self.regularSize)
-        columns = compact ? Self.regularColumns / 2 : Self.regularColumns
+        columns = compact ? (Self.regularColumns + 1) / 2 : Self.regularColumns
         let size = compact ? Self.compactSize : Self.regularSize
         let width = max(1, floor(size.width * fit(size)))
         scale = width / size.width
@@ -188,10 +188,10 @@ struct CapturePaletteStrip: View {
                 .frame(width: 1, height: size.height - 36)
                 .accessibilityHidden(true)
             VStack(spacing: 6) {
-                ForEach(0..<(tools.count / columns), id: \.self) { row in
+                ForEach(0..<((tools.count + columns - 1) / columns), id: \.self) { row in
+                    let start = row * columns
                     HStack(spacing: 6) {
-                        ForEach(0..<columns, id: \.self) { column in
-                            let index = columns * row + column
+                        ForEach(start..<min(start + columns, tools.count), id: \.self) { index in
                             tile(tools[index], number: index + 1)
                         }
                     }

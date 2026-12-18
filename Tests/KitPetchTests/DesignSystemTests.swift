@@ -48,7 +48,7 @@ final class DesignSystemTests: XCTestCase {
         let controller = AppController(defaults: defaults)
         let menu = NSMenu()
         controller.menuNeedsUpdate(menu)
-        XCTAssertTrue(menu.items.contains { $0.title == "版本与更新…" })
+        XCTAssertTrue(menu.items.contains { $0.title == "检查更新…" })
         XCTAssertFalse(menu.items.contains { $0.title.contains("许可") })
         for action in [ShortcutAction.area, .window, .screen, .history, .allInOne, .screenText] {
             let item = try XCTUnwrap(menu.items.first { $0.representedObject as? String == action.rawValue })

@@ -26,7 +26,7 @@ final class PreviewStackTests: XCTestCase {
     private func insert(_ panels: ImagePanels, _ ref: ShotReference = ShotReference(id: nil),
                         record: ClipRecord? = nil, pending: Bool = false, seconds: Int = 0) -> ShotReference {
         panels.preview(DesignFixture.note(), on: nil, outcome: .init(copyStatus: pending ? nil : .recorded),
-                       seconds: seconds, reference: ref, record: record, drag: { NSItemProvider() },
+                       seconds: seconds, reference: ref, record: record, drag: { nil },
                        action: { _ in false })
         return ref
     }

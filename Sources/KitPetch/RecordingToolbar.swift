@@ -123,8 +123,8 @@ final class RecordingToolbarContent: NSView {
 final class RecordingToolbar: NSView {
     private let progress: CaptureProgress
     private let compact: Bool
-    private let format = NSSegmentedControl(labels: ["MP4", "MOV"], trackingMode: .selectOne, target: nil, action: nil)
-    private let formatLabel = NSTextField(labelWithString: "GIF")
+    private let format = NSSegmentedControl(labels: RecordingFormat.allCases.map(\.title),
+                                            trackingMode: .selectOne, target: nil, action: nil)
     private let status = NSTextField(labelWithString: "")
     private let timer = NSTextField(labelWithString: "")
     private let indicator = NSImageView()
@@ -151,7 +151,7 @@ final class RecordingToolbar: NSView {
 
         addSubview(content)
         let second = content.second
-        let limit = NSTextField(labelWithString: "最长 " + CaptureProgress.clock(state.format.durationLimit))
+        let limit = NSTextField(labelWithString: "")
         mute.image = NSImage(systemSymbolName: "mic.slash", accessibilityDescription: "不录音")
         mute.contentTintColor = .secondaryLabelColor
         mute.toolTip = "不录制声音"
@@ -163,14 +163,16 @@ final class RecordingToolbar: NSView {
         format.segmentStyle = .rounded
         format.target = self
         format.action = #selector(changeFormat)
-        format.setAccessibilityLabel("视频格式")
-        format.setWidth(41, forSegment: 0)
-        format.setWidth(41, forSegment: 1)
-        formats = state.$format.sink { [weak self] value in
-            self?.format.selectedSegment = value == .mov ? 1 : 0
-            self?.formatLabel.stringValue = value.title
+        format.setAccessibilityLabel("录制格式")
+        format.toolTip = "选择本次录制的格式"
+        for index in RecordingFormat.allCases.indices {
+            format.setWidth(compact ? 36 : 40, forSegment: index)
         }
-        formatLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        formats = state.$format.sink { [weak self, weak limit] value in
+            guard let index = RecordingFormat.allCases.firstIndex(of: value) else { return }
+            self?.format.selectedSegment = index
+            limit?.stringValue = "最长 " + CaptureProgress.clock(value.durationLimit)
+        }
         grip.image = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: "拖动工具栏")
         grip.contentTintColor = .secondaryLabelColor
         grip.toolTip = "拖动工具栏"
@@ -202,6 +204,7 @@ final class RecordingToolbar: NSView {
         full.title = ""
         full.bezelStyle = .rounded
         full.controlSize = .large
+        full.widthAnchor.constraint(equalToConstant: 32).isActive = true
         start.title = "开始录制"
         start.toolTip = "录制所选区域，不录制声音"
         for button in [cancel, start] {
@@ -213,17 +216,19 @@ final class RecordingToolbar: NSView {
         first.addArrangedSubview(hint)
         first.addArrangedSubview(fields)
         first.addArrangedSubview(full)
-        first.addArrangedSubview(progress.tool == .video ? format : formatLabel)
+        first.addArrangedSubview(format)
     }
 
     @objc private func changeFormat() {
-        guard progress.tool == .video, commands == nil, progress.phase == .selecting else { return }
-        progress.format = format.selectedSegment == 1 ? .mov : .mp4
+        let index = format.selectedSegment
+        guard format.isEnabled, commands == nil, RecordingFormat.allCases.indices.contains(index) else { return }
+        progress.selectFormat(RecordingFormat.allCases[index])
     }
 
     /// Freeze the original frame before the picker is torn down, including
     /// after keyboard resizing, which intentionally keeps the inputs still.
     func transfer(to screenOrigin: CGPoint, pixels: CGSize) {
+        format.isEnabled = false
         position = frame.offsetBy(dx: screenOrigin.x, dy: screenOrigin.y)
         let output = (try? RecordingSize(points: pixels, scale: 1, format: progress.format))?.pixels ?? pixels
         dimensions.stringValue = "\(Int(output.width)) × \(Int(output.height))"

@@ -50,7 +50,7 @@ final class IslandCaptureTests: XCTestCase {
         XCTAssertEqual(shelf.captureMode, .hidden)
         app.isCapturing = false
         XCTAssertEqual(shelf.captureMode, .normal)
-        for tool in [CaptureTool.scroll, .gif, .video] {
+        for tool in [CaptureTool.scroll, .video] {
             app.isCapturing = true
             app.advancedCapture = AdvancedCapture(owner: app, tool: tool)
             XCTAssertEqual(shelf.captureMode, .hidden)

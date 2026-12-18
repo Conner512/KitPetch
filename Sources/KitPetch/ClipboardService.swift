@@ -595,7 +595,7 @@ final class ClipboardService {
 
     var canPasteConfirmedText: Bool { target?.hasConfirmedFocus == true }
 
-    /// Both OCR and multi-select defer the write until the original field,
+    /// Explicit text transformations defer the write until the original field,
     /// selection and clipboard generation are confirmed a second time.
     func pasteConfirmedText(_ text: String, valid: @escaping () -> Bool, fallback: @escaping () -> Void) {
         let original = target

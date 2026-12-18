@@ -36,8 +36,16 @@ struct ComparisonView: View {
             let headerHeight: CGFloat = compact ? 46 : 54
             let stageSize = CGSize(width: frame.size.width, height: frame.size.height - headerHeight - railHeight)
             VStack(spacing: 0) {
-                tools(stageSize)
-                    .frame(height: headerHeight)
+                Group {
+                    if split == nil, let pair = session.workspace {
+                        ComparisonTools(pair: pair, canSlide: region != nil, sideBySide: $sideBySide) {
+                            session.exportPair(pair)
+                        }
+                    } else {
+                        tools(stageSize)
+                    }
+                }
+                .frame(height: headerHeight)
                 stage
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(KP.canvas)
@@ -47,14 +55,12 @@ struct ComparisonView: View {
             .background(KP.background)
         }
         .onChange(of: session.selectedID) { _, _ in sideBySide = false; zoom = nil }
-        .onChange(of: sideBySide) { _, _ in zoom = nil }
+        .onChange(of: sideBySide) { _, _ in session.workspace?.commitText(); zoom = nil }
         .tint(KP.accent)
     }
 
     private func tools(_ size: CGSize) -> some View {
-        let paired = session.old != nil
-        let viewport = CGSize(width: paired && split == nil ? (size.width - 1) / 2 : size.width,
-                              height: size.height - (paired ? 30 : 0))
+        let viewport = CGSize(width: size.width, height: size.height - (split == nil ? 0 : 30))
         let pixels = split?.focus.size ?? dimensions(session.current)
         let fit = ComparisonProjection.fit(pixels, viewport, density)
         return ZStack {
@@ -69,14 +75,15 @@ struct ComparisonView: View {
                     Label("重叠区域", systemImage: "rectangle.on.rectangle")
                     Text(verbatim: "\(Int(split.overlap.width)) × \(Int(split.overlap.height)) px")
                         .foregroundStyle(KP.muted)
-                } else if paired {
-                    Label(region == nil ? "未能可靠对齐，已并排显示" : "并排查看", systemImage: "rectangle.split.2x1")
                 } else {
                     Label("当前截图", systemImage: "photo")
                     Text(verbatim: "\(session.current.width) × \(session.current.height) px").foregroundStyle(KP.muted)
                 }
                 Spacer(minLength: 10)
-                zoomControls(fit: fit)
+                if split != nil {
+                    Button("标注与导出") { sideBySide = true }.help("进入并排视图标注和导出")
+                }
+                ComparisonZoomControls(zoom: $zoom, fit: fit)
             }
             .font(.system(size: 13, weight: .medium)).monospacedDigit()
             if region != nil && !session.selecting && session.selectionError == nil {
@@ -92,43 +99,19 @@ struct ComparisonView: View {
         .lineLimit(1)
     }
 
-    private func zoomControls(fit: CGFloat) -> some View {
-        let levels: [CGFloat] = [0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8]
-        let level = zoom ?? fit
-        return HStack(spacing: 2) {
-            Button { zoom = levels.last { $0 < level - 0.001 } } label: {
-                Image(systemName: "minus").frame(width: 28, height: 28).contentShape(Circle())
-            }.disabled(level <= 0.05).accessibilityLabel("缩小").help("缩小").keyboardShortcut("-")
-            Menu {
-                Button("适合窗口") { zoom = nil }.keyboardShortcut("0")
-                Button("实际像素") { zoom = 1 }.keyboardShortcut("1")
-                Divider()
-                ForEach(levels, id: \.self) { amount in
-                    Button("\(Int(amount * 100))%") { zoom = amount }
-                }
-            } label: {
-                Text(zoom == nil ? "适合窗口" : "\(Int((level * 100).rounded()))%").monospacedDigit()
-            }
-            .menuStyle(.borderlessButton).frame(width: 86)
-            .accessibilityLabel("缩放比例").help("双指捏合缩放，双击切换实际像素与适合窗口")
-            Button { zoom = levels.first { $0 > level + 0.001 } } label: {
-                Image(systemName: "plus").frame(width: 28, height: 28).contentShape(Circle())
-            }.disabled(level >= 8).accessibilityLabel("放大").help("放大").keyboardShortcut("=")
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 3).padding(.vertical, 2)
-        .background(KPGlass(radius: 16))
-    }
-
     private var stage: some View {
         VStack(spacing: 0) {
-            if let old = session.old {
+            if split == nil, let pair = session.workspace {
+                let chosen = session.candidates.first { $0.id == session.selectedID }
+                ComparisonPairStage(pair: pair, historyDate: chosen.map { Self.timestamp.string(from: $0.date) } ?? "",
+                                    currentDate: Self.timestamp.string(from: session.date), density: density)
+            } else if let old = session.old, let split {
                 HStack(spacing: 5) {
                     if let chosen = session.candidates.first(where: { $0.id == session.selectedID }) {
                         caption("历史", date: chosen.date, image: old)
                     }
                     Spacer(minLength: 0)
-                    if let split, split.focus != split.overlap, zoom == nil {
+                    if split.focus != split.overlap, zoom == nil {
                         Text("斜纹处无对应区域").font(.system(size: 11))
                             .foregroundStyle(KP.muted).lineLimit(1)
                         Spacer(minLength: 0)
@@ -136,16 +119,9 @@ struct ComparisonView: View {
                     caption("当前", date: session.date, image: session.current)
                 }
                 .padding(.horizontal, 18).padding(.top, 8).frame(height: 30)
-                if let split {
-                    ComparisonCanvas(image: session.current, previous: old, region: split, density: density, zoom: $zoom)
-                        .help("拖动分隔线对照，双击分隔线可居中。斜纹表示无对应区域。")
-                } else {
-                    HStack(spacing: 0) {
-                        ComparisonCanvas(image: old, density: density, zoom: $zoom)
-                        Divider()
-                        ComparisonCanvas(image: session.current, density: density, zoom: $zoom)
-                    }
-                }
+                ComparisonCanvas(image: session.current, previous: old, region: split, density: density, zoom: $zoom,
+                                 pair: session.workspace)
+                    .help("拖动分隔线对照，双击分隔线可居中。斜纹表示无对应区域。")
             } else {
                 ComparisonCanvas(image: session.current, density: density, zoom: $zoom)
             }

@@ -216,4 +216,108 @@ final class RecordingClipboardTests: XCTestCase {
         XCTAssertTrue(files.fileExists(atPath: source.url.path))
         XCTAssertTrue(notices.last?.contains("已移除") == true)
     }
+
+    @MainActor func testRecordingPreviewProvidesRealMOVFileToDropReceiver() async throws {
+        _ = NSApplication.shared
+        try XCTSkipUnless(NSScreen.screens.isEmpty, "避免预览出现在用户桌面。")
+        let owner = try controller()
+        let draft = owner.presentRecording(try await recording(.mov).1, on: nil, elapsed: 2, excluded: true)
+        await draft.waitForPreparation()
+        let id = draft.reference.sessionID
+        let raw = try XCTUnwrap(owner.panels.beginAttachment(for: id))
+        owner.panels.endAttachment(for: id)
+        draft.commit(0.5...1.5)
+        XCTAssertNil(owner.panels.beginAttachment(for: id))
+        await draft.waitForPreparation()
+        let attachment = try XCTUnwrap(owner.panels.beginAttachment(for: id))
+        XCTAssertNotEqual(attachment.url, raw.url)
+        owner.panels.closePreview(matching: draft.reference)
+        owner.panels.endAttachment(for: id)
+        let clip = try await RecordingClip.load(url: attachment.url, format: .mov)
+        XCTAssertEqual(clip.duration, 1, accuracy: 0.01)
+        XCTAssertEqual(board.changeCount, 0)
+        XCTAssertTrue(owner.store.records.isEmpty)
+        withExtendedLifetime(attachment) {}
+    }
+
+    @MainActor func testMOVDragReusesCurrentExportAndOutlivesPreviewAndHistory() async throws {
+        let owner = try controller()
+        XCTAssertTrue(owner.clipboard.write(.text("Keep this text")))
+        let count = board.changeCount
+        let (clip, scratch) = try await recording(.mov)
+        let draft = RecordingDraft(owner: owner, source: scratch, elapsed: 2)
+        draft.prepare()
+        await draft.waitForPreparation()
+        let original = try XCTUnwrap(draft.dragAttachment())
+        XCTAssertEqual(original.url, scratch.url)
+        XCTAssertEqual(original.pasteboardItem().string(forType: .fileURL), scratch.url.absoluteString)
+
+        let edit = RecordingFrameEdit(sourceSize: clip.size, crop: CGRect(x: 16, y: 0, width: 64, height: 64),
+                                      outputSize: CGSize(width: 32, height: 32))
+        draft.commit(0...0.5)
+        draft.commit(0.5...1.75, frameEdit: edit)
+        XCTAssertNil(draft.dragAttachment(), "Never drag a previous revision while rendering")
+        await draft.waitForPreparation()
+        let attachment = try XCTUnwrap(draft.dragAttachment())
+        let url = attachment.url
+        XCTAssertEqual(draft.dragAttachment()?.url, url)
+        XCTAssertNotEqual(url, scratch.url)
+        XCTAssertEqual(url.pathExtension, "mov")
+        let item = try XCTUnwrap(owner.store.records.first)
+        let stored = try XCTUnwrap(owner.store.managedRecordingURL(for: item))
+        XCTAssertEqual(try Data(contentsOf: url), try Data(contentsOf: stored))
+        XCTAssertTrue(owner.store.clear())
+        XCTAssertFalse(files.fileExists(atPath: stored.path))
+        draft.retire()
+        XCTAssertNil(draft.dragAttachment())
+        let processed = try await RecordingClip.load(url: attachment.url, format: .mov)
+        XCTAssertEqual(processed.size, edit.outputSize)
+        XCTAssertEqual(processed.duration, 1.25, accuracy: 0.01)
+        XCTAssertEqual(board.changeCount, count)
+        XCTAssertEqual(board.text, "Keep this text")
+        withExtendedLifetime(attachment) {}
+    }
+
+    @MainActor func testPrivatePausedAndDisabledMOVDragsNeverCopyOrCreateHistory() async throws {
+        for (history, paused, excluded) in [(true, false, true), (true, true, false), (false, false, false)] {
+            let owner = try controller(history: history, paused: paused)
+            let count = board.changeCount
+            var scratch: RecordingScratch? = try await recording(.mov).1
+            let draft = RecordingDraft(owner: owner, source: try XCTUnwrap(scratch), elapsed: 2, excluded: excluded)
+            draft.prepare()
+            await draft.waitForPreparation()
+            let raw = try XCTUnwrap(draft.dragAttachment())
+            XCTAssertEqual(raw.url, scratch?.url)
+            scratch = nil
+            draft.commit(1...1.75)
+            XCTAssertNil(draft.dragAttachment())
+            await draft.waitForPreparation()
+            let edited = try XCTUnwrap(draft.dragAttachment())
+            XCTAssertNotEqual(edited.url, raw.url)
+            draft.retire()
+            let clip = try await RecordingClip.load(url: edited.url, format: .mov)
+            XCTAssertEqual(clip.duration, 0.75, accuracy: 0.01)
+            XCTAssertTrue(files.isReadableFile(atPath: raw.url.path))
+            XCTAssertTrue(owner.store.records.isEmpty)
+            XCTAssertEqual(board.changeCount, count)
+            XCTAssertEqual(owner.pendingRecordingUpdates, 0)
+            withExtendedLifetime((raw, edited)) {}
+        }
+    }
+
+    @MainActor func testFailedMOVRenderCannotDragAnOldFrame() async throws {
+        let owner = try controller()
+        let (clip, scratch) = try await recording(.mov)
+        let draft = RecordingDraft(owner: owner, source: scratch, elapsed: 2, excluded: true)
+        draft.prepare()
+        await draft.waitForPreparation()
+        XCTAssertEqual(draft.dragAttachment()?.url, scratch.url)
+        draft.recordingClipboard.update(clip: clip, range: 0...0,
+            frameEdit: RecordingFrameEdit(sourceSize: clip.size), source: scratch)
+        await draft.waitForPreparation()
+        XCTAssertNil(draft.dragAttachment())
+        XCTAssertTrue(owner.store.records.isEmpty)
+        XCTAssertEqual(board.changeCount, 0)
+        draft.retire()
+    }
 }

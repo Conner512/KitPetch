@@ -48,7 +48,7 @@ extension AppController {
         panels.previewOnLeft = prefs.previewOnLeft
         panels.preview(draft.placeholder, on: screen, outcome: CaptureOutcome(copyStatus: nil),
                        seconds: prefs.previewSeconds, reference: draft.reference,
-                       record: nil, recording: draft, drag: { NSItemProvider() }) { [weak draft] action in
+                       record: nil, recording: draft, drag: { [weak draft] in draft?.dragAttachment() }) { [weak draft] action in
             switch action {
             case .edit: draft?.edit()
             case .save: draft?.chooseDestination()
@@ -89,7 +89,7 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
     }
 
     init(owner: AppController, source: RecordingScratch, elapsed: Int, excluded: Bool = false) {
-        recordingClipboard = RecordingClipboard(owner: owner, excluded: excluded)
+        recordingClipboard = RecordingClipboard(owner: owner, excluded: excluded, preparesDrag: true)
         self.owner = owner
         self.source = source
         info = RecordingInfo(format: source.format, duration: TimeInterval(elapsed), phase: .preparing)
@@ -134,6 +134,19 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
     func copyFile() {
         guard !busy, info.phase == .ready, editor == nil, source != nil else { return }
         recordingClipboard.copy()
+    }
+
+    func dragAttachment() -> PreviewAttachment? {
+        guard source != nil, !busy, editor == nil else { return nil }
+        guard info.phase == .ready, !recordingClipboard.isUpdating else {
+            if info.phase != .originalOnly { owner?.toast("正在准备录制文件，请稍后再拖出。") }
+            return nil
+        }
+        guard let file = recordingClipboard.dragSource, let attachment = PreviewAttachment(recording: file) else {
+            owner?.toast("无法拖出当前录制，请尝试另存为。", warning: true)
+            return nil
+        }
+        return attachment
     }
 
     private static func image(_ pixels: CGImage) -> NSImage {

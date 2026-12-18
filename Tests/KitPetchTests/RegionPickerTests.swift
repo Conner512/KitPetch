@@ -79,9 +79,9 @@ final class RegionPickerTests: XCTestCase {
         let bounds = CGRect(x: 0, y: 0, width: 740, height: 400)
         for scale: CGFloat in [1, 2] {
             for rect in [bounds, bounds.insetBy(dx: 44 + 1 / scale, dy: 60)] {
-                func draw(_ tool: CaptureTool) throws -> Data {
+                func draw(_ tool: CaptureTool, _ format: RecordingFormat = .mp4) throws -> Data {
                     let view = RegionSelectionView(size: bounds.size, visible: bounds, scale: scale,
-                                                   state: CaptureProgress(tool: tool, video: .mp4))
+                                                   state: CaptureProgress(tool: tool, video: format))
                     view.setSelection(rect)
                     var submitted: CGRect?
                     view.onConfirm = { area, _ in submitted = area }
@@ -99,7 +99,7 @@ final class RegionPickerTests: XCTestCase {
                     return try XCTUnwrap(cg.makeImage()?.dataProvider?.data) as Data
                 }
                 let reference = try draw(.scroll)
-                XCTAssertEqual(try draw(.gif), reference)
+                XCTAssertEqual(try draw(.video, .gif), reference)
                 XCTAssertEqual(try draw(.video), reference)
             }
         }
@@ -111,10 +111,10 @@ final class RegionPickerTests: XCTestCase {
             if let button = view as? NSButton { return [button] }
             return view.subviews.flatMap { buttons(in: $0) }
         }
-        for tool in [CaptureTool.scroll, .gif, .video] {
+        for (tool, format) in [(CaptureTool.scroll, RecordingFormat.mp4), (.video, .gif), (.video, .mp4), (.video, .mov)] {
             for width in [360, 480, 560, 690, 860] {
                 let bounds = CGRect(x: 0, y: 0, width: width, height: 540)
-                let state = CaptureProgress(tool: tool, video: .mp4)
+                let state = CaptureProgress(tool: tool, video: format)
                 let view = RegionSelectionView(size: bounds.size, visible: bounds, scale: 2, state: state)
                 let bar = view.bar
                 XCTAssertTrue(bar.superview === view)
@@ -158,11 +158,11 @@ final class RegionPickerTests: XCTestCase {
     @MainActor func testRecordingToolbarTransfersWithoutMovingAndTogglesInPlace() throws {
         _ = NSApplication.shared
         func children(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap(children) }
-        for tool in [CaptureTool.gif, .video] {
+        for output in RecordingFormat.allCases {
             for width: CGFloat in [360, 480, 642, 690, 860] {
                 let bounds = CGRect(x: 0, y: 0, width: width, height: 540)
                 let visible = CGRect(x: 0, y: 0, width: width, height: bounds.height - 24)
-                let state = CaptureProgress(tool: tool, video: .mp4)
+                let state = CaptureProgress(tool: .video, video: .mov)
                 let view = RegionSelectionView(size: bounds.size, visible: visible, scale: 2, state: state)
                 let toolbar = try XCTUnwrap(view.recordingToolbar)
                 let root = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
@@ -172,18 +172,24 @@ final class RegionPickerTests: XCTestCase {
                 view.setSelection(CGRect(x: 20, y: 30, width: 272.5, height: 310.5))
                 view.layoutSubtreeIfNeeded()
                 let segments = children(toolbar).compactMap { $0 as? NSSegmentedControl }
-                if tool == .video {
-                    let format = try XCTUnwrap(segments.first)
-                    format.selectedSegment = 1
-                    _ = format.sendAction(format.action, to: format.target)
-                    XCTAssertEqual(state.format, .mov)
-                } else {
-                    XCTAssertTrue(segments.isEmpty)
-                    XCTAssertEqual(state.format, .gif)
-                }
+                XCTAssertEqual(segments.count, 1)
+                let format = try XCTUnwrap(segments.first)
+                XCTAssertEqual((0..<format.segmentCount).map { format.label(forSegment: $0) }, ["GIF", "MP4", "MOV"])
+                XCTAssertEqual(format.label(forSegment: format.selectedSegment), "MOV")
+                format.selectedSegment = try XCTUnwrap(RecordingFormat.allCases.firstIndex(of: output))
+                _ = format.sendAction(format.action, to: format.target)
+                XCTAssertEqual(state.format, output)
+                view.layoutSubtreeIfNeeded()
+                checkRows(toolbar)
+                let texts = children(toolbar).compactMap { ($0 as? NSTextField)?.stringValue }
+                XCTAssertTrue(texts.contains(output == .gif ? "最长 00:30" : "最长 10:00"))
                 let position = toolbar.frame.offsetBy(dx: -1920, dy: 300)
                 toolbar.transfer(to: CGPoint(x: -1920, y: 300), pixels: CGSize(width: 545, height: 621))
                 XCTAssertEqual(position, toolbar.position)
+                XCTAssertFalse(format.isEnabled)
+                format.selectedSegment = output == .gif ? 1 : 0
+                _ = format.sendAction(format.action, to: format.target)
+                XCTAssertEqual(state.format, output)
                 root.contentView = nil
                 var toggles = 0, stops = 0
                 state.phase = .starting
@@ -249,8 +255,8 @@ final class RegionPickerTests: XCTestCase {
         let display = CGRect(x: -1440, y: -110, width: 1440, height: 900)
         let local = CGRect(origin: .zero, size: display.size)
         let usable = display.insetBy(dx: 90, dy: 80)
-        for tool in [CaptureTool.gif, .video] {
-            let state = CaptureProgress(tool: tool, video: .mp4)
+        for format in RecordingFormat.allCases {
+            let state = CaptureProgress(tool: .video, video: format)
             let picker = RegionSelectionView(size: local.size, visible: local, scale: 2, state: state)
             picker.setSelection(CGRect(x: 0, y: 106, width: 500, height: 540))
             let bar = try XCTUnwrap(picker.recordingToolbar)
@@ -284,6 +290,7 @@ final class RegionPickerTests: XCTestCase {
     }
 
     @MainActor func testRegionProof() throws {
+        try renderPicker(tool: .area, name: "AreaSelection")
         try renderPicker(tool: .scroll, name: "RegionPicker")
         try renderPicker(tool: .video, name: "RecordingSelection")
     }
@@ -340,7 +347,7 @@ final class RegionPickerTests: XCTestCase {
         NSGraphicsContext.current = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: proof))
         NSGradient(starting: .systemIndigo, ending: .systemTeal)?.draw(in: canvas, angle: -30)
         for (i, phase) in [CapturePhase.selecting, .running, .paused, .running].enumerated() {
-            let state = CaptureProgress(tool: i > 1 ? .gif : .video, video: .mov)
+            let state = CaptureProgress(tool: .video, video: i > 1 ? .gif : .mov)
             let window = NSWindow(contentRect: canvas, styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             defer { window.close() }

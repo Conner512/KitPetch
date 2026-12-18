@@ -5,21 +5,23 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.6.4</title>
-      <sparkle:version>44</sparkle:version>
-      <sparkle:shortVersionString>0.6.4</sparkle:shortVersionString>
+      <title>KitPetch 0.7.0</title>
+      <sparkle:version>45</sparkle:version>
+      <sparkle:shortVersionString>0.7.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[截图对照与隐私判断
+      <description sparkle:format="plain-text"><![CDATA[截图对照、二维码与录制
 
-• 浮窗底部第二项恢复分屏图标，右键仍可选择「截图对照」。
-• 窗口截图按选中的窗口判断，减少其他前台应用造成的误拦。
-• 区域、全屏和滚动截图与排除应用重叠时，在本机复核遮挡情况。画面有差异或无法确认时继续保护。
-• 点按锁形图标可查看相关应用和本次无法对照的原因。
+• 区域截图和录制会预选上次确认的范围，可移动、缩放或重新框选。截图需按回车或点击确认。
+• 从「屏幕录制」统一选择 GIF、MP4 或 MOV。截图和录制均可从浮窗拖出文件。
+• 并排对照支持联动缩放和移动，可在两侧标注、遮挡并导出完整 PNG。
+• 截图含二维码时，点浮窗图标放大，直接点码查看或复制内容。
+• 剪贴板支持单次「去换行粘贴」，保留原记录。
+• 菜单栏可直接检查更新，设置中可按间隔、每天或每周指定时间检查。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.6.4/KitPetch-0.6.4.dmg" type="application/octet-stream" length="6654270" sparkle:edSignature="+UZlrCIjUhXeURBY5W1zD9mnE6HFqm6+8VIJTOvr/KJ7FTgf4tpOr34bmUC7dHDtFKPibodANU2mGs9QigZ/Dg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.0/KitPetch-0.7.0.dmg" type="application/octet-stream" length="6887418" sparkle:edSignature="Iv0+y/NWQ7Zk3zN7YnngUo6Pg7cDhOc1W0V+WmL0xZItrQf+zUXE/RyQJJBIgl4gTS6y2jfI/+JWUi366ocUDg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: rj5aKKugqZY9/kLiXnsbNSNAWhhJCgqP+pMfroXjeoqbCjpJF/Pfrj+489Va8zETzHtWKrWKl3wPQjmYA7VnBQ==
-length: 1529
+edSignature: WXU5SOlOLb6kDaiWvISLPasup6c5mCZBVj3yzkDBzeyI1gptxyX8gvk1yQ3mtLp1rZwP0mAgs4WVp5daZHydBQ==
+length: 1732
 -->

@@ -133,6 +133,20 @@ final class ComparisonViewTests: XCTestCase {
         model.alignment = nil
         window.appearance = NSAppearance(named: .darkAqua)
         try await render("ComparisonSideBySide")
+        let pair = try XCTUnwrap(model.workspace)
+        pair.choose(.rectangle)
+        pair.canvas(.history).document.put(EditorMark(kind: .rect, a: CGPoint(x: 56, y: 420),
+                                                    b: CGPoint(x: 508, y: 610), ink: .red, weight: 7))
+        pair.canvas(.current).document.put(EditorMark(kind: .ellipse, a: CGPoint(x: 49, y: 420),
+                                                    b: CGPoint(x: 181, y: 531), ink: .green, weight: 7))
+        pair.canvas(.current).document.put(EditorMark(kind: .solid, a: CGPoint(x: 376, y: 174),
+                                                    b: CGPoint(x: 546, y: 222), ink: .black, weight: 1))
+        pair.clearSelection()
+        window.appearance = NSAppearance(named: .aqua)
+        try await render("ComparisonAnnotated")
+        pair.setLinked(false)
+        window.setContentSize(CGSize(width: 740, height: 460))
+        try await render("ComparisonUnlinked")
         XCTAssertEqual(model.selectedID, candidates[0].id)
     }
 }

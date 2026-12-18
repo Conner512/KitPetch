@@ -41,8 +41,8 @@ final class RecordingMotionProofTests: XCTestCase {
         return image
     }
 
-    @MainActor private func layers(for tool: CaptureTool, in canvas: CGRect) throws -> Layers {
-        let state = CaptureProgress(tool: tool, video: .mp4)
+    @MainActor private func layers(for format: RecordingFormat, in canvas: CGRect) throws -> Layers {
+        let state = CaptureProgress(tool: .video, video: format)
         let picker = RegionSelectionView(size: canvas.size, visible: canvas, scale: 2, state: state)
         let window = NSWindow(contentRect: canvas, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -77,7 +77,7 @@ final class RecordingMotionProofTests: XCTestCase {
         // compositor to show either window or waiting for a refresh tick.
         outgoing.alphaValue = 1
         toolbar.content.alphaValue = 1
-        return try Layers(title: tool == .video ? "屏幕录制" : "GIF 录制",
+        return try Layers(title: format.title + " 录制",
                           glass: snapshot(glass, background: true),
                           outgoing: snapshot(outgoing), incoming: snapshot(toolbar.content))
     }
@@ -85,7 +85,7 @@ final class RecordingMotionProofTests: XCTestCase {
     @MainActor func testRecordingStartMotionProof() throws {
         _ = NSApplication.shared
         let canvas = CGRect(x: 0, y: 0, width: 730, height: 330)
-        let bars = try [CaptureTool.video, .gif].map { try layers(for: $0, in: canvas) }
+        let bars = try [RecordingFormat.mp4, .gif].map { try layers(for: $0, in: canvas) }
         let motion = RecordingToolbarMotion(reduceMotion: false)
         func frame(at fraction: Double) throws -> Data {
             let sample = motion.sample(at: fraction)

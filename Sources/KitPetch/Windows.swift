@@ -182,19 +182,38 @@ extension AppController {
             toast(invalid, warning: true)
             return false
         }
+        return sendHistoryText(text, copied: "已合并复制，请按 ⌘V 粘贴", invalid: invalid) { draft.isValid(in: $0) }
+    }
+
+    private func pasteSingleLine(_ item: ClipRecord) {
+        guard item.isText, store.isCurrentAndAccessible(item), case let .text(raw)? = store.content(item.id) else { return }
+        // CRLF forms one Swift Character. Filter scalars to preserve all
+        // other whitespace, Unicode separators and literal escape sequences.
+        let line = String(raw.unicodeScalars.filter { $0 != "\r" && $0 != "\n" })
+        guard !line.isEmpty else {
+            toast("去换行后没有可粘贴的文字。", warning: true)
+            return
+        }
+        _ = sendHistoryText(line, copied: "已去换行复制，请按 ⌘V 粘贴", invalid: "文本已变更或不可用，请重新选择。") {
+            $0.isCurrentAndAccessible(item)
+        }
+    }
+
+    private func sendHistoryText(_ text: String, copied: String, invalid: String,
+                                 isValid: @escaping (HistoryStore) -> Bool) -> Bool {
         guard prefs.pasteDestination == .activeApp, historyTarget != nil, clipboard.canPasteConfirmedText else {
             guard clipboard.write(.text(text)) else { return false }
             closeHistory()
-            toast("已合并复制，请按 ⌘V 粘贴")
+            toast(copied)
             return true
         }
         closeHistory()
         clipboard.pasteConfirmedText(text, valid: { [weak self] in
             guard let self else { return false }
-            return self.prefs.pasteDestination == .activeApp && draft.isValid(in: self.store)
+            return self.prefs.pasteDestination == .activeApp && isValid(self.store)
         }) { [weak self] in
             guard let self else { return }
-            self.toast(draft.isValid(in: self.store) ? "未能安全粘贴，请返回原输入框重新选择。" : invalid,
+            self.toast(isValid(self.store) ? "未能安全粘贴，请返回原输入框重新选择。" : invalid,
                        warning: true)
         }
         return true
@@ -207,6 +226,9 @@ extension AppController {
             if (action == .resume) != prefs.recording { toggleHistory() }
             return
         case .close: closeHistory(); return
+        case .pasteSingleLine:
+            if let id, let item = store.record(id) { pasteSingleLine(item) }
+            return
         case .delete:
             guard let id, let item = store.record(id) else { return }
             if id == editorRecord && editorDirty && !confirmDiscard() { return }

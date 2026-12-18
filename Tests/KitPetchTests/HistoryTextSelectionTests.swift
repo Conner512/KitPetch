@@ -69,6 +69,82 @@ final class HistoryTextSelectionTests: XCTestCase {
         Array(try ["C", middle, "A"].map { try add(.text($0), to: db) }.reversed())
     }
 
+    func testSingleLinePasteOnlyRemovesCRAndLFForThisDelivery() async throws {
+        _ = NSApplication.shared
+        let app = try makeController()
+        let raw = " https://ex\r\nample.org/\npa\rth\r\n\n  \t\\n\\r👋\u{2028}\u{2029} "
+        let line = " https://example.org/path  \t\\n\\r👋\u{2028}\u{2029} "
+        let item = try add(.text(raw), to: app.store)
+        let input = NSTextView(frame: NSRect(x: 0, y: 0, width: 460, height: 120))
+        input.string = "前后"
+        input.setSelectedRange(NSRange(location: 1, length: 0))
+        let pasted = expectation(description: "One explicit paste at insertion point")
+        target.onPaste = { [board] in
+            if let text = board.text { input.insertText(text, replacementRange: input.selectedRange()) }
+            pasted.fulfill()
+        }
+        app.perform(.pasteSingleLine, id: item.id)
+        XCTAssertEqual(board.changeCount, 0)
+        await fulfillment(of: [pasted], timeout: 2)
+        XCTAssertEqual(input.string, "前" + line + "后")
+        XCTAssertEqual(board.text, line)
+        XCTAssertEqual(target.deliveries, 1)
+        app.clipboard.poll()
+        XCTAssertEqual(app.store.records, [item])
+        XCTAssertEqual(app.store.content(item.id), .text(raw))
+        app.prefs.pasteDestination = .clipboard
+        for action in [HistoryAction.paste, .plainText, .copy] {
+            app.perform(action, id: item.id)
+            XCTAssertEqual(board.text, raw)
+        }
+        XCTAssertEqual(HistoryAction.primary(for: item), .paste)
+    }
+
+    func testSingleLineRejectsEmptyResultAndNonTextWithoutWriting() throws {
+        let app = try makeController()
+        let breaks = try add(.text("\r\n\n\r"), to: app.store)
+        let image = try add(.image(try XCTUnwrap(DesignFixture.note().outputPNG())), to: app.store)
+        let file = try add(.files([FileManager.default.temporaryDirectory]), to: app.store)
+        let saved = app.store.records
+        for item in [breaks, image, file] { app.perform(.pasteSingleLine, id: item.id) }
+        XCTAssertEqual(board.changeCount, 0)
+        XCTAssertEqual(target.restores, 0)
+        XCTAssertEqual(app.store.records, saved)
+        XCTAssertEqual(app.historyTarget, target.name)
+    }
+
+    func testSingleLineCopyPreferenceAndUnconfirmedFocusNeverPostKeys() throws {
+        let app = try makeController()
+        let item = try add(.text(" \n\t\r "), to: app.store)
+        target.hasConfirmedFocus = false
+        app.perform(.pasteSingleLine, id: item.id)
+        XCTAssertEqual(board.text, " \t ")
+        target.hasConfirmedFocus = true
+        app.historyTarget = app.clipboard.rememberTarget()
+        app.prefs.pasteDestination = .clipboard
+        let other = try add(.text("文\r\n本"), to: app.store)
+        let template = try XCTUnwrap(app.store.saveTemplate(other.id, name: "测试"))
+        app.perform(.pasteSingleLine, id: template)
+        XCTAssertEqual(board.text, "文本")
+        XCTAssertEqual(app.store.content(template), .text("文\r\n本"))
+        XCTAssertEqual(target.restores, 0)
+    }
+
+    func testSingleLineRechecksTheSourceRevisionBeforeWriting() async throws {
+        let app = try makeController()
+        let item = try add(.text("foo\nbar"), to: app.store)
+        let rejected = expectation(description: "Stale source")
+        app.onToast = { message in
+            XCTAssertTrue(message.contains("重新选择"))
+            rejected.fulfill()
+        }
+        app.perform(.pasteSingleLine, id: item.id)
+        app.store.delete(item.id)
+        await fulfillment(of: [rejected], timeout: 2)
+        XCTAssertEqual(board.changeCount, 0)
+        XCTAssertEqual(target.deliveries, 0)
+    }
+
     func testTapOrderAcrossSearchRemovalAndCancel() throws {
         let app = try makeController()
         let db = app.store

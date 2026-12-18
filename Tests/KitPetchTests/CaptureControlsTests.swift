@@ -76,6 +76,8 @@ final class CaptureControlsTests: XCTestCase {
         let menu = NSMenu()
         controller.menuNeedsUpdate(menu)
         XCTAssertEqual(menu.items.first?.title, "设置…")
+        XCTAssertNil(menu.item(withTitle: "GIF 录制"))
+        XCTAssertEqual(menu.items.filter { $0.title == "屏幕录制" }.count, 1)
         let palette = try XCTUnwrap(menu.item(withTitle: "截图工具栏"))
         XCTAssertEqual(menu.items.filter { CaptureTool.allCases.map(\.title).contains($0.title) }.map(\.title),
                        CaptureTool.allCases.map(\.title))
@@ -93,6 +95,33 @@ final class CaptureControlsTests: XCTestCase {
         controller.advancedCapture?.requestEnd()
         XCTAssertNil(controller.advancedCapture)
         XCTAssertFalse(controller.isCapturing)
+    }
+
+    @MainActor func testRecordingMenuRejectsAnOutdatedActionOrSession() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var prefs = Preferences()
+        prefs.completeOnboarding(history: false)
+        prefs.save(defaults)
+        let controller = AppController(defaults: defaults)
+        let menu = NSMenu()
+        let session = AdvancedCapture(owner: controller, tool: .video)
+        controller.advancedCapture = session
+        controller.menuNeedsUpdate(menu)
+        let item = try XCTUnwrap(menu.items.first)
+        // Simulate a menu held open across a phase change without starting a real stream.
+        item.title = "取消启动录制"
+        menu.performActionForItem(at: 0)
+        XCTAssertTrue(controller.advancedCapture === session)
+        item.title = session.menuTitle
+        controller.advancedCapture = AdvancedCapture(owner: controller, tool: .video)
+        menu.performActionForItem(at: 0)
+        XCTAssertNotNil(controller.advancedCapture)
+        controller.menuNeedsUpdate(menu)
+        menu.performActionForItem(at: 0)
+        XCTAssertNil(controller.advancedCapture)
     }
 
     @MainActor func testScrollRecoveryRequiresExplicitChoiceAndIgnoresRepeatedClicks() {
@@ -117,12 +146,35 @@ final class CaptureControlsTests: XCTestCase {
         XCTAssertEqual(events, [.retry, .manual])
     }
 
+    @MainActor func testRecordingFormatIsLocalToSelectionAndLockedFromStart() {
+        for initial in [RecordingFormat.mp4, .mov] {
+            var preferences = Preferences()
+            preferences.videoFormat = initial
+            let state = CaptureProgress(tool: .video, video: preferences.videoFormat)
+            XCTAssertEqual(state.format, initial)
+            for selected in RecordingFormat.allCases {
+                state.selectFormat(selected)
+                XCTAssertEqual(state.format, selected)
+            }
+            state.selectFormat(.gif)
+            for phase in [CapturePhase.starting, .running, .paused, .saving] {
+                state.phase = phase
+                state.selectFormat(.mp4)
+                XCTAssertEqual(state.format, .gif)
+            }
+            XCTAssertEqual(CaptureProgress(tool: .video, video: preferences.videoFormat).format, initial)
+        }
+        let scroll = CaptureProgress(tool: .scroll, video: .mov)
+        scroll.selectFormat(.gif)
+        XCTAssertEqual(scroll.format, .mov)
+    }
+
     @MainActor func testControlStates() throws {
         XCTAssertEqual(CaptureProgress.clock(30), "00:30")
         XCTAssertEqual(CaptureProgress.clock(600), "10:00")
         let scroll = CaptureProgress(tool: .scroll, video: .mp4)
         let auto = CaptureProgress(tool: .scroll, video: .mp4)
-        let gif = CaptureProgress(tool: .gif, video: .mov)
+        let gif = CaptureProgress(tool: .video, video: .gif)
         let movie = CaptureProgress(tool: .video, video: .mov)
         let running = CaptureProgress(tool: .video, video: .mp4)
         XCTAssertEqual(gif.format, .gif)

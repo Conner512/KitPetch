@@ -49,6 +49,7 @@ private final class CaptureCardState: ObservableObject {
     @Published var recording: RecordingInfo?
     @Published var poster: NSImage?
     @Published var playback: RecordingPlayback?
+    @Published var showCodes: (() -> Void)?
     var togglePlayback: (() -> Void)?
     @Published var editing = false
     @Published var outcome: CaptureOutcome
@@ -68,12 +69,15 @@ final class ImagePanels {
         let record: ClipRecord?
         let state: CaptureCardState
         let thumbnail: NSImage
-        let drag: () -> NSItemProvider
+        let drag: () -> PreviewAttachment?
         let action: (PreviewAction) -> Bool
         var recording: RecordingDraft?
         var panel: FloatingImagePanel?
         var restoreEditor: ((ClipRecord?) -> Void)?
         var timer: Task<Void, Never>?
+        var qrTask: Task<Void, Never>?
+        var showingCodes = false
+        var dragging = false
         var acting = false
         var showingMenu = false
         var depth = 0
@@ -81,7 +85,7 @@ final class ImagePanels {
         var remaining: TimeInterval?
 
         init(display: CGDirectDisplayID, reference: ShotReference, record: ClipRecord?,
-             state: CaptureCardState, thumbnail: NSImage, drag: @escaping () -> NSItemProvider,
+             state: CaptureCardState, thumbnail: NSImage, drag: @escaping () -> PreviewAttachment?,
              action: @escaping (PreviewAction) -> Bool) {
             self.display = display
             self.reference = reference
@@ -97,11 +101,65 @@ final class ImagePanels {
         didSet { if previewOnLeft != oldValue { arrange() } }
     }
     private let availableScreens: () -> [NSScreen]
-    init(availableScreens: @escaping () -> [NSScreen] = { NSScreen.screens }) {
+    private let detect: (CGImage) async -> [ShotQRCode]
+    init(availableScreens: @escaping () -> [NSScreen] = { NSScreen.screens },
+         detect: @escaping (CGImage) async -> [ShotQRCode] = QRScanner.detect) {
+        self.detect = detect
         self.availableScreens = availableScreens
     }
 
     private var previews: [Preview] = []
+    private let qrPreview = QRPreviewController()
+
+    struct QRSource {
+        let image: () -> CGImage?
+        let copy: (String) -> Bool
+    }
+
+    // Bind to the exact preview instance. A committed edit may reuse both
+    // session and record identifiers while replacing every source pixel.
+    private func scan(_ image: CGImage, item: Preview, source: QRSource) {
+        let detect = self.detect
+        item.qrTask = Task(priority: .utility) { [weak self, weak item] in
+            let codes = await detect(image)
+            guard !Task.isCancelled, !codes.isEmpty, let self, let item else { return }
+            item.state.showCodes = { [weak self, weak item] in
+                guard let self, let item, !capturing, !item.acting, !item.dragging,
+                      !item.state.editing, item.depth == 0, previews.contains(where: { $0 === item }),
+                      let pixels = source.image() else { return }
+                qrPreview.close()
+                item.showingCodes = true
+                pauseTimer(item)
+                qrPreview.show(image: pixels, codes: codes, copy: source.copy) { [weak self, weak item] in
+                    guard let self, let item else { return }
+                    item.showingCodes = false
+                    if previews.contains(where: { $0 === item }) { schedule(item) }
+                }
+            }
+        }
+    }
+
+    func hasCodes(for id: UUID) async -> Bool {
+        guard let item = previews.first(where: { $0.reference.sessionID == id }) else { return false }
+        await item.qrTask?.value
+        return item.state.showCodes != nil && !item.state.editing
+    }
+
+    func beginAttachment(for id: UUID) -> PreviewAttachment? {
+        guard !capturing, let item = previews.first(where: { $0.reference.sessionID == id }),
+              item.depth == 0, !item.acting, !item.dragging, !item.state.editing,
+              item.recording?.busy != true, let attachment = item.drag() else { return nil }
+        item.dragging = true
+        pauseTimer(item)
+        return attachment
+    }
+
+    func endAttachment(for id: UUID) {
+        guard let item = previews.first(where: { $0.reference.sessionID == id }), item.dragging else { return }
+        item.dragging = false
+        schedule(item)
+    }
+
     var comparisonBlocked: ((ShotReference) -> Void)?
     var comparisonEnabled = false {
         didSet {
@@ -131,6 +189,7 @@ final class ImagePanels {
             endEditing(old.reference)
         }
         guard let item = previews.first(where: { $0.reference.pinID == reference.pinID }) else { return false }
+        if item.showingCodes { qrPreview.close() }
         item.restoreEditor = restore
         item.state.editing = true
         item.state.hovered = false
@@ -177,6 +236,7 @@ final class ImagePanels {
     func suspendForCapture() {
         guard !capturing else { return }
         capturing = true
+        qrPreview.close()
         for item in previews {
             pauseTimer(item)
             item.state.playback?.stop()
@@ -192,7 +252,7 @@ final class ImagePanels {
 
     func preview(_ image: NSImage, on screen: NSScreen?, outcome: CaptureOutcome, seconds: Int,
                  reference: ShotReference, record: ClipRecord?, recording: RecordingDraft? = nil, replacing slot: EditSlot? = nil,
-                 drag: @escaping () -> NSItemProvider, action: @escaping (PreviewAction) -> Bool) {
+                 qr: QRSource? = nil, drag: @escaping () -> PreviewAttachment?, action: @escaping (PreviewAction) -> Bool) {
         self.seconds = seconds
         let state = CaptureCardState(outcome: outcome)
         state.comparison = .entry(enabled: comparisonEnabled, excluded: reference.excluded, recording: recording != nil)
@@ -214,6 +274,9 @@ final class ImagePanels {
             previews.firstIndex { anchor.older.contains($0.reference.sessionID) } ?? previews.endIndex
         } ?? 0
         previews.insert(item, at: position)
+        if let qr, recording == nil, let pixels = StillFormat.pixels(of: image) {
+            scan(pixels, item: item, source: qr)
+        }
         arrange()
         schedule(item)
     }
@@ -369,7 +432,13 @@ final class ImagePanels {
             let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
             self?.dismissPreview(item.reference.sessionID, all: flags.contains(.option))
         }
-        let card = CaptureCard(image: item.thumbnail, state: item.state, drag: item.drag, action: run,
+        let card = CaptureCard(image: item.thumbnail, state: item.state, drag: { [weak self, weak item] in
+            guard let self, let item, previews.contains(where: { $0 === item }) else { return nil }
+            return beginAttachment(for: item.reference.sessionID)
+        }, endDrag: { [weak self, weak item] in
+            guard let self, let item, item.dragging else { return }
+            endAttachment(for: item.reference.sessionID)
+        }, action: run,
                                dismiss: closeButton, restore: { [weak self, weak item] in
             if let recording = item?.recording { recording.edit() }
             else if let item { self?.restoreEditingPreview(item.reference.sessionID) }
@@ -444,7 +513,8 @@ final class ImagePanels {
 
     private func schedule(_ item: Preview) {
         guard item.state.outcome.shouldTimeOut(seconds: seconds,
-                    interacting: capturing || item.acting || item.showingMenu || item.state.editing ||
+                    interacting: capturing || item.acting || item.dragging || item.showingCodes ||
+                        item.showingMenu || item.state.editing ||
                         item.state.hovered || item.panel?.isKeyWindow == true) else {
             pauseTimer(item)
             return
@@ -503,6 +573,9 @@ final class ImagePanels {
         let ids = Set(retired.map(\.reference.sessionID))
         previews.removeAll { ids.contains($0.reference.sessionID) }
         for item in retired {
+            item.qrTask?.cancel()
+            item.state.showCodes = nil
+            if item.showingCodes { qrPreview.close() }
             item.recording?.retire()
             item.recording = nil
             disposeWindow(item)
@@ -636,7 +709,8 @@ struct CaptureCard: View {
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
     @Environment(\.accessibilityReduceTransparency) private var opaque
     private var retry: Bool { state.outcome.copyFailed && state.outcome.copyStatus == nil }
-    private let drag: () -> NSItemProvider
+    private let drag: (() -> PreviewAttachment?)?
+    private let endDrag: () -> Void
     let action: (PreviewAction) -> Void
     let dismiss: () -> Void
     private let restore: () -> Void
@@ -646,6 +720,7 @@ struct CaptureCard: View {
 
     init(image: NSImage, copyStatus: ShotCopyStatus?, copyFailed: Bool = false,
          hovered: Bool = false, stackCount: Int = 0, editing: Bool = false, canCompare: Bool = false,
+         showCodes: (() -> Void)? = nil, drag: (() -> PreviewAttachment?)? = nil,
          highlight: (action: PreviewAction, pressed: Bool)? = nil,
          recording: RecordingInfo? = nil, playback: RecordingPlayback? = nil, action: @escaping (PreviewAction) -> Void, dismiss: @escaping () -> Void) {
         let outcome = CaptureOutcome(copyStatus: copyStatus, copyFailed: copyFailed)
@@ -654,19 +729,21 @@ struct CaptureCard: View {
         state.editing = editing
         state.hovered = hovered && !editing
         state.stackCount = stackCount
+        state.showCodes = showCodes
         state.recording = recording
         state.playback = playback
         state.togglePlayback = { [weak playback] in playback?.toggle() }
-        self.init(image: image, state: state, drag: { NSItemProvider() }, action: action, dismiss: dismiss, restore: {}, cycle: {})
+        self.init(image: image, state: state, drag: drag, endDrag: {}, action: action, dismiss: dismiss, restore: {}, cycle: {})
         self.highlight = highlight
     }
 
-    fileprivate init(image: NSImage, state: CaptureCardState, drag: @escaping () -> NSItemProvider,
+    fileprivate init(image: NSImage, state: CaptureCardState, drag: (() -> PreviewAttachment?)?, endDrag: @escaping () -> Void,
                      action: @escaping (PreviewAction) -> Void, dismiss: @escaping () -> Void,
                      restore: @escaping () -> Void, cycle: @escaping () -> Void) {
         self.baseImage = image
         self.state = state
         self.drag = drag
+        self.endDrag = endDrag
         self.action = action
         self.dismiss = dismiss
         self.restore = restore
@@ -740,7 +817,7 @@ struct CaptureCard: View {
                 }
                 .accessibilityAction(named: "置顶贴图") { action(.pin) }
                 .accessibilityAction(named: "关闭预览", dismiss)
-                .onDrag { state.editing ? NSItemProvider() : drag() }
+
         }
     }
 
@@ -754,6 +831,14 @@ struct CaptureCard: View {
                 .accessibilityHidden(true)
         } else {
             preview
+                .overlay {
+                    if !state.editing, let drag, state.recording == nil || state.recording?.phase == .ready {
+                        PreviewDragSurface(image: image, click: {
+                            if state.recording == nil { action(.edit) }
+                            else if state.recording?.phase == .ready { state.togglePlayback?() }
+                        }, begin: drag, end: endDrag)
+                    }
+                }
                 .background {
                     // A neutral letterbox keeps the poster legible and the original
                     // thumbnail is always visible at the same scale on hover.
@@ -799,17 +884,28 @@ struct CaptureCard: View {
                     }
                 }
                 .overlay(alignment: .topLeading) {
-                    // Editing disables hover actions, but the other cards are still accessible.
-                    if state.stackCount > 1 && (state.hovered || state.editing) {
-                        Button(action: cycle) {
-                            Label(String(state.stackCount), systemImage: "square.stack")
-                                .font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                                .padding(.horizontal, 10).frame(height: 32)
-                                .modifier(PreviewPlate()).contentShape(Capsule())
-                        }.buttonStyle(.plain).padding(8)
-                            .accessibilityLabel("共 \(state.stackCount) 项，查看下一项")
-                            .help("点按切换叠放的预览")
-                    }
+                    HStack(spacing: 6) {
+                        if !state.editing, let open = state.showCodes {
+                            Button(action: open) {
+                                Image(systemName: "qrcode.viewfinder")
+                                    .font(.system(size: 17, weight: .medium))
+                                    .frame(width: 32, height: 32)
+                                    .modifier(PreviewPlate()).contentShape(Circle())
+                            }.buttonStyle(.plain)
+                                .accessibilityLabel("查看二维码").help("查看二维码")
+                        }
+                        // Editing disables hover actions, but the other cards are still accessible.
+                        if state.stackCount > 1 && (state.hovered || state.editing) {
+                            Button(action: cycle) {
+                                Label(String(state.stackCount), systemImage: "square.stack")
+                                    .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                                    .padding(.horizontal, 10).frame(height: 32)
+                                    .modifier(PreviewPlate()).contentShape(Capsule())
+                            }.buttonStyle(.plain)
+                                .accessibilityLabel("共 \(state.stackCount) 项，查看下一项")
+                                .help("点按切换叠放的预览")
+                        }
+                    }.padding(8)
                 }
                 .accessibilityActions {
                     if state.stackCount > 1 {
@@ -869,7 +965,7 @@ struct CaptureCard: View {
         return ZStack(alignment: .topTrailing) {
             if !compact {
                 HStack {
-                    if retry && state.stackCount <= 1 {
+                    if retry && state.stackCount <= 1 && state.showCodes == nil {
                         Label("复制失败", systemImage: "exclamationmark.circle.fill")
                             .font(.system(size: 12, weight: .medium))
                             .padding(.horizontal, 10).frame(height: 28)

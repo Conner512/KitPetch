@@ -12,6 +12,10 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
     private weak var owner: AppController?
     @Published private(set) var canCheck = false
     @Published private(set) var automatic = true
+    @Published private(set) var intervalHours = 24
+    @Published private(set) var schedule = UpdateSchedule()
+    private var clock: UpdateClock?
+    private var alarm: AnyCancellable?
     // Only persist the identity of a validated offer, never a download URL.
     // An explicit check still goes through Sparkle and its signature checks.
     struct Offer: Codable, Equatable {
@@ -32,6 +36,11 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         self.defaults = defaults
         self.installedBuild = installedBuild
         super.init()
+        if let saved = UpdateClock.load(from: defaults) {
+            clock = saved
+            schedule = saved.schedule
+            automatic = saved.enabled
+        }
         if let data = defaults.data(forKey: Self.offerKey) {
             if let saved = try? JSONDecoder().decode(Offer.self, from: data), saved.build > installedBuild {
                 offer = saved
@@ -52,6 +61,11 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         windowPlacement.observe { [weak app] in app?.settings }
         let driver = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
         let updater = driver.updater
+        // Keep the app's regular Sparkle timer off while a wall-clock
+        // schedule is active, including the first run-loop after startup.
+        if schedule.usesClock && updater.automaticallyChecksForUpdates {
+            updater.automaticallyChecksForUpdates = false
+        }
         do {
             try updater.start()
         } catch {
@@ -61,14 +75,75 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         controller = driver
         updater.publisher(for: \.canCheckForUpdates).sink { [weak self] in self?.canCheck = $0 }
             .store(in: &subscriptions)
-        updater.publisher(for: \.automaticallyChecksForUpdates).sink { [weak self] in self?.automatic = $0 }
-            .store(in: &subscriptions)
+        updater.publisher(for: \.automaticallyChecksForUpdates).sink { [weak self] value in
+            guard let self, !self.schedule.usesClock else { return }
+            self.automatic = value
+        }.store(in: &subscriptions)
+        updater.publisher(for: \.updateCheckInterval).sink { [weak self] seconds in
+            guard seconds.isFinite, (3600...86400).contains(seconds) else { return }
+            self?.intervalHours = Int(seconds / 3600)
+        }.store(in: &subscriptions)
         updater.publisher(for: \.lastUpdateCheckDate).sink { [weak self] in self?.lastCheck = $0 }
             .store(in: &subscriptions)
+
+        let center = NotificationCenter.default
+        Publishers.Merge3(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification),
+                          center.publisher(for: .NSSystemTimeZoneDidChange),
+                          center.publisher(for: .NSSystemClockDidChange))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.armClock() }
+            .store(in: &subscriptions)
+        armClock()
     }
 
     func setAutomatic(_ enabled: Bool) {
-        controller?.updater.automaticallyChecksForUpdates = enabled
+        guard enabled != automatic else { return }
+        automatic = enabled
+        applySchedule()
+    }
+
+    func setSchedule(_ value: UpdateSchedule) {
+        guard value.valid, value != schedule else { return }
+        schedule = value
+        applySchedule()
+    }
+
+    func setIntervalHours(_ hours: Int) {
+        guard !schedule.usesClock, (1...24).contains(hours), hours != intervalHours else { return }
+        controller?.updater.updateCheckInterval = TimeInterval(hours * 3600)
+    }
+
+    private func applySchedule() {
+        let setting = UpdateClock(schedule: schedule, enabled: automatic, anchor: .now)
+        setting.save(to: defaults)
+        clock = schedule.usesClock ? setting : nil
+        let intervalEnabled = automatic && !schedule.usesClock
+        if let updater = controller?.updater, updater.automaticallyChecksForUpdates != intervalEnabled {
+            updater.automaticallyChecksForUpdates = intervalEnabled
+        }
+        armClock()
+    }
+
+    private func armClock() {
+        alarm = nil
+        guard let updater = controller?.updater, var clock, automatic else { return }
+        let step = clock.advance(now: .now, lastCheck: updater.lastUpdateCheckDate)
+        if clock != self.clock {
+            self.clock = clock
+            clock.save(to: defaults)
+        }
+        if let next = step.next {
+            let timer = Timer(fire: next, interval: 0, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.armClock() }
+            }
+            alarm = AnyCancellable { timer.invalidate() }
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        // Use Sparkle's signed information probe. It updates the existing
+        // delegate/badge without opening an alert or holding a session.
+        if step.due && !updater.sessionInProgress {
+            updater.checkForUpdateInformation()
+        }
     }
 
     func check() {

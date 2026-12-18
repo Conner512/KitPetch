@@ -412,7 +412,7 @@ struct SettingsView: View {
                     Text("MP4").tag(RecordingFormat.mp4)
                     Text("MOV").tag(RecordingFormat.mov)
                 }.pickerStyle(.segmented).settingsPicker(width: 168)
-            }.help("无声录制，可在浮窗播放、编辑、复制或保存。")
+            }.help("默认使用所选视频格式。开始录制前可临时选择 GIF、MP4 或 MOV。")
         }
     }
 
@@ -581,9 +581,9 @@ struct SettingsView: View {
                 }
             }
             divider
-            toggle("自动检查更新", "每天检查一次。发现新版时，菜单栏图标会显示红点。", Binding(
-                get: { controller.updates.automatic }, set: { controller.updates.setAutomatic($0) }
-            )).disabled(controller.updates.unavailable != nil)
+            row("自动检查更新") {
+                UpdateScheduleControls(updates: controller.updates)
+            }
             divider
             row("发布记录", "查看每次更新的功能和修复说明。") {
                 Button("查看发布记录") { NSWorkspace.shared.open(AppUpdates.releases) }

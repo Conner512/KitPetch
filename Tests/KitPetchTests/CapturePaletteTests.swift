@@ -26,27 +26,32 @@ final class CapturePaletteTests: XCTestCase {
         XCTAssertEqual(compact.columns, 3)
         XCTAssertEqual(compact.scale, 1)
         let regular = PaletteLayout(in: CGRect(x: 0, y: 0, width: 720, height: 700))
-        XCTAssertEqual(regular.frame.size, CGSize(width: 620, height: 98))
-        XCTAssertEqual(regular.columns, 6)
+        XCTAssertEqual(regular.frame.size, CGSize(width: 530, height: 98))
+        XCTAssertEqual(regular.columns, 5)
         let state = PaletteSelection(columns: compact.columns)
         state.highlighted = .window
         XCTAssertTrue(state.handle(125, modifiers: []) { _ in XCTFail() })
-        XCTAssertEqual(state.highlighted, .gif)
+        XCTAssertEqual(state.highlighted, .video)
         XCTAssertTrue(state.handle(126, modifiers: []) { _ in XCTFail() })
         XCTAssertEqual(state.highlighted, .window)
-        XCTAssertTrue(state.handle(22, modifiers: []) { XCTAssertEqual($0, .video) })
+        state.highlighted = .screen
+        XCTAssertTrue(state.handle(125, modifiers: []) { _ in XCTFail() })
+        XCTAssertEqual(state.highlighted, .video)
+        XCTAssertTrue(state.handle(23, modifiers: []) { XCTAssertEqual($0, .video) })
     }
 
     @MainActor func testNumberKeysFollowVisibleTools() {
         let state = PaletteSelection()
         XCTAssertEqual(Set(PaletteSelection.tools), Set(CaptureTool.allCases))
-        for row: [UInt16] in [[18, 19, 20, 21, 23, 22], [83, 84, 85, 86, 87, 88]] {
+        for row: [UInt16] in [[18, 19, 20, 21, 23], [83, 84, 85, 86, 87]] {
             var results = [CaptureTool?]()
             for code in row {
                 XCTAssertTrue(state.handle(code, modifiers: [.numericPad]) { results.append($0) })
             }
-            XCTAssertEqual(results, [.area, .window, .screen, .scroll, .gif, .video])
+            XCTAssertEqual(results, [.area, .window, .screen, .scroll, .video])
         }
+        XCTAssertFalse(state.handle(22, modifiers: []) { _ in XCTFail() })
+        XCTAssertFalse(state.handle(88, modifiers: [.numericPad]) { _ in XCTFail() })
         XCTAssertFalse(state.handle(18, modifiers: .command) { _ in XCTFail() })
         XCTAssertFalse(state.handle(0, modifiers: []) { _ in XCTFail() })
     }
@@ -76,8 +81,8 @@ final class CapturePaletteTests: XCTestCase {
         let directory = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (dark, compact) in [(false, false), (true, false), (false, true)] {
-            let state = PaletteSelection(columns: compact ? 3 : 6)
-            state.highlighted = dark ? .gif : .scroll
+            let state = PaletteSelection(columns: compact ? 3 : PaletteLayout.regularColumns)
+            state.highlighted = dark ? .video : .scroll
             // ImageRenderer cannot sample the desktop behind a live glass panel.
             let surface = RoundedRectangle(cornerRadius: 29, style: .continuous)
             let proof = CapturePaletteStrip(selection: state, choose: { _ in })

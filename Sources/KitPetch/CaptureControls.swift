@@ -7,7 +7,7 @@ enum CapturePhase { case selecting, starting, running, paused, saving }
 final class CaptureProgress: ObservableObject {
     let tool: CaptureTool
     @Published var phase = CapturePhase.selecting
-    @Published var format: RecordingFormat
+    @Published private(set) var format: RecordingFormat
     @Published var elapsed = 0
     @Published var scrollSize = ""
     @Published var hint = "正在准备首屏…"
@@ -31,7 +31,12 @@ final class CaptureProgress: ObservableObject {
 
     init(tool: CaptureTool, video: RecordingFormat) {
         self.tool = tool
-        format = tool == .gif ? .gif : video
+        format = video
+    }
+
+    func selectFormat(_ value: RecordingFormat) {
+        guard tool == .video, phase == .selecting, format != value else { return }
+        format = value
     }
 
     static func clock(_ seconds: Int) -> String {
