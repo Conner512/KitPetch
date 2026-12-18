@@ -5,20 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.3</title>
-      <sparkle:version>48</sparkle:version>
-      <sparkle:shortVersionString>0.7.3</sparkle:shortVersionString>
+      <title>KitPetch 0.7.4 Beta 1</title>
+      <sparkle:version>49</sparkle:version>
+      <sparkle:shortVersionString>0.7.4</sparkle:shortVersionString>
+      <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[Beta 更新通道
+      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 1（Build 49）· 截图对照
 
-• 在「设置 › 版本与更新」中打开「接收 Beta 版本」，即可从 GitHub 的 beta 分支获取更新。默认关闭，使用 main 分支。
-• 两个分支分别记录更新提醒和上次检查时间。关闭自动检查后，切换分支不会发起请求。
-• 退出 Beta 时保留当前版本，待主线发布更高构建号时再更新。
+• 优先匹配窗口实际内容，减少壁纸、阴影和边框变化的干扰。
+• 调整候选排序与自动预选，减少侧栏相同、正文不同造成的误匹配。
+• 改进对画面位移、局部编辑和特征点较少的图表的识别，并在需要时重建旧索引。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.3/KitPetch-0.7.3.dmg" type="application/octet-stream" length="6941572" sparkle:edSignature="4Shs3bk2AmlBsN9xKp1MFhvi2LOt7ECwLIsfABPyCkzHwtJHLQBBg/ujHYhVh9n98aBZK/KmsqMFpFzMiFSFBA=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.1/KitPetch-0.7.4-beta.1.dmg" type="application/octet-stream" length="6963742" sparkle:edSignature="xd8h2A9ReqJZGXReNJvfEOqjGUBoYHDtbxAV6zXRwK0hBH85fSBWHXdWhQF1n9xusoYFPgwKc6eSGQhLIjuNBA=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 8H2VCDEGuhFCWZNybte0XWZXw8oLFU4XJqKlOdMhd1dv5UoM1OIbl/uVG/ErQSbdx6ynNFNq7WMqV7tI6g9fCA==
-length: 1497
+edSignature: Bh/2v3jj/FZKT4bph9uIFc34I6nGGpHtWemUhUdOaUWPqDvvxl86zb9sdhtM8rJOQAEucAcxccMcb0ucMXebDw==
+length: 1515
 -->
