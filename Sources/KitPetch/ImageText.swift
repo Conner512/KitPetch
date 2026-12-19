@@ -11,7 +11,7 @@ typealias RecognizePixels = @Sendable (CGImage) async throws -> String
     private let recognize: RecognizePixels
     var active: Bool { work != nil }
 
-    init(recognize: @escaping RecognizePixels = { try await TextRecognizer.recognize($0) }) {
+    init(recognize: @escaping RecognizePixels = { try await TextRecognizer.recognizeSelection($0) }) {
         self.recognize = recognize
     }
 

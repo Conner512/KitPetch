@@ -23,6 +23,40 @@ final class TextRecognizerTests: XCTestCase {
         XCTAssertEqual(TextRecognizer.orderedText([]), "")
     }
 
+    func testScreenTextKeepsExplicitMixedNumberSpacesButDoesNotInventThem() throws {
+        let band = try XCTUnwrap(TextRecognizer.Band.slices(width: 300, height: 120).first)
+        func join(_ first: String, _ last: String, selection: Bool = true) throws -> String {
+            // Four pixels between 24 px-high observations is below the geometric word threshold.
+            let a = try XCTUnwrap(band.fragment(first, normalized: CGRect(x: 0, y: 0.5, width: 0.4, height: 0.2)))
+            let b = try XCTUnwrap(band.fragment(last, normalized: CGRect(x: 124.0 / 300, y: 0.5, width: 0.3, height: 0.2)))
+            return TextRecognizer.orderedText([b, a], preserveBoundarySpaces: selection)
+        }
+        XCTAssertEqual(try join("功能测试 ", "12345"), "功能测试 12345")
+        XCTAssertEqual(try join("功能测试", " 12345"), "功能测试 12345")
+        XCTAssertEqual(try join("12345 ", " 项"), "12345 项")
+        XCTAssertEqual(try join("功能测试", "12345"), "功能测试12345")
+        XCTAssertEqual(try join("端口：", " 443"), "端口：443")
+        XCTAssertEqual(try join("VLAN", "100"), "VLAN100")
+        XCTAssertEqual(try join("功能测试 ", "12345", selection: false), "功能测试12345")
+    }
+
+    func testPunctuationNeedsAnExactLatinCounterpartInTheSamePlace() {
+        func part(_ text: String, y: CGFloat = 10) -> TextRecognizer.Fragment {
+            .init(text: text, bounds: CGRect(x: 10, y: y, width: 270, height: 32))
+        }
+        let subject = part("Hello, Mac mini！")
+        func check(_ value: TextRecognizer.Fragment, _ against: [TextRecognizer.Fragment]) -> String? {
+            TextRecognizer.checkedPunctuation([value], against: against).first?.text
+        }
+        XCTAssertEqual(check(subject, [part("Hello, Mac mini!", y: 12)]), "Hello, Mac mini!")
+        XCTAssertEqual(check(subject, [part("Hello, Mac mini!", y: 90)]), subject.text)
+        XCTAssertEqual(check(subject, [part("Hello, Mac mini !")]), subject.text)
+        XCTAssertEqual(check(subject, [part("hello, Mac mini!")]), subject.text)
+        XCTAssertEqual(check(subject, []), subject.text)
+        XCTAssertEqual(check(part("中文 hello！"), [part("中文 hello!")]), "中文 hello！")
+        XCTAssertEqual(check(part("i KitPetcn"), [part("KitPetch")]), "i KitPetcn")
+    }
+
     func testLongImageOverlapsKeepEachLineOnceInTopToBottomOrder() throws {
         let bands = TextRecognizer.Band.slices(width: 1024, height: 6101)
         XCTAssertGreaterThan(bands.count, 1)

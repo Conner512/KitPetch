@@ -100,6 +100,18 @@ final class ImageTextFlowTests: XCTestCase {
         XCTAssertTrue(target.received.isEmpty)
     }
 
+    @MainActor func testScreenSelectionPreservesExactSpacesAndPunctuationOnCopy() async throws {
+        let board = WorkflowBoard()
+        let clipboard = ClipboardService(board: board, foreground: { nil }, destination: { nil })
+        let session = ScreenTextSession { _ in ScreenTextFixture.expected }
+        let image = try ScreenTextFixture.fixture(scale: 2, margin: 2, underline: true)
+        session.read(image, generation: board.changeCount, clipboard: clipboard) { _, warning in
+            XCTAssertFalse(warning)
+        }
+        try await waitFor { !session.active }
+        XCTAssertEqual(board.text, ScreenTextFixture.expected)
+    }
+
     @MainActor func testScreenTextFailureBlankCancellationAndNewCopyPreserveBoard() async throws {
         let board = WorkflowBoard()
         let clipboard = ClipboardService(board: board, foreground: { nil }, destination: { nil })

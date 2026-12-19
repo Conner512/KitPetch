@@ -5,22 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.4 Beta 6</title>
-      <sparkle:version>54</sparkle:version>
+      <title>KitPetch 0.7.4 Beta 7</title>
+      <sparkle:version>55</sparkle:version>
       <sparkle:shortVersionString>0.7.4</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 6（构建 54）
+      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 7（构建 55）
 
-• 「恢复预览」支持查看最近 5、10、20 项，或按今天、近 3 天、近 7 天分组浏览。
-• 点「多选」或按住 ⌘ 点击，可跨日期勾选最多 5 项。按回车或点「恢复所选」确认。
-• 重启应用后，仍可从本机历史找回 KitPetch 截图和应用管理的录制。
-• 剪贴板顶栏不再显示粘贴目标，复制、粘贴和快捷键的行为保持不变。
+• 改善白底屏幕取字在稍微改变选区时出现的英文拼写和中英文混排空格偏差。
+• 减少拼写检查红色点线、窗口边缘和局部标尺对识别的干扰，保留原始字形分辨率。
+• 对纯英文行中的全角标点进行额外核对，只有文字内容和位置都匹配时才调整标点宽度。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.6/KitPetch-0.7.4-beta.6.dmg" type="application/octet-stream" length="7245012" sparkle:edSignature="sNhyy9kI4F15CDM8stjUamCeHY/DVmSDK646CtVW6Ee5P6gwLnORKsMxthzsYtXH51l9K1NgL80t5F6CSnmgBA=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.7/KitPetch-0.7.4-beta.7.dmg" type="application/octet-stream" length="7247364" sparkle:edSignature="b2LBSDOiYp/k3DuKMjz7Bj9ZLgXxhhL3+lpmBVpNuA9D6xLLhPwGQ6cHpqpRz9lHmqZHvP5fkg3vdlJ8T2gqBQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: UHhP5spcI41TBfO7f1qB7mPSX8DdVrGrCRuASWgUUr7BVxjiwfw5/5vVjQbW9EWcBqQZ62Ubk/OtqOlDZCoxCA==
-length: 1627
+edSignature: XxyBLcPAQ771d4hCJZ+CHrz01Vw0eyd8x118UoW7Rln+ZNM2g6OcBvC0ggiwmobWml3gjGF9V7myuEHaV7rWAQ==
+length: 1552
 -->

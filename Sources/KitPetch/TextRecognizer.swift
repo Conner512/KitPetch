@@ -6,6 +6,8 @@ enum TextRecognizer {
     struct Fragment {
         let text: String
         let bounds: CGRect  // Pixel coordinates, origin at the top left.
+        var leadingSpace = false
+        var trailingSpace = false
     }
 
     /// Long screenshots are processed at the source resolution. Include context
@@ -31,28 +33,85 @@ enum TextRecognizer {
             let rect = CGRect(x: box.minX * crop.width, y: crop.minY + (1 - box.maxY) * crop.height,
                               width: box.width * crop.width, height: box.height * crop.height)
             guard rect.midY >= CGFloat(rows.lowerBound), rect.midY < CGFloat(rows.upperBound) else { return nil }
-            return Fragment(text: text, bounds: rect)
+            return Fragment(text: text, bounds: rect, leadingSpace: string.first == " ",
+                            trailingSpace: string.last == " ")
         }
     }
 
     private static let worker = Worker()
 
+    /// Only foreground screen selections get the paper-margin pass. Long
+    /// screenshots and the clipboard's background queue keep their original path.
+    nonisolated static func recognizeSelection(_ image: CGImage) async throws -> String {
+        try Task.checkCancellation()
+        guard let page = await worker.prepare(image) else {
+            return try await unmodified(image, preserveBoundarySpaces: true)
+        }
+        let band = Band(rows: 0..<page.height, crop: CGRect(x: 0, y: 0, width: page.width, height: page.height))
+        let primary = try? await worker.read(page, band: band)
+        try Task.checkCancellation()
+        guard let primary, !primary.isEmpty else {
+            return try await unmodified(image, preserveBoundarySpaces: true)
+        }
+        let resolved: [Fragment]
+        if primary.contains(where: { widthAlternative(for: $0.text) != nil }) {
+            // English-only Vision can corrupt Chinese and identifiers. Its
+            // only vote here is on punctuation width in the same Latin line.
+            let english = try? await worker.read(page, band: band, latin: true)
+            try Task.checkCancellation()
+            resolved = checkedPunctuation(primary, against: english ?? [])
+        } else {
+            resolved = primary
+        }
+        return orderedText(resolved, preserveBoundarySpaces: true)
+    }
+
+    private static func widthAlternative(for text: String) -> String? {
+        guard text.contains(where: { "！，？：；".contains($0) }),
+              text.allSatisfy({ $0.isASCII || "！，？：；".contains($0) }),
+              text.filter({ $0.isLetter }).count >= 3 else { return nil }
+        return text.folding(options: .widthInsensitive, locale: nil)
+    }
+
+    static func checkedPunctuation(_ parts: [Fragment], against english: [Fragment]) -> [Fragment] {
+        parts.map { part in
+            guard let alternate = widthAlternative(for: part.text), english.contains(where: { other in
+                guard other.text == alternate else { return false }
+                let intersection = part.bounds.intersection(other.bounds)
+                let union = part.bounds.union(other.bounds)
+                return !intersection.isNull && intersection.width * intersection.height >
+                    0.6 * union.width * union.height
+            }) else { return part }
+            return Fragment(text: alternate, bounds: part.bounds,
+                            leadingSpace: part.leadingSpace, trailingSpace: part.trailingSpace)
+        }
+    }
+
     nonisolated static func recognize(_ image: CGImage) async throws -> String {
+        try await unmodified(image, preserveBoundarySpaces: false)
+    }
+
+    private static func unmodified(_ image: CGImage, preserveBoundarySpaces: Bool) async throws -> String {
         var fragments = [Fragment]()
         for band in Band.slices(width: image.width, height: image.height) {
             try Task.checkCancellation()
             fragments += try await worker.read(image, band: band)
         }
         try Task.checkCancellation()
-        return orderedText(fragments)
+        return orderedText(fragments, preserveBoundarySpaces: preserveBoundarySpaces)
     }
 
     /// Serialize expensive Vision calls off the main actor. Yield between bands
     /// so a foreground selection needn't wait for a whole scrolling screenshot.
     private actor Worker {
-        func read(_ image: CGImage, band: Band) async throws -> [Fragment] {
+        func prepare(_ image: CGImage) -> CGImage? {
+            guard !Task.isCancelled else { return nil }
+            return autoreleasepool { ScreenTextPixels.prepared(image) }
+        }
+
+        func read(_ image: CGImage, band: Band, latin: Bool = false) async throws -> [Fragment] {
             try Task.checkCancellation()
-            let job = Job()
+            let job = Job(latin: latin)
             return try await withTaskCancellationHandler {
                 try Task.checkCancellation()
                 do {
@@ -72,9 +131,9 @@ enum TextRecognizer {
     private final class Job: @unchecked Sendable {
         private let request = VNRecognizeTextRequest()
 
-        init() {
+        init(latin: Bool) {
             request.recognitionLevel = .accurate
-            request.recognitionLanguages = ["zh-Hans", "en-US", "zh-Hant"]
+            request.recognitionLanguages = latin ? ["en-US"] : ["zh-Hans", "en-US", "zh-Hant"]
             // Dictionary corrections can turn host names, commands and IDs into words.
             request.usesLanguageCorrection = false
             request.preferBackgroundProcessing = Task.currentPriority < .userInitiated
@@ -97,33 +156,44 @@ enum TextRecognizer {
 
     /// A horizontal line can contain several observations with slightly
     /// different baselines. Sort in two passes, never rewrite recognized glyphs.
-    static func orderedText(_ input: [Fragment]) -> String {
+    static func orderedText(_ input: [Fragment], preserveBoundarySpaces: Bool = false) -> String {
         let fragments = input.sorted { $0.bounds.midY < $1.bounds.midY }
         var result = [String]()
         var row = [Fragment]()
         for fragment in fragments {
             if let anchor = row.first?.bounds,
                fragment.bounds.midY - anchor.midY > 0.45 * max(fragment.bounds.height, anchor.height) {
-                result.append(line(row))
+                result.append(line(row, preserveBoundarySpaces: preserveBoundarySpaces))
                 row.removeAll(keepingCapacity: true)
             }
             row.append(fragment)
         }
-        if !row.isEmpty { result.append(line(row)) }
+        if !row.isEmpty { result.append(line(row, preserveBoundarySpaces: preserveBoundarySpaces)) }
         return result.joined(separator: "\n")
     }
 
-    private static func line(_ parts: [Fragment]) -> String {
+    private static func line(_ parts: [Fragment], preserveBoundarySpaces: Bool) -> String {
         var text = ""
-        var previous: CGRect?
+        var previous: Fragment?
         for part in parts.sorted(by: { $0.bounds.minX < $1.bounds.minX }) {
             if let previous {
-                let gap = part.bounds.minX - previous.maxX
-                if gap > 0.18 * max(previous.height, part.bounds.height) { text += " " }
+                let gap = part.bounds.minX - previous.bounds.maxX
+                let explicit = preserveBoundarySpaces && (previous.trailingSpace || part.leadingSpace)
+                    && mixedNumberBoundary(previous.text.last, part.text.first)
+                if explicit || gap > 0.18 * max(previous.bounds.height, part.bounds.height) { text += " " }
             }
             text += part.text
-            previous = part.bounds
+            previous = part
         }
         return text
+    }
+
+    private static func mixedNumberBoundary(_ lhs: Character?, _ rhs: Character?) -> Bool {
+        guard let lhs, let rhs else { return false }
+        func han(_ c: Character) -> Bool {
+            guard let u = c.unicodeScalars.first else { return false }
+            return (0x3400...0x4DBF).contains(u.value) || (0x4E00...0x9FFF).contains(u.value)
+        }
+        return (han(lhs) && rhs.isNumber) || (lhs.isNumber && han(rhs))
     }
 }
