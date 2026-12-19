@@ -82,7 +82,7 @@ final class HistoryTextPanelTests: XCTestCase {
         let template = try XCTUnwrap(store.saveTemplate(source, name: "日报模板"))
         let note = try XCTUnwrap(store.add(.image(try XCTUnwrap(DesignFixture.note().outputPNG())), source: "预览"))
         let plan = try XCTUnwrap(store.add(.image(try XCTUnwrap(DesignFixture.schedule().outputPNG())), source: "KitPetch"))
-        let data = [try XCTUnwrap(store.record(plan)): "本周安排\n周一 准备资料\n周二 联调验证\n周三 整理记录",
+        var data = [try XCTUnwrap(store.record(plan)): "本周安排\n周一 准备资料\n周二 联调验证\n周三 整理记录",
                     try XCTUnwrap(store.record(note)): "项目交付清单\n设备清单\n测试记录\n使用说明"]
         func render<V: View>(_ view: V, _ name: String, _ width: CGFloat, dark: Bool = false) async throws {
             let size = CGSize(width: width, height: HistoryPanelView.idealHeight)
@@ -121,6 +121,21 @@ final class HistoryTextPanelTests: XCTestCase {
         XCTAssertEqual(requests, Set(data.keys))
         try await render(panel(paste: false), "HistoryRecognitionCompact", 220, dark: true)
         try await render(panel(paste: true), "HistoryRecognitionNarrow", 424)
+        // Seven distinct records exercise the six-card viewport and the
+        // overflow path without writing anything to the system pasteboard.
+        for value in ["待办清单\n校对文档\n导出 PDF", "会议记录\n确认工作安排\n准备会议材料", "https://example.org/project/kitpetch"] {
+            _ = try XCTUnwrap(store.add(.text(value), source: "备忘录"))
+        }
+        let latest = try XCTUnwrap(store.add(.image(try XCTUnwrap(DesignFixture.schedule(scale: 3).outputPNG())),
+                                             source: "KitPetch"))
+        data[try XCTUnwrap(store.record(latest))] = "本周安排\n周一 准备资料\n周二 联调验证\n周三 整理记录"
+        XCTAssertEqual(store.records.count, 7)
+        let thumbnail = await store.loadThumbnail(latest)
+        let pixels = try XCTUnwrap(try XCTUnwrap(thumbnail).cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertGreaterThanOrEqual(pixels.width, 620) // Two pixels per point even at a 2048 pt Dock.
+        XCTAssertLessThanOrEqual(pixels.width, 672)
+        try await render(panel(paste: true), "HistorySixCards", 1524)
+        try await render(panel(paste: false), "HistorySixCardsDark", 1440, dark: true)
         for (name, value) in [("会议纪要", "会议主题\n主要结论\n待办事项"), ("现场交接", "交接内容\n接收人\n备注")] {
             let id = try XCTUnwrap(store.add(.text(value), source: "备忘录"))
             XCTAssertNotNil(store.saveTemplate(id, name: name))
@@ -188,7 +203,10 @@ extension HistoryTextPanelTests {
             try await Task.sleep(for: .milliseconds(60))
         }
         XCTAssertTrue(recognized.isEmpty)
-        try await click(92, 69)   // 粘贴图片中的文字
+        try await click(45, 69)   // 查看识别文字
+        try await click(45, 69)   // 返回原图
+        XCTAssertTrue(recognized.isEmpty)
+        try await click(114, 69)  // 粘贴图片中的文字
         XCTAssertEqual(recognized, [true])
         try await click(180, 69)  // 复制文字
         XCTAssertEqual(recognized, [true, false])
@@ -200,7 +218,7 @@ extension HistoryTextPanelTests {
         XCTAssertEqual(targets, [source])
         XCTAssertEqual(store.records, original)
         XCTAssertEqual(store.content(id), .image(png))
-        try await click(206, 241) // 收藏
+        try await click(206, host.bounds.height - HistoryPanelView.headerHeight / 2) // 收藏
         try await click(92, 69)   // 去换行粘贴
         XCTAssertEqual(actions, [.pasteSingleLine, .pasteSingleLine])
         XCTAssertEqual(targets, [source, template])

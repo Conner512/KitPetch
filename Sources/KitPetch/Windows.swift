@@ -108,6 +108,7 @@ extension AppController {
         w.delegate = self
         w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel = w
+        historyDismissal?.watchClicks()
         refreshPanel()
         historyMotion.present(w, on: screen) { self.focus(w) }
     }

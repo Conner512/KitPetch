@@ -58,13 +58,23 @@ enum HistoryPanelLayout {
     static let minimumCardWidth: CGFloat = 196
     static let menuThreshold = 2 * (minimumCardWidth + inset) + spacing
 
-    // Reserve both outer insets. Fit whole cards when possible and cap a lone
-    // card on a short Dock so the next clipping remains discoverable.
+    static let maximumColumns = 6
+    static let preferredCardWidth: CGFloat = 224
+
+    // Keep two usable columns on a compact Dock. On wide Docks share the
+    // entire row between at most six cards, including their inter-card gaps.
+    static func columns(panelWidth: CGFloat) -> Int {
+        guard panelWidth >= menuThreshold else { return 1 }
+        let available = panelWidth - 2 * inset + spacing
+        return Int(min(CGFloat(maximumColumns), max(2, available / (preferredCardWidth + spacing))))
+    }
+
     static func cardWidth(panelWidth: CGFloat) -> CGFloat {
         let usable = max(0, panelWidth - 2 * inset)
-        let pitch = (usable + spacing) / (minimumCardWidth + spacing)
-        let count = max(1, pitch.rounded(.down))
-        return min(270, (usable + spacing) / count - spacing)
+        let count = columns(panelWidth: panelWidth)
+        // Keep a hint of the next item on Docks too narrow for two cards.
+        if count == 1 { return min(270, usable) }
+        return (usable + spacing) / CGFloat(count) - spacing
     }
 }
 
@@ -92,7 +102,7 @@ struct HistoryPanelView: View {
 
     static let headerHeight: CGFloat = 58
     static let inset = HistoryPanelLayout.inset
-    static let idealHeight: CGFloat = headerHeight + 200 + inset
+    static let idealHeight: CGFloat = headerHeight + 240 + inset
     @Environment(\.accessibilityReduceTransparency) private var reduced
     @Environment(\.colorSchemeContrast) private var contrast
     private var opaque: Bool {
@@ -807,32 +817,37 @@ private struct HistoryCard: View {
             if !merging {
                 // A sibling of the image's single/double-click area so a text
                 // command can never also trigger a paste of the image itself.
-                if let ocr { recognitionRow(ocr) }
-                if selected && item.isText {
-                    Button { action(.pasteSingleLine) } label: {
-                        Text(verbatim: singleLineTitle)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(KP.accent)
-                            .frame(maxWidth: .infinity, minHeight: 26)
-                            .background(KP.highlight, in: Capsule())
-                            .contentShape(Capsule())
+                if let ocr, !selected {
+                    recognitionSummary(ocr)
+                } else if selected {
+                    if ocr != nil {
+                        recognitionActions
+                    } else if item.isText {
+                        Button { action(.pasteSingleLine) } label: {
+                            Text(verbatim: singleLineTitle)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(KP.accent)
+                                .frame(maxWidth: .infinity, minHeight: 26)
+                                .background(KP.highlight, in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .padding(.horizontal, 12).padding(.top, 4)
+                        .help("仅本次去掉回车和换行，保留空格和原始记录")
                     }
-                    .padding(.horizontal, 12).padding(.top, 4)
-                    .help("仅本次去掉回车和换行，保留空格和原始记录")
+                    toolbar.frame(height: Self.toolbarHeight)
+                } else if item.isImage {
+                    // Avoid repeating the source as a caption on every screenshot.
+                    Color.clear.frame(height: 12).contentShape(Rectangle()).onTapGesture(perform: select)
+                } else {
+                    Text(verbatim: detail ?? kind)
+                        .font(.system(size: 12.5))
+                        .lineLimit(1).foregroundStyle(KP.muted)
+                        .padding(.horizontal, 15)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: Self.toolbarHeight)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: select)
                 }
-                Group {
-                    if selected { toolbar }
-                    else {
-                        Text(verbatim: detail ?? kind)
-                            .font(.system(size: 12.5))
-                            .lineLimit(1).foregroundStyle(KP.muted)
-                            .padding(.horizontal, 15)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .onTapGesture(perform: select)
-                    }
-                }
-                .frame(height: 44)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -935,7 +950,7 @@ private struct HistoryCard: View {
         }
         .lineLimit(1)
         .padding(.horizontal, 13)
-        .frame(height: 40)
+        .frame(height: 38)
     }
 
     private func age(at now: Date) -> String {
@@ -961,7 +976,7 @@ private struct HistoryCard: View {
                 .foregroundStyle(url ? KP.accent : HistoryPalette.text)
                 .font(.system(size: item.isTemplate ? 14 : 15, weight: .regular))
                 .lineSpacing(item.isTemplate ? 1 : 4)
-                .lineLimit(5)
+                .lineLimit(selected ? 5 : 7)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.horizontal, 15).padding(.vertical, 3)
                 .clipped()
@@ -991,49 +1006,67 @@ private struct HistoryCard: View {
 
     private var singleLineTitle: String { canPasteText ? "去换行粘贴" : "去换行复制" }
 
-    private func recognitionRow(_ text: String) -> some View {
-        VStack(spacing: 3) {
-            Button {
-                let previous = showsText
-                select()
-                reading = previous ? nil : item
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: showsText ? "photo" : "text.viewfinder")
-                        .foregroundStyle(KP.muted).accessibilityHidden(true)
-                    Text(verbatim: showsText ? "查看原图" : text.prefix(220).split(whereSeparator: \.isWhitespace).joined(separator: " "))
-                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: showsText ? "chevron.down" : "chevron.up")
-                        .font(.caption2).foregroundStyle(KP.muted).accessibilityHidden(true)
-                }
-                .frame(height: 18)
-                .contentShape(Rectangle())
+    private static let toolbarHeight: CGFloat = 40
+    private static let recognitionHeight: CGFloat = 34
+
+    // The summary and the selected controls occupy the same space. Moving
+    // through recognized images with the arrow keys keeps previews aligned.
+    private func recognitionSummary(_ text: String) -> some View {
+        Button {
+            select()
+            reading = item
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "text.viewfinder").accessibilityHidden(true)
+                Text(verbatim: text.prefix(220).split(whereSeparator: \.isWhitespace).joined(separator: " "))
+                    .lineLimit(2).lineSpacing(3).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.up").font(.caption2).accessibilityHidden(true)
             }
-            .help(showsText ? "查看原图" : "展开识别文字")
-            HStack(spacing: 5) {
-                if canPasteText {
-                    Button { useOCR(true) } label: {
-                        Text("粘贴图片中的文字").lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: 26)
-                            .background(KP.highlight, in: Capsule())
-                            .contentShape(Capsule())
-                    }.help("粘贴图片中的文字")
-                }
-                Button { useOCR(false) } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "doc.on.doc")
-                        if !canPasteText { Text("复制文字") }
-                    }
-                    .frame(minWidth: 32, maxWidth: canPasteText ? 32 : .infinity, minHeight: 26)
-                    .background(KP.highlight, in: Capsule())
-                    .contentShape(Capsule())
-                }
-                .accessibilityLabel("复制文字").help("复制文字")
-            }
-            .fontWeight(.medium).foregroundStyle(KP.accent)
+            .font(.system(size: 13))
+            .foregroundStyle(KP.muted)
+            .padding(.horizontal, 13)
+            .frame(height: Self.recognitionHeight + Self.toolbarHeight)
+            .contentShape(Rectangle())
         }
-        .font(.system(size: 12.5))
-        .padding(.horizontal, 12).padding(.top, 4)
+        .help("展开识别文字")
+    }
+
+    private var recognitionActions: some View {
+        HStack(spacing: 5) {
+            Button { reading = showsText ? nil : item } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: showsText ? "photo" : "text.viewfinder")
+                    Text(showsText ? "查看原图" : "查看文字")
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minHeight: 28).contentShape(Rectangle())
+            }
+            .accessibilityLabel(showsText ? "查看原图" : "展开识别文字")
+            .help(showsText ? "查看原图" : "展开识别文字")
+            if canPasteText {
+                Button { useOCR(true) } label: {
+                    Text("粘贴文字")
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .background(KP.highlight, in: Capsule())
+                        .contentShape(Capsule())
+                }.help("粘贴图片中的文字")
+            }
+            Button { useOCR(false) } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "doc.on.doc")
+                    if !canPasteText { Text("复制文字") }
+                }
+                .frame(minWidth: 32, maxWidth: canPasteText ? 32 : .infinity, minHeight: 28)
+                .background(KP.highlight, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .accessibilityLabel("复制文字").help("复制文字")
+        }
+        .lineLimit(1)
+        .font(.system(size: 12.5, weight: .medium)).foregroundStyle(KP.accent)
+        .padding(.horizontal, 12)
+        .frame(height: Self.recognitionHeight, alignment: .bottom)
     }
 
     private var toolbar: some View {

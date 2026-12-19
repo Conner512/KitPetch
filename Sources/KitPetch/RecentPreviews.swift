@@ -68,7 +68,7 @@ final class RecentPreviews {
             }
             guard !Task.isCancelled, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
             let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: 256, kCGImageSourceShouldCacheImmediately: true]
+                kCGImageSourceThumbnailMaxPixelSize: 512, kCGImageSourceShouldCacheImmediately: true]
             return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         }
 
@@ -191,6 +191,25 @@ extension AppController {
     }
 }
 
+/// Use the same geometry when laying out the panel and rendering previews.
+/// Fit all five in a single row, including on a smaller secondary display.
+enum RecentPreviewLayout {
+    static let inset: CGFloat = 18
+    static let spacing: CGFloat = 12
+    static let tileWidth: CGFloat = 208
+
+    static func frame(for count: Int, in visible: CGRect) -> CGRect {
+        let area = visible.insetBy(dx: 12, dy: 12)
+        let slots = CGFloat(max(1, min(count, 5)))
+        let ideal = slots * tileWidth + (slots - 1) * spacing + 2 * inset
+        let width = min(area.width, max(352, ideal))
+        let available = (width - 2 * inset - (slots - 1) * spacing) / slots
+        let height = min(area.height, count == 0 ? 168 : (126 + min(tileWidth, available) * 0.625).rounded(.up))
+        return CGRect(x: (area.midX - width / 2).rounded(), y: (area.midY - height / 2).rounded(),
+                      width: width, height: height)
+    }
+}
+
 @MainActor
 final class RecentPreviewPanel: NSPanel {
     var choose: ((RecentPreviews.Choice) -> Void)?
@@ -198,9 +217,7 @@ final class RecentPreviewPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     init(options: [RecentPreviews.Item], store: HistoryStore, on screen: NSScreen) {
-        let area = screen.visibleFrame.insetBy(dx: 12, dy: 12)
-        let width = min(area.width, max(316, CGFloat(options.count) * 120 + 20))
-        let frame = CGRect(x: area.midX - width / 2, y: area.midY - 83, width: width, height: 166)
+        let frame = RecentPreviewLayout.frame(for: options.count, in: screen.visibleFrame)
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
         hidesOnDeactivate = false
@@ -244,29 +261,31 @@ struct RecentPreviewPicker: View {
     let choose: (RecentPreviews.Choice) -> Void
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: RecentPreviewLayout.spacing) {
             HStack {
-                Text("恢复预览").font(.system(size: 14, weight: .semibold))
+                Text("恢复预览").font(.system(size: 16, weight: .semibold))
                 Spacer()
                 Button { choose(.cancel) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(KP.muted)
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(KP.muted)
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("关闭")
             }
             if options.isEmpty {
                 Label("暂无可恢复的预览", systemImage: "photo.on.rectangle").foregroundStyle(KP.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                HStack(spacing: 8) {
+                HStack(spacing: RecentPreviewLayout.spacing) {
                     ForEach(Array(options.enumerated()), id: \.element.id) { index, item in
                         RecentPreviewTile(item: item, index: index + 1, store: store) { choose(.only(item.id)) }
                     }
                 }.frame(maxHeight: .infinity)
-                Text("按 1–5 恢复最近几项，点缩略图只恢复该项")
-                    .font(.system(size: 12)).foregroundStyle(KP.muted)
+                Text(options.count == 1 ? "按 1 或点缩略图恢复预览" : "按 1–5 恢复最近几项，点缩略图只恢复该项")
+                    .font(.system(size: 13)).foregroundStyle(KP.muted)
             }
         }
-        .padding(14)
-        .background(KPGlass(radius: 19))
+        .padding(.horizontal, RecentPreviewLayout.inset)
+        .padding(.vertical, 16)
+        .background(KPGlass(radius: 22))
     }
 }
 
@@ -280,24 +299,27 @@ private struct RecentPreviewTile: View {
 
     var body: some View {
         let kind = item.format?.title ?? "截图"
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         Button(action: select) {
-            VStack(spacing: 5) {
-                ZStack {
-                    shape.fill(KP.canvas)
-                    if let thumbnail {
-                        Image(nsImage: thumbnail).resizable().scaledToFit().clipShape(shape)
-                    } else {
-                        Image(systemName: item.format == nil ? "photo" : "film").foregroundStyle(KP.muted)
+            VStack(spacing: 8) {
+                shape.fill(KP.canvas)
+                    .overlay {
+                        if let thumbnail {
+                            Image(nsImage: thumbnail).resizable().interpolation(.high).scaledToFit()
+                        } else {
+                            Image(systemName: item.format == nil ? "photo" : "film")
+                                .font(.title2).foregroundStyle(KP.muted)
+                        }
                     }
-                }
-                .overlay(shape.strokeBorder(hovered ? KP.accent : KP.line, lineWidth: hovered ? 2 : 1))
-                HStack(spacing: 5) {
-                    Text("\(index)").fontWeight(.semibold).foregroundStyle(hovered ? KP.accent : .primary)
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(hovered ? KP.accent : KP.line, lineWidth: hovered ? 2 : 1))
+                HStack(spacing: 7) {
+                    Text("\(index)").monospacedDigit().fontWeight(.semibold)
+                        .foregroundStyle(hovered ? KP.accent : .primary)
                     Text(kind).foregroundStyle(KP.muted)
-                }.font(.system(size: 12))
+                }.font(.system(size: 14)).lineLimit(1)
             }
-            .frame(maxWidth: 112).contentShape(Rectangle())
+            .frame(minWidth: 0, maxWidth: 256).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }

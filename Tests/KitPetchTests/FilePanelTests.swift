@@ -67,7 +67,11 @@ final class FilePanelTests: XCTestCase {
             let card = HistoryPanelLayout.cardWidth(panelWidth: width)
             XCTAssertGreaterThanOrEqual(card, 196)
             XCTAssertLessThanOrEqual(card + HistoryPanelLayout.inset * 2, width)
-            XCTAssertLessThanOrEqual(card, 270)
+            if width < HistoryPanelLayout.menuThreshold {
+                XCTAssertLessThanOrEqual(card, 270)
+            } else {
+                XCTAssertLessThanOrEqual(card * 2 + HistoryPanelLayout.spacing + 2 * HistoryPanelLayout.inset, width)
+            }
         }
     }
 }

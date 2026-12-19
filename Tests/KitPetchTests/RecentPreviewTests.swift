@@ -15,6 +15,22 @@ final class RecentPreviewTests: XCTestCase, PreviewFixtures, SilentRecordingFixt
         return draft
     }
 
+    func testPickerSizesForFivePreviewsAndSmallerSecondaryDisplays() {
+        let desktop = CGRect(x: 0, y: 25, width: 1440, height: 875)
+        XCTAssertEqual(RecentPreviewLayout.frame(for: 5, in: desktop).size, CGSize(width: 1124, height: 256))
+        XCTAssertEqual(RecentPreviewLayout.frame(for: 1, in: desktop).size, CGSize(width: 352, height: 256))
+        let secondary = CGRect(x: -800, y: -164, width: 800, height: 600)
+        for screen in [desktop, secondary] {
+            for count in 0...5 {
+                let frame = RecentPreviewLayout.frame(for: count, in: screen)
+                XCTAssertTrue(screen.insetBy(dx: 12, dy: 12).contains(frame))
+                XCTAssertEqual(frame.midX, screen.midX, accuracy: 0.5)
+                XCTAssertEqual(frame.midY, screen.midY, accuracy: 0.5)
+                if count > 0 { XCTAssertGreaterThan(frame.height, 200) }
+            }
+        }
+    }
+
     func testMixedFiveAndMouseChoicePreserveHistoryClipboardAndRecordingURLs() async throws {
         let (app, board) = try owner(history: true)
         defer { app.panels.closeAllPreviews() }
@@ -36,23 +52,31 @@ final class RecentPreviewTests: XCTestCase, PreviewFixtures, SilentRecordingFixt
         XCTAssertEqual(options.compactMap(\.format), [.mov, .gif])
         guard options.count == 5 else { return }
         if let path = ProcessInfo.processInfo.environment["KITPETCH_LAYOUT_DIR"] {
-            let picker = RecentPreviewPicker(options: options, store: app.store, choose: { _ in })
-            let host = NSHostingView(rootView: picker.environment(\.controlActiveState, .key))
-            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 620, height: 166),
-                                  styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            defer { window.close() }
-            host.sizingOptions = []
-            window.contentView = host
-            host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(250))
-            host.layoutSubtreeIfNeeded()
-            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: bitmap)
-            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
             let folder = URL(fileURLWithPath: path, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try png.write(to: folder.appendingPathComponent("RecentPreviews.png"))
+            func render(_ name: String, count: Int, width: CGFloat, scheme: ColorScheme) async throws {
+                let picker = RecentPreviewPicker(options: Array(options.prefix(count)), store: app.store, choose: { _ in })
+                let host = NSHostingView(rootView: picker.environment(\.controlActiveState, .key)
+                    .environment(\.colorScheme, scheme))
+                let frame = RecentPreviewLayout.frame(for: count, in: CGRect(x: 0, y: 0, width: width, height: 600))
+                let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                defer { window.close() }
+                host.sizingOptions = []
+                window.contentView = host
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(180))
+                host.layoutSubtreeIfNeeded()
+                XCTAssertFalse(window.isVisible)
+                XCTAssertEqual(host.bounds.size, frame.size)
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                try png.write(to: folder.appendingPathComponent(name))
+            }
+            try await render("RecentPreviews.png", count: 5, width: 1440, scheme: .light)
+            try await render("RecentPreviewsCompact.png", count: 5, width: 800, scheme: .dark)
+            try await render("RecentPreviewsSingle.png", count: 1, width: 1440, scheme: .light)
         }
         for option in options {
             let thumbnail = await option.thumbnail(in: app.store)
@@ -215,6 +239,9 @@ final class RecentPreviewTests: XCTestCase, PreviewFixtures, SilentRecordingFixt
         XCTAssertEqual(app.panels.previewIDs, [id])
         app.panels.closeAllPreviews()
         let file = try XCTUnwrap(options.first?.file?.url)
+        let thumbnail = await options.first?.thumbnail(in: app.store)
+        let pixels = try XCTUnwrap(StillFormat.pixels(of: XCTUnwrap(thumbnail)))
+        XCTAssertGreaterThanOrEqual(max(pixels.width, pixels.height), Int(2 * RecentPreviewLayout.tileWidth))
         try FileManager.default.removeItem(at: file)
         await app.panels.recent.restore(options, in: app)
         XCTAssertTrue(app.panels.previewIDs.isEmpty)

@@ -96,7 +96,8 @@ final class HistoryMergePanelTests: XCTestCase {
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(160))
         // Send events directly to this fixture window, never to the desktop.
-        func click(_ x: CGFloat, _ y: CGFloat = 241) async throws {
+        func click(_ x: CGFloat, _ row: CGFloat? = nil) async throws {
+            let y = row ?? (host.bounds.height - HistoryPanelView.headerHeight / 2)
             host.layoutSubtreeIfNeeded()
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y),

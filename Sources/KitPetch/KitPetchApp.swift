@@ -85,7 +85,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var historyResumeTimer: AnyCancellable?
     private var events = Set<AnyCancellable>()
     let historyMotion = HistoryMotion()
-    var panel: NSPanel?
+    private(set) var historyDismissal: HistoryDismissal?
+    var panel: NSPanel? {
+        didSet {
+            guard panel !== oldValue else { return }
+            historyDismissal = panel.map { HistoryDismissal(owner: self, panel: $0) }
+        }
+    }
     var quickLook: NSPanel?
     var quickItem: ClipRecord?
     var historyTarget: String?
@@ -315,11 +321,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func windowDidResignKey(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === panel else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.panel === window, !window.isKeyWindow, self.presentationDepth == 0,
-                  self.quickLook == nil, window.attachedSheet == nil else { return }
-            self.closeHistory()
-        }
+        historyDismissal?.resignedKey()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -329,7 +331,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func applicationDidResignActive(_ notification: Notification) {
         keys.appActivationChanged(false)
         statusMenuSession?.dismiss()
-        if presentationDepth == 0 && !isCapturing { closeHistory() }
+        if !isCapturing { historyDismissal?.deactivated() }
     }
 
     private func installMainMenu() {
