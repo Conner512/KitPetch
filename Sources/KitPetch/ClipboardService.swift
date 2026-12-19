@@ -205,7 +205,11 @@ final class ClipboardService {
         let count = board.changeCount
         if let copiedFile, copiedFile.generation != count { releaseFile() }
         guard count != seen else { return }
+        // The pasteboard daemon may not yet be reachable when waking up.
+        // Its first readable generation becomes the baseline, never a copy.
+        let hasBaseline = seen >= 0
         seen = count
+        guard hasBaseline, count >= 0 else { return }
         guard !isExcluded(previous?.bundleID), !isExcluded(current?.bundleID) else { return }
         if let note = accessNote {
             imports.removeAll()

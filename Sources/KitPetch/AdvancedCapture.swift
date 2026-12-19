@@ -33,7 +33,9 @@ final class AdvancedCapture {
     private weak var permissionWindow: NSWindow?
     private var scratch: RecordingScratch?
     private var recordingExcluded = false
+    private var skipRecordingHistory = false
     private let exclusions: Set<String>
+    private let visibility: CaptureVisibility
     private let originalSource = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     private var observers = Set<AnyCancellable>()
     private var clock: Timer?
@@ -68,6 +70,7 @@ final class AdvancedCapture {
     init(owner: AppController, tool: CaptureTool) {
         self.owner = owner
         exclusions = owner.prefs.excluded
+        visibility = owner.captureVisibility
         state = CaptureProgress(tool: tool, video: owner.prefs.videoFormat)
     }
 
@@ -75,7 +78,8 @@ final class AdvancedCapture {
         Task { [weak self] in
             guard let self, current, state.phase == .selecting else { return }
             do {
-                guard let result = try await picker.choose(state: state, hud: hud, exclusions: exclusions) else { close(); return }
+                guard let result = try await picker.choose(state: state, hud: hud, exclusions: exclusions,
+                                                          visibility: visibility) else { close(); return }
                 guard current else { return }
                 region = result
                 // The HUD is already visible. Watch for display changes even
@@ -105,6 +109,8 @@ final class AdvancedCapture {
                     useAutomatic = false
                 }
 
+                // A permission dialog may have run a nested event loop.
+                try result.desktopMask?.validate()
                 state.phase = result.action == .startRecording ? .starting : .running
                 let strip = CaptureStrip(state: state, togglePause: { [weak self] in self?.togglePause() },
                                          end: { [weak self] in self?.finishIfRunning() },
@@ -112,6 +118,12 @@ final class AdvancedCapture {
                 hud.present(result, strip: strip)
                 if result.action == .startRecording {
                     // Remember only eligibility, never the sequence of applications.
+                    // A pause at any point suppresses history even if it expires
+                    // before encoding finishes. A manually saved, non-private
+                    // file can still be reopened without creating history.
+                    owner?.$prefs.filter { !$0.recording }.sink { [weak self] _ in
+                        self?.skipRecordingHistory = true
+                    }.store(in: &observers)
                     checkRecordingSource(originalSource)
                     checkRecordingSource(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
                     workspace.publisher(for: NSWorkspace.didActivateApplicationNotification)
@@ -180,6 +192,10 @@ final class AdvancedCapture {
             }
         }, completion: { [weak self] image, message in
             guard let self, current, let controller = self.owner else { return }
+            if image != nil {
+                do { try region.desktopMask?.validate() }
+                catch { close(error.localizedDescription); return }
+            }
             var privacy = CapturePrivacy(owners: region.capturedBundleIDs)
             if let check = region.occlusionCheck {
                 privacy.record(check.result, for: check.candidates)
@@ -284,7 +300,7 @@ final class AdvancedCapture {
 
     private func checkRecordingSource(_ bundleID: String?) {
         guard let owner, !recordingExcluded else { return }
-        if !owner.prefs.recording { recordingExcluded = true }
+        if !owner.prefs.recording { skipRecordingHistory = true }
         if let bundleID, owner.prefs.excluded.contains(where: { $0.caseInsensitiveCompare(bundleID) == .orderedSame }) {
             recordingExcluded = true
         }
@@ -292,12 +308,15 @@ final class AdvancedCapture {
 
     private func presentRecording() {
         guard current, let owner, let draft = scratch else { return }
+        do { try region?.desktopMask?.validate() }
+        catch { close(error.localizedDescription); return }
         let target = region?.screen
         let elapsed = state.elapsed
         checkRecordingSource(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         checkRecordingSource(Bundle.main.bundleIdentifier)
         close()
-        owner.presentRecording(draft, on: target, elapsed: elapsed, excluded: recordingExcluded)
+        owner.presentRecording(draft, on: target, elapsed: elapsed, excluded: recordingExcluded,
+                               skipHistory: skipRecordingHistory)
     }
 
     private func close(_ error: String? = nil) {

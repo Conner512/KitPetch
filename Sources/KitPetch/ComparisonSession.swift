@@ -9,10 +9,12 @@ import SwiftUI
     @Published var old: CGImage? {
         didSet {
             let marks = manualActive ? manualMarks : selectedID.flatMap { annotations[$0] }
-            let newer = candidates.first { $0.id == selectedID }.map { $0.date > date } ?? false
+            let reference = candidates.first { $0.id == selectedID }
+            let order = ComparisonWorkspace.Order(reference: reference?.date, current: date,
+                                                  referenceID: reference?.id, currentID: captureID)
             workspace = old.map {
                 ComparisonWorkspace(old: $0, current: current, marks: marks, manual: manualActive,
-                                    alignment: manualActive ? manualLink : (alignment ?? candidateLink), newer: newer)
+                                    alignment: manualActive ? manualLink : (alignment ?? candidateLink), order: order)
             }
         }
     }
@@ -30,7 +32,19 @@ import SwiftUI
     @Published private(set) var dropError: String?
     var hasManualReference: Bool { manualReference != nil }
     var manualActive: Bool { manualReference != nil && old === manualReference && selectedID == nil }
+    // An update must not discard annotations on the visible or another
+    // cached pair, including edits not yet committed by the canvas.
+    var hasAnnotations: Bool {
+        if let workspace, workspace.drawing || workspace.editingText || workspace.marks != nil { return true }
+        if !manualActive && manualMarks != nil { return true }
+        return annotations.keys.contains { $0 != selectedID }
+    }
+
     weak var hostWindow: NSWindow?
+    weak var copyTarget: ClipboardService?
+    var outputFeedback: ((String, Bool) -> Void)?
+    var outputActivity: ((Bool) -> Void)?
+    @Published var outputTask: Task<Void, Never>?
     @Published var alignment: ComparisonAlignment?
     @Published var status: String? = "正在查找相似截图…"
     @Published var searching = true
@@ -76,6 +90,7 @@ import SwiftUI
     }
 
     func close() {
+        outputTask?.cancel()
         cancelSearch()
         cancelDrop()
         resetSelection()
@@ -415,6 +430,9 @@ extension AppController {
         }))
         host.sizingOptions = []
         session.hostWindow = window
+        session.copyTarget = clipboard
+        session.outputFeedback = { [weak self] message, warning in self?.toast(message, warning: warning) }
+        session.outputActivity = { [weak self] busy in self?.pendingStillExports += busy ? 1 : -1 }
         window.contentView = host
         comparisonWindow = window
         session.start(comparisons, id: reference.sessionID, autoSelect: true)

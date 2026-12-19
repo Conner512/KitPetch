@@ -92,7 +92,7 @@ final class ComparisonDropTests: XCTestCase {
         session.select(auto)
         try await settle(session)
         let autoPair = try XCTUnwrap(session.workspace)
-        XCTAssertEqual(autoPair.title(.history), "历史")
+        XCTAssertEqual(autoPair.title(.history), "变更前")
         let mark = EditorMark(kind: .rect, a: CGPoint(x: 20, y: 25), b: CGPoint(x: 150, y: 120), ink: .red, weight: 4)
         autoPair.canvas(.current).document.put(mark)
         let data = try XCTUnwrap(DesignFixture.note().outputPNG())

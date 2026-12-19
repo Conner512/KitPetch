@@ -314,7 +314,21 @@ final class HistoryStore: ObservableObject {
         return cache(cg, for: id)
     }
 
+    /// An explicitly restored preview needs the full image to support editing
+    /// and QR recognition. Reuse the serial reader and the exact SQL revision.
+    @MainActor func loadPreviewPixels(_ item: ClipRecord) async -> CGImage? {
+        guard !Task.isCancelled, item.isImage, isCurrentAndAccessible(item), let path = database?.path,
+              let image = await decoder.pixels(path: path, record: item),
+              !Task.isCancelled, isCurrentAndAccessible(item) else { return nil }
+        return image
+    }
+
     private actor ThumbnailDecoder {
+        func pixels(path: String, record: ClipRecord) -> CGImage? {
+            guard !Task.isCancelled, let data = try? read(path: path, record: record) else { return nil }
+            return ComparisonPixels.decode(data)
+        }
+
         func load(path: String, record: ClipRecord) -> CGImage? {
             guard !Task.isCancelled else { return nil }
             // Finish the read before decoding so a large thumbnail cannot

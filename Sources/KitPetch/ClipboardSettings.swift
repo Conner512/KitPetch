@@ -62,18 +62,18 @@ struct ClipboardSettings: View {
                 if prefs.recording, let clipboardNote {
                     Text(clipboardNote).clipboardNoteStyle()
                 } else if !prefs.recording {
-                    Text(!prefs.history ? "已关闭，不再保存新复制的内容" : "已暂停，恢复后只记录新内容")
+                    Text(!prefs.history ? "已关闭，不再保存新复制的内容" : "\(prefs.historyPause.menuTitle)，恢复后只记录新内容")
                         .clipboardNoteStyle()
                 }
             }
             Spacer(minLength: 0)
             if prefs.history && prefs.paused {
-                Button("恢复记录") { controller.toggleHistory() }
+                Button("恢复记录") { controller.setHistoryPause(.recording) }
             }
             Toggle("记录剪贴板历史", isOn: Binding(get: { prefs.history }, set: {
                 var updated = controller.prefs
                 updated.history = $0
-                updated.paused = false
+                updated.historyPause = .recording
                 controller.prefs = updated
             })).toggleStyle(KPSettingSwitch())
         }.padding(.vertical, 9).frame(minHeight: SettingsStyle.rowHeight)

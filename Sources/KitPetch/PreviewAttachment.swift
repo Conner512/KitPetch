@@ -22,7 +22,7 @@ final class PreviewAttachment: Sendable {
     /// Reuse a completed auto-save only if it still contains what we wrote.
     /// A new file at an old path must never replace the displayed screenshot.
     struct SavedImage {
-        private let url: URL
+        let url: URL
         private let digest: SHA256.Digest
         private let size: Int
 
@@ -44,7 +44,9 @@ final class PreviewAttachment: Sendable {
     init?(recording: RecordingScratch) {
         guard FileManager.default.isReadableFile(atPath: recording.url.path) else { return nil }
         self.url = recording.url
-        self.lease = Lease(recording: recording)
+        // A restored preview borrows an existing user or history file. In
+        // particular, never write a drag receipt beside one of those files.
+        self.lease = recording.isBorrowed ? nil : Lease(recording: recording)
         self.inlinePNG = nil
     }
 

@@ -81,7 +81,8 @@ final class ComparisonWorkspaceTests: XCTestCase {
         let shift = CGPoint(x: 150, y: 302)
         let registration = ComparisonAlignment(scale: 1, offset: shift, overlap: crop)
         let pair = try ComparisonWorkspace(old: tile(3612, 1614), current: tile(1098, 1128),
-                                           alignment: registration, newer: true)
+                                           alignment: registration, order: .init(reference: Date(timeIntervalSince1970: 30),
+                                                                                 current: Date(timeIntervalSince1970: 20)))
         let size = CGSize(width: 510, height: 452)
         func map(_ side: ComparisonWorkspace.Side) -> ComparisonProjection {
             pair.projection(side, size: size, density: 2)
@@ -97,7 +98,7 @@ final class ComparisonWorkspaceTests: XCTestCase {
                 XCTAssertEqual(p.y, destination.y, accuracy: 0.001)
             }
         }
-        XCTAssertEqual(pair.title(.history), "参考")
+        XCTAssertEqual(pair.title(.history), "变更后")
         XCTAssertEqual(right.frame.height, size.height - 28, accuracy: 0.001)
         XCTAssertLessThan(map(.history).frame.minX, 0)
         verify(anchor)

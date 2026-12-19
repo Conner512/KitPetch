@@ -121,7 +121,7 @@ final class CaptureService {
     // during completion. Clipboard and saved files get the composed pixels.
     private(set) var windowComposition: WindowComposition?
 
-    func capture(_ mode: CaptureMode, windowStyle: WindowCaptureStyle = .transparent,
+    func capture(_ mode: CaptureMode, visibility: CaptureVisibility, windowStyle: WindowCaptureStyle = .transparent,
                  excluding excluded: Set<String> = [], completion: @escaping (NSImage?, NSScreen?, String?) -> Void) {
         guard captureTask == nil else {
             completion(nil, nil, "正在截图，请先完成或取消当前选区。")
@@ -149,7 +149,8 @@ final class CaptureService {
                     completion(nil, nil, "找不到可截取的显示器。请检查屏幕录制权限。")
                     return
                 }
-                let candidates = mode == .window ? windowsFrontToBack(content.windows) : []
+                let previews = try visibility.panels.hiddenPreviews()
+                let candidates = mode == .window ? windowsFrontToBack(content.windows.filter { !previews.contains($0.windowID) }) : []
                 guard mode != .window || !candidates.isEmpty else {
                     completion(nil, nil, "当前桌面没有可截取的窗口。")
                     return
@@ -168,18 +169,21 @@ final class CaptureService {
                 try await Task.sleep(for: .milliseconds(75))
                 let screen = choice.target.screen
                 let check: OcclusionCheck?
+                let mask: CaptureVisibility.Mask?
                 switch mode {
                 case .window:
                     // A desktop-independent filter captures only the selected
                     // window. The app with keyboard focus can be unrelated.
+                    guard let window = choice.window else { throw CaptureVisibility.Failure.previews }
+                    try visibility.checkWindow(window.windowID)
+                    mask = nil
                     privacy = CapturePrivacy(windowOwner: choice.window.flatMap(windowOwner))
                     check = nil
-                case .area, .screen:
-                    check = await preparePrivacyCheck(choice, initial: content, excluding: excluded)
-                case .screenText:
-                    check = nil
+                case .area, .screen, .screenText:
+                    (mask, check) = try await prepareDisplayCapture(choice, initial: content,
+                                                                   excluding: excluded, visibility: visibility)
                 }
-                let image = try await screenshot(choice, check: check)
+                let image = try await screenshot(choice, mask: mask, check: check)
                 if let check { privacy.record(check.result, for: check.candidates) }
                 guard var background = windowStyle.background(for: mode, modifiers: choice.modifiers,
                                                               desktop: { .wallpaper },
@@ -200,6 +204,8 @@ final class CaptureService {
                 }
                 windowComposition = WindowComposition(original: image, background: background)
                 completion(result, screen, nil)
+            } catch let failure as CaptureVisibility.Failure {
+                completion(nil, nil, Task.isCancelled ? nil : failure.localizedDescription)
             } catch {
                 completion(nil, nil, Task.isCancelled ? nil : "截图失败，请确认窗口仍可见，并检查屏幕录制权限。")
             }
@@ -232,28 +238,31 @@ final class CaptureService {
         }
     }
 
-    private func preparePrivacyCheck(_ choice: CaptureChoice, initial: SCShareableContent,
-                                     excluding excluded: Set<String>) async -> OcclusionCheck? {
+    private func prepareDisplayCapture(_ choice: CaptureChoice, initial: SCShareableContent,
+                                       excluding excluded: Set<String>, visibility: CaptureVisibility)
+        async throws -> (CaptureVisibility.Mask, OcclusionCheck?) {
         let display = choice.target.display
         let rules = Set(excluded.map { $0.lowercased() })
         // The user can move a protected window while the picker is open.
-        // Refresh at mouse-up only when a protected app may be running.
+        // Refresh after selection if the desktop or protected windows matter.
         let running = NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
         let known = initial.applications.map(\.bundleIdentifier) + initial.windows.compactMap { $0.owningApplication?.bundleIdentifier }
         let possible = Set((running + known).filter {
             rules.contains($0.lowercased())
         })
         let content: SCShareableContent
-        if possible.isEmpty {
+        if possible.isEmpty && visibility.showDesktopIcons {
             content = initial
         } else {
             guard let current = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
                   current.displays.contains(where: { $0.displayID == display.displayID && $0.frame == display.frame }) else {
+                guard visibility.showDesktopIcons else { throw CaptureVisibility.Failure.desktop }
                 privacy = CapturePrivacy(owners: possible)
-                return nil
+                return (try visibility.mask(display: display, content: initial, excludeControls: false), nil)
             }
             content = current
         }
+        let mask = try visibility.mask(display: display, content: content, excludeControls: false)
         let owners = CaptureWindowSource.owners(
             mode: choice.area == nil ? .screen : .area, selected: nil, display: display.frame,
             screenSize: choice.target.screen.frame.size, area: choice.area, protecting: excluded,
@@ -262,10 +271,10 @@ final class CaptureService {
                                     layer: $0.windowLayer, onScreen: $0.isOnScreen)
             })
         privacy = CapturePrivacy(owners: owners)
-        return OcclusionCheck(candidates: privacy.candidates(in: excluded), display: display, content: content)
+        return (mask, OcclusionCheck(candidates: privacy.candidates(in: excluded), display: display, content: content, mask: mask))
     }
 
-    private func screenshot(_ choice: CaptureChoice, check: OcclusionCheck?) async throws -> NSImage {
+    private func screenshot(_ choice: CaptureChoice, mask: CaptureVisibility.Mask?, check: OcclusionCheck?) async throws -> NSImage {
         let filter: SCContentFilter
         let config = SCStreamConfiguration()
         let screen = choice.target.screen
@@ -285,7 +294,8 @@ final class CaptureService {
             scale = native.isFinite && native >= 1 ? native : screen.backingScaleFactor
             area = nil
         } else {
-            filter = SCContentFilter(display: choice.target.display, excludingWindows: [])
+            guard let mask else { throw CaptureVisibility.Failure.previews }
+            filter = mask.filter
             area = choice.area.map { CaptureGeometry.flipped($0, height: screen.frame.height) }
             size = area?.size ?? screen.frame.size
             scale = CaptureRaster.scale(filter: CGFloat(filter.pointPixelScale), backing: screen.backingScaleFactor)
@@ -293,6 +303,7 @@ final class CaptureService {
         let grid = StillCaptureGrid(size: size, area: area, scale: scale)
         grid.configure(config, wideGamut: screen.canRepresent(.p3))
         let captured = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        try mask?.desktop?.validate()
         guard let result = grid.extract(captured) else { throw CocoaError(.fileReadCorruptFile) }
         await check?.inspect(result, grid: grid, wideGamut: screen.canRepresent(.p3))
         return StillFormat.image(result, logicalSize: size)

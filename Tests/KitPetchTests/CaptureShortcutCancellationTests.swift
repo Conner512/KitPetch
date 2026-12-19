@@ -5,11 +5,15 @@ import XCTest
 final class CaptureShortcutCancellationTests: XCTestCase {
     @MainActor func testStillShortcutCancelsPreparationOnceAndAllowsNextCapture() async {
         let service = CaptureService()
+        let panels = ImagePanels(availableScreens: { [] })
+        panels.suspendForCapture()
+        defer { panels.finishCapture() }
+        let visibility = CaptureVisibility(panels: panels, showDesktopIcons: true)
         XCTAssertFalse(service.cancelSelectionForShortcut())
         for mode in [CaptureMode.area, .window, .screenText, .screen] {
             let finished = expectation(description: "Cancelled capture finishes normally")
             finished.assertForOverFulfill = true
-            service.capture(mode) { image, screen, error in
+            service.capture(mode, visibility: visibility) { image, screen, error in
                 XCTAssertNil(image)
                 XCTAssertNil(screen)
                 XCTAssertNil(error)

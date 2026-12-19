@@ -22,6 +22,20 @@ enum UpdateChannel: String {
 /// offer. Finish this cycle so the next check always reads the selected feed.
 @MainActor
 private final class UpdateUserDriver: SPUStandardUserDriver {
+    weak var app: AppController?
+
+    override func showInstallingUpdate(withApplicationTerminated terminated: Bool,
+                                       retryTerminatingApplication retry: @escaping () -> Void) {
+        super.showInstallingUpdate(withApplicationTerminated: terminated, retryTerminatingApplication: retry)
+        app?.updates.restart.installerReady(applicationTerminated: terminated) { [weak app] in
+            // Do not generate a second quit event if a new edit is in progress.
+            // The original event still goes through the delegate's safety check.
+            guard let app, app.readyForUpdateRestart, !app.comparisons.hasPendingWrites,
+                  NSApp.modalWindow == nil else { return }
+            NSApp.terminate(nil)
+        }
+    }
+
     override func showUpdateFound(with item: SUAppcastItem, state: SPUUserUpdateState,
                                   reply: @escaping (SPUUserUpdateChoice) -> Void) {
         if !state.userInitiated && state.stage == .notDownloaded {
@@ -36,6 +50,7 @@ private final class UpdateUserDriver: SPUStandardUserDriver {
 @MainActor
 final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconcurrency SPUStandardUserDriverDelegate {
     static let releases = URL(string: "https://github.com/Conner512/KitPetch/releases")!
+    let restart = UpdateRestart()
     private let windowPlacement = UpdateWindowPlacement()
     private var updater: SPUUpdater?
     private var subscriptions = Set<AnyCancellable>()
@@ -121,6 +136,7 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         owner = app
         windowPlacement.observe { [weak app] in app?.settings }
         let driver = UpdateUserDriver(hostBundle: .main, delegate: self)
+        driver.app = app
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: driver, delegate: self)
         // Keep the app's regular Sparkle timer off while a wall-clock
         // schedule is active, including the first run-loop after startup.
@@ -135,7 +151,10 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         }
         self.updater = updater
         updater.publisher(for: \.sessionInProgress).removeDuplicates()
-            .sink { [weak self] in self?.channelLocked = $0 }.store(in: &subscriptions)
+            .sink { [weak self] in
+                self?.channelLocked = $0
+                if !$0 { self?.restart.reset() }
+            }.store(in: &subscriptions)
         updater.publisher(for: \.canCheckForUpdates).sink { [weak self] in self?.canCheck = $0 }
             .store(in: &subscriptions)
         updater.publisher(for: \.automaticallyChecksForUpdates).sink { [weak self] value in
@@ -279,11 +298,17 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
 
     func updaterShouldRelaunchApplication(_ updater: SPUUpdater) -> Bool {
         guard let owner else { return false }
-        guard owner.readyForUpdateRestart else {
-            owner.inform("请稍后再安装更新", "请先完成截图、录制或导出，保存编辑内容并处理悬浮预览，然后重新检查更新。")
-            return false
-        }
-        return true
+        return restart.canRelaunch(owner)
+    }
+
+    func updater(_ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
+                 untilInvokingBlock installHandler: @escaping () -> Void) -> Bool {
+        guard let owner else { return false }
+        return restart.postponeIfNeeded(owner.comparisons, resume: installHandler)
+    }
+
+    func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        restart.willRelaunch()
     }
 }
 
@@ -291,6 +316,7 @@ extension AppController {
     var readyForUpdateRestart: Bool {
         !isCapturing && advancedCapture == nil && pendingStillExports == 0 && pendingRecordingUpdates == 0
             && !panels.hasBusyRecording && !panels.hasPendingPreview && !editorDirty
+            && comparisons.session?.hasAnnotations != true && presentationDepth == 0
     }
 }
 

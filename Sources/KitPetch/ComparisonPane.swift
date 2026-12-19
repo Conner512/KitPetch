@@ -33,6 +33,7 @@ struct ComparisonPane: NSViewRepresentable {
         required init?(coder: NSCoder) { fatalError() }
 
         func update(_ next: ComparisonPane) {
+            if pane?.pair !== next.pair { next.pair.observe(editor) }
             let canvas = next.pair.canvas(next.side)
             if pane?.pair !== next.pair || editor.stage?.brush.tool != canvas.brush.tool ||
                 editor.stage?.brush.maskMode != canvas.brush.maskMode {

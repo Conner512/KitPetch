@@ -2,9 +2,9 @@ import AppKit
 import Carbon.HIToolbox
 
 enum ShortcutAction: String, CaseIterable, Codable {
-    case area, window, screen, history, plainText, allInOne, screenText, scroll, video
+    case area, window, screen, history, plainText, allInOne, screenText, scroll, video, restorePreview
 
-    static let captureCommands: [Self] = [.allInOne, .area, .window, .screen, .scroll, .screenText, .video]
+    static let captureCommands: [Self] = [.allInOne, .area, .window, .screen, .scroll, .screenText, .video, .restorePreview]
 
     var title: String {
         switch self {
@@ -16,13 +16,15 @@ enum ShortcutAction: String, CaseIterable, Codable {
         case .video: return CaptureTool.video.title
         case .screenText: return "屏幕取字"
         case .history: return "打开剪贴板"
+        case .restorePreview: return "恢复预览"
         case .plainText: return "纯文本粘贴"
         }
     }
 
-    var standard: KeyChord {
+    var standard: KeyChord? {
         let key: Int
         switch self {
+        case .restorePreview: return nil
         case .allInOne: key = kVK_ANSI_S
         case .area: key = kVK_ANSI_A
         case .window: key = kVK_ANSI_W
@@ -207,7 +209,9 @@ struct KeyChord: Codable, Hashable {
     private var monitor: Any?
     private weak var recordingWindow: NSWindow?
     private static let storageKey = "KitPetch.shortcuts.v1"
-    private static let standard = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.map { ($0, $0.standard) })
+    private static let standard = Dictionary(uniqueKeysWithValues: ShortcutAction.allCases.compactMap { action in
+        action.standard.map { (action, $0) }
+    })
 
     init(defaults: UserDefaults = .standard, registry: HotKeyRegistry? = nil) {
         self.defaults = defaults
@@ -227,20 +231,22 @@ struct KeyChord: Codable, Hashable {
     private static func upgraded(_ saved: [ShortcutAction: KeyChord]) -> [ShortcutAction: KeyChord] {
         var result = saved
         for action in ShortcutAction.allCases where result[action] == nil {
-            if !result.values.contains(action.standard) { result[action] = action.standard }
+            if let chord = action.standard, !result.values.contains(chord) { result[action] = chord }
         }
         return result
     }
 
     var issue: String? {
         guard !failures.isEmpty else { return nil }
-        if failures.count == 1, let action = failures.first, chords[action] == nil,
-           let owner = chords.first(where: { $0.value == action.standard })?.key {
-            return "\(action.standard.label) 已用于“\(owner.title)”。请为“\(action.title)”设置其他快捷键。"
+        if failures.count == 1, let action = failures.first, chords[action] == nil, let proposed = action.standard,
+           let owner = chords.first(where: { $0.value == proposed })?.key {
+            return "\(proposed.label) 已用于“\(owner.title)”。请为“\(action.title)”设置其他快捷键。"
         }
         let names = ShortcutAction.allCases.filter { failures.contains($0) }.map { $0.title }.joined(separator: "、")
         return "无法启用\(names)的快捷键，请检查是否被占用或更换组合。"
     }
+
+    func isAssigned(_ action: ShortcutAction) -> Bool { chords[action] != nil }
 
     func label(_ action: ShortcutAction) -> String { chords[action]?.label ?? "未设置" }
 
@@ -252,7 +258,7 @@ struct KeyChord: Codable, Hashable {
         item.allowsAutomaticKeyEquivalentLocalization = false
         item.toolTip = nil
         if #available(macOS 14.4, *) { item.subtitle = nil }
-        guard recording == nil else { return }
+        guard recording == nil, action.standard != nil || chords[action] != nil else { return }
         guard let chord = chords[action], !failures.contains(action) else {
             item.toolTip = "快捷键未启用，可在“设置”中的“快捷键”重新指定。"
             if #available(macOS 14.4, *) { item.subtitle = "快捷键未启用" }
@@ -283,13 +289,13 @@ struct KeyChord: Codable, Hashable {
         guard running, recording == nil else { return }
         let rejected = registry.install(chords) { [weak self] action in
             guard let self, self.running, !self.useLocalKeys, self.recording == nil,
-                  !self.failures.contains(action) else { return }
+                  self.chords[action] != nil, !self.failures.contains(action) else { return }
             self.invoke(action)
         }
         // Check conflicts even when assigning shortcuts in the frontmost window.
         if useLocalKeys { registry.suspendBindings() }
         if let escape { registry.setEscape(escape) }
-        let issues = rejected.union(Set(ShortcutAction.allCases).subtracting(chords.keys))
+        let issues = rejected.union(Set(Self.standard.keys).subtracting(chords.keys))
         if issues != failures { failures = issues }
     }
 
@@ -388,6 +394,14 @@ struct KeyChord: Codable, Hashable {
         }
         var candidate = chords
         candidate[action] = chord
+        apply(candidate)
+    }
+
+    func clearOptionalShortcut(_ action: ShortcutAction) {
+        guard action.standard == nil, chords[action] != nil else { return }
+        endRecording()
+        var candidate = chords
+        candidate[action] = nil
         apply(candidate)
     }
 

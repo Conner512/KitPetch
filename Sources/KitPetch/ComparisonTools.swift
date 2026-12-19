@@ -1,11 +1,33 @@
 import SwiftUI
-import UniformTypeIdentifiers
+
+@MainActor
+struct ComparisonCopyButton: View {
+    let compact: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            if compact {
+                Image(systemName: "doc.on.doc")
+                    .frame(width: 28, height: 30).contentShape(Rectangle())
+            } else {
+                Label("复制对照图", systemImage: "doc.on.doc")
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("复制对照图")
+        .help("复制对照图 · 包含两张完整截图及标注，敏感内容请用实色遮挡")
+    }
+}
 
 @MainActor
 struct ComparisonTools: View {
     @ObservedObject var pair: ComparisonWorkspace
     let canSlide: Bool
     @Binding var sideBySide: Bool
+    let compact: Bool
+    let busy: Bool
+    let copy: () -> Void
     let export: () -> Void
 
     private var linkHelp: String {
@@ -69,7 +91,9 @@ struct ComparisonTools: View {
                 }.keyboardShortcut(pair.editingText ? nil : KeyboardShortcut("z", modifiers: [.command, .shift]))
                 .disabled(!pair.canRedo).help("重做\(pair.title(pair.active))截图的标注").accessibilityLabel("重做")
             }
-            Button("导出并排图…", action: export)
+            ComparisonCopyButton(compact: compact, action: copy).disabled(busy)
+            Button("导出对照图…", action: export)
+                .disabled(busy)
                 .buttonStyle(.borderedProminent).controlSize(.regular)
                 .help("按原始像素导出两张完整截图及标注。敏感内容请用实色遮挡")
         }
@@ -117,14 +141,15 @@ struct ComparisonPairStage: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            pane(.history, date: historyDate)
+            pane(pair.order.left)
             Divider()
-            pane(.current, date: currentDate)
+            pane(pair.order.right)
         }
     }
 
-    private func pane(_ side: ComparisonWorkspace.Side, date: String) -> some View {
+    private func pane(_ side: ComparisonWorkspace.Side) -> some View {
         GeometryReader { proxy in
+            let date = side == .history ? historyDate : currentDate
             let size = CGSize(width: proxy.size.width, height: max(1, proxy.size.height - 40))
             let crop = pair.document(side).state.crop
             let title = pair.title(side)
@@ -202,41 +227,5 @@ struct ComparisonZoomControls: View {
             .keyboardShortcut(shortcuts ? KeyboardShortcut("=") : nil)
         }
         .buttonStyle(.plain).padding(2).background(KPGlass(radius: 16))
-    }
-}
-
-extension ComparisonSession {
-    func exportPair(_ pair: ComparisonWorkspace) {
-        guard let window = hostWindow, workspace === pair else { return }
-        pair.commitText()
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.canCreateDirectories = true
-        panel.title = "导出并排图"
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.dateFormat = "yyyy-MM-dd HH.mm.ss.SSS"
-        panel.nameFieldStringValue = "KitPetch 对照 " + format.string(from: Date()) + ".png"
-        let reference = pair.title(.history) == "参考" ? "参考图" : "历史截图"
-        panel.message = "按原始尺寸保存完整画面，左侧为\(reference)，右侧为当前截图。"
-        panel.beginSheetModal(for: window) { [weak self, weak pair, weak window] response in
-            guard response == .OK, let self, let pair, let window, self.workspace === pair,
-                  let url = panel.url else { return }
-            self.validateSelection()
-            guard self.workspace === pair else { return }
-            func fail(_ text: String) {
-                let alert = NSAlert()
-                alert.messageText = "无法导出并排图"
-                alert.informativeText = text
-                alert.beginSheetModal(for: window)
-            }
-            guard let image = pair.flattened(), let data = StillFormat.pngData(image, dpi: nil) else {
-                fail("合成后的图片过大或内存不足。原截图和标注均已保留。")
-                return
-            }
-            do { try StillExport(format: .png, maximumBytes: .max).writeCopy(data, to: url) }
-            catch StillExportError.wouldOverwrite { fail("已存在同名文件。请更换名称以保存新副本。") }
-            catch { fail(error.localizedDescription) }
-        }
     }
 }

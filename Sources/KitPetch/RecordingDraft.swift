@@ -7,17 +7,27 @@ import UniformTypeIdentifiers
 final class RecordingScratch: Sendable {
     let format: RecordingFormat
     let url: URL
-    private let directory: URL
+    private let directory: URL?
+    var isBorrowed: Bool { directory == nil }
+
+    /// A borrowed recording is owned by history or by the user. Restoration
+    /// must never delete its parent directory or create a second media file.
+    init(borrowing url: URL, format: RecordingFormat) {
+        self.format = format
+        self.url = url
+        directory = nil
+    }
 
     init(format: RecordingFormat, base: URL = FileManager.default.temporaryDirectory) throws {
         self.format = format
-        directory = base.appendingPathComponent("KitPetch-Draft-" + UUID().uuidString, isDirectory: true)
+        let directory = base.appendingPathComponent("KitPetch-Draft-" + UUID().uuidString, isDirectory: true)
+        self.directory = directory
         url = directory.appendingPathComponent("Capture").appendingPathExtension(format.rawValue)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
     }
 
-    deinit { try? FileManager.default.removeItem(at: directory) }
+    deinit { if let directory { try? FileManager.default.removeItem(at: directory) } }
 }
 
 struct RecordingInfo: Equatable {
@@ -43,12 +53,29 @@ extension AppController {
     /// Keep the pending card until explicit save or dismissal, even if
     /// the user hid automatic *still* previews or paused clipboard history.
     @discardableResult
-    func presentRecording(_ file: RecordingScratch, on screen: NSScreen?, elapsed: Int, excluded: Bool = false) -> RecordingDraft {
-        let draft = RecordingDraft(owner: self, source: file, elapsed: elapsed, excluded: excluded)
+    func presentRecording(_ file: RecordingScratch, on screen: NSScreen?, elapsed: Int, excluded: Bool = false,
+                          skipHistory: Bool = false) -> RecordingDraft {
+        let draft = RecordingDraft(owner: self, source: file, elapsed: elapsed, excluded: excluded,
+                                   skipHistory: skipHistory)
+        showRecording(draft, on: screen, restored: false)
+        draft.prepare()
+        return draft
+    }
+
+    @discardableResult
+    func restoreRecording(_ clip: RecordingClip, item: RecentPreviews.Item) -> RecordingDraft {
+        let file = RecordingScratch(borrowing: clip.url, format: clip.format)
+        let draft = RecordingDraft(owner: self, source: file, elapsed: 0, restoration: item)
+        showRecording(draft, on: self.screen, restored: true)
+        draft.reopen(clip, record: item.record)
+        return draft
+    }
+
+    private func showRecording(_ draft: RecordingDraft, on screen: NSScreen?, restored: Bool) {
         panels.previewOnLeft = prefs.previewOnLeft
-        panels.preview(draft.placeholder, on: screen, outcome: CaptureOutcome(copyStatus: nil),
+        panels.preview(draft.placeholder, on: screen, outcome: CaptureOutcome(copyStatus: nil, saved: restored),
                        seconds: prefs.previewSeconds, reference: draft.reference,
-                       record: nil, recording: draft, drag: { [weak draft] in draft?.dragAttachment() }) { [weak draft] action in
+                       record: nil, recording: draft, restoring: restored, drag: { [weak draft] in draft?.dragAttachment() }) { [weak draft] action in
             switch action {
             case .edit: draft?.edit()
             case .save: draft?.chooseDestination()
@@ -57,14 +84,12 @@ extension AppController {
             }
             return false   // Keep the card until the export has actually succeeded.
         }
-        draft.prepare()
-        return draft
     }
 }
 
 @MainActor
 final class RecordingDraft: NSObject, NSWindowDelegate {
-    let reference = ShotReference(id: nil)
+    let reference: ShotReference
     private weak var owner: AppController?
     private var source: RecordingScratch?
     private(set) var info: RecordingInfo
@@ -88,12 +113,27 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
         return image
     }
 
-    init(owner: AppController, source: RecordingScratch, elapsed: Int, excluded: Bool = false) {
-        recordingClipboard = RecordingClipboard(owner: owner, excluded: excluded, preparesDrag: true)
+    private var restoration: RecentPreviews.Item?
+    var canReadSource: Bool {
+        guard let restoration else { return source != nil }
+        guard let owner else { return false }
+        return restoration.valid(in: owner.store)
+    }
+
+    init(owner: AppController, source: RecordingScratch, elapsed: Int, excluded: Bool = false,
+         skipHistory: Bool = false, restoration: RecentPreviews.Item? = nil) {
+        let reference = restoration?.reference ?? ShotReference(id: nil)
+        self.restoration = restoration
+        self.reference = reference
+        recordingClipboard = RecordingClipboard(owner: owner, excluded: excluded || skipHistory || restoration != nil, preparesDrag: true)
         self.owner = owner
         self.source = source
         info = RecordingInfo(format: source.format, duration: TimeInterval(elapsed), phase: .preparing)
         super.init()
+        guard !excluded else { return }
+        recordingClipboard.onPublished = { [weak owner] url, record in
+            owner?.panels.recent.remember(reference, record: record, movie: url)
+        }
     }
 
     private func update(_ phase: RecordingInfo.Phase, thumbnail: NSImage? = nil) {
@@ -103,6 +143,21 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
         owner?.panels.refreshRecording(self, thumbnail: thumbnail)
     }
 
+    fileprivate func reopen(_ clip: RecordingClip, record: ClipRecord?) {
+        guard let source, source.isBorrowed else { return }
+        recordingClipboard.reuse(source, record: record)
+        activate(clip)
+    }
+
+    private func activate(_ clip: RecordingClip) {
+        self.clip = clip
+        selection = clip.fullRange
+        let initial = RecordingFrameEdit(sourceSize: clip.size)
+        frameEdit = initial
+        playback = RecordingPlayback(clip: clip, range: clip.fullRange, frameEdit: initial)
+        update(.ready, thumbnail: clip.hasPoster ? Self.image(clip.poster) : nil)
+    }
+
     func prepare() {
         guard let source, loading == nil else { return }
         loading = Task { [weak self, source] in
@@ -110,13 +165,8 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
             do {
                 let clip = try await RecordingClip.load(url: source.url, format: source.format)
                 guard let self, !Task.isCancelled, self.source === source else { return }
-                self.clip = clip
-                selection = clip.fullRange
-                let initial = RecordingFrameEdit(sourceSize: clip.size)
-                frameEdit = initial
-                playback = RecordingPlayback(clip: clip, range: clip.fullRange, frameEdit: initial)
-                recordingClipboard.update(clip: clip, range: clip.fullRange, frameEdit: initial, source: source)
-                update(.ready, thumbnail: clip.hasPoster ? Self.image(clip.poster) : nil)
+                activate(clip)
+                recordingClipboard.update(clip: clip, range: clip.fullRange, frameEdit: RecordingFrameEdit(sourceSize: clip.size), source: source)
                 if editWhenReady { edit() }
             } catch {
                 guard let self, !Task.isCancelled, self.source === source else { return }
@@ -132,12 +182,12 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
     }
 
     func copyFile() {
-        guard !busy, info.phase == .ready, editor == nil, source != nil else { return }
+        guard !busy, info.phase == .ready, editor == nil, canReadSource else { return }
         recordingClipboard.copy()
     }
 
     func dragAttachment() -> PreviewAttachment? {
-        guard source != nil, !busy, editor == nil else { return nil }
+        guard canReadSource, !busy, editor == nil else { return nil }
         guard info.phase == .ready, !recordingClipboard.isUpdating else {
             if info.phase != .originalOnly { owner?.toast("正在准备录制文件，请稍后再拖出。") }
             return nil
@@ -154,9 +204,34 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
     }
 
     func edit() {
-        guard let owner, source != nil, !busy, !owner.isCapturing else { return }
+        guard let owner, let source, canReadSource, !busy, !owner.isCapturing else { return }
         if info.phase == .preparing { editWhenReady = true; return }
         guard let clip, let selection else { chooseDestination(); return }
+        // A committed trim replaces the managed file. Only an explicit edit
+        // needs an independent source to extend that trim again; restoring,
+        // playing and copying the card always borrow the original.
+        if let id = restoration?.record?.id, owner.store.ownsRecording(id) {
+            playback?.stop()
+            update(.preparing)
+            loading = Task { [weak self, weak owner] in
+                defer { self?.loading = nil }
+                do {
+                    let file = try await Self.editSource(source)
+                    let loaded = try await RecordingClip.load(url: file.url, format: file.format)
+                    guard let self, let owner, !Task.isCancelled, self.source === source else { return }
+                    guard canReadSource else { owner.panels.closePreview(matching: reference); return }
+                    self.source = file
+                    restoration = nil
+                    activate(loaded)
+                    edit()
+                } catch {
+                    guard let self, !Task.isCancelled, self.source === source else { return }
+                    update(.ready)
+                    owner?.toast("无法准备录制编辑，请重试。", warning: true)
+                }
+            }
+            return
+        }
         if let editor {
             owner.focus(editor)
             editor.orderFrontRegardless()
@@ -183,6 +258,13 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
         editor = window
         update(.ready)
         owner.focus(window)
+    }
+
+    private nonisolated static func editSource(_ source: RecordingScratch) async throws -> RecordingScratch {
+        try Task.checkCancellation()
+        let scratch = try RecordingScratch(format: source.format)
+        try FileManager.default.copyItem(at: source.url, to: scratch.url)
+        return scratch
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
@@ -222,7 +304,7 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
     }
 
     func chooseDestination(_ range: ClosedRange<TimeInterval>? = nil, frameEdit: RecordingFrameEdit? = nil) {
-        guard let owner, source != nil, !busy, info.phase != .preparing, !owner.isCapturing else { return }
+        guard let owner, canReadSource, !busy, info.phase != .preparing, !owner.isCapturing else { return }
         playback?.pause()
         let save = NSSavePanel()
         save.title = "保存 \(info.format.title)"
@@ -301,6 +383,7 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
 
     func confirmDismiss(all: Bool) -> Bool {
         guard let owner, !busy else { return false }
+        if !all, restoration != nil, !recordingClipboard.isUpdating { return true }
         if !all && recordingClipboard.hasHistory && !recordingClipboard.isUpdating {
             return owner.inform("关闭录制预览？", "仍可从剪贴板历史中查看。历史清理后副本会被删除，需要长期保留请另存为。",
                                 button: "关闭预览", secondary: "取消")

@@ -76,8 +76,21 @@ enum RecordingFormat: String, CaseIterable, Codable {
 
 struct Preferences: Codable, Equatable {
     var onboarded = false
-    var history = true
-    var paused = false
+    var history = true {
+        didSet { if !history { paused = false } }
+    }
+    // Keep the legacy pause bit so older installs also fail closed on downgrade.
+    var paused = false {
+        didSet { resumeDate = nil }
+    }
+    private var resumeDate: Date?
+    var historyPause: HistoryPause {
+        get { paused ? resumeDate.map(HistoryPause.until) ?? .indefinitely : .recording }
+        set {
+            paused = newValue != .recording
+            if case .until(let date) = newValue { resumeDate = date }
+        }
+    }
     var autoCopy = true
     private var storedComparison: ComparisonPolicy?
     var comparison: ComparisonPolicy {
@@ -85,6 +98,11 @@ struct Preferences: Codable, Equatable {
         set { storedComparison = newValue }
     }
     var showPreview = true
+    private var storedDesktopIconsDuringCapture: Bool?
+    var showDesktopIconsDuringCapture: Bool {
+        get { storedDesktopIconsDuringCapture ?? true }
+        set { storedDesktopIconsDuringCapture = newValue }
+    }
     var previewSeconds = PreviewTiming.defaultSeconds
     // Optional so V0.1.0 payloads still decode without losing unrelated settings.
     var previewTimingVersion: Int? = 1
@@ -220,6 +238,10 @@ struct Preferences: Codable, Equatable {
             }
             if loaded.previewSeconds != 0 && !PreviewTiming.allowed.contains(loaded.previewSeconds) {
                 loaded.previewSeconds = PreviewTiming.defaultSeconds
+            }
+            if (!loaded.history && loaded.paused) || loaded.historyPause.expired(at: .now) {
+                loaded.historyPause = .recording
+                migrated = true
             }
             if migrated { loaded.save(defaults) }
             return loaded

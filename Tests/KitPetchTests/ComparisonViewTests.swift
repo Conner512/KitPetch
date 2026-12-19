@@ -74,6 +74,13 @@ final class ComparisonViewTests: XCTestCase {
         XCTAssertGreaterThan(try pixel(150).redComponent, 0.95)
         for _ in 0..<24 { XCTAssertTrue(surface.accessibilityPerformDecrement()) }
         XCTAssertGreaterThan(try pixel(46).blueComponent, 0.95)
+        for _ in 0..<10 { XCTAssertTrue(surface.accessibilityPerformIncrement()) }
+        let now = Date()
+        let pair = ComparisonWorkspace(old: old, current: current,
+                                       order: .init(reference: now.addingTimeInterval(-60), current: now))
+        surface.update(.init(image: current, previous: old, region: region, density: 1, zoom: .constant(1), pair: pair))
+        XCTAssertGreaterThan(try pixel(46).blueComponent, 0.95)
+        XCTAssertGreaterThan(try pixel(150).redComponent, 0.95)
         XCTAssertFalse(window.isVisible)
     }
 
@@ -128,6 +135,7 @@ final class ComparisonViewTests: XCTestCase {
         model.old = old
         model.alignment = .init(scale: 1, offset: .zero, overlap: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         model.candidates = candidates
+        try await render("ComparisonSliderCompact")
         window.setContentSize(CGSize(width: 1060, height: 720))
         try await render("ComparisonSlider")
         model.alignment = nil

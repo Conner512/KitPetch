@@ -18,6 +18,8 @@ struct ComparisonView: View {
         return ComparisonRegion(current: dimensions(session.current), old: dimensions(old), alignment: registration)
     }
 
+    private var outputBusy: Bool { session.outputTask != nil || session.loadingDrop }
+
     private var split: ComparisonRegion? { sideBySide ? nil : region }
 
     private func dimensions(_ image: CGImage) -> CGSize {
@@ -40,7 +42,9 @@ struct ComparisonView: View {
             VStack(spacing: 0) {
                 Group {
                     if split == nil, let pair = session.workspace {
-                        ComparisonTools(pair: pair, canSlide: region != nil, sideBySide: $sideBySide) {
+                        ComparisonTools(pair: pair, canSlide: region != nil, sideBySide: $sideBySide,
+                                        compact: frame.size.width < 900, busy: outputBusy,
+                                        copy: { session.renderPair(pair) }) {
                             session.exportPair(pair)
                         }
                     } else {
@@ -65,7 +69,7 @@ struct ComparisonView: View {
                     .fill(KP.accent.opacity(0.07))
                     .strokeBorder(KP.accent, lineWidth: 2)
                     .overlay {
-                        Label(session.manualActive || session.old != nil ? "松开以替换左侧参考图" : "松开以并排对照", systemImage: "photo.badge.plus")
+                        Label(session.old != nil ? "松开以替换参考图" : "松开以并排对照", systemImage: "photo.badge.plus")
                             .font(.system(size: 14, weight: .medium))
                             .padding(.horizontal, 18).frame(height: 42)
                             .background(.regularMaterial, in: Capsule())
@@ -100,7 +104,8 @@ struct ComparisonView: View {
                     Text(verbatim: "\(session.current.width) × \(session.current.height) px").foregroundStyle(KP.muted)
                 }
                 Spacer(minLength: 10)
-                if split != nil {
+                if split != nil, let pair = session.workspace {
+                    ComparisonCopyButton(compact: size.width < 900) { session.renderPair(pair) }.disabled(outputBusy)
                     Button("标注与导出") { sideBySide = true }.help("进入并排视图标注和导出")
                 }
                 ComparisonZoomControls(zoom: $zoom, fit: fit)
@@ -112,7 +117,7 @@ struct ComparisonView: View {
                     Text("并排").tag(true)
                 }
                 .labelsHidden().pickerStyle(.segmented)
-                .frame(width: 160).accessibilityLabel("对照方式")
+                .frame(width: size.width < 900 ? 112 : 160).accessibilityLabel("对照方式")
             }
         }
         .padding(.horizontal, 18)
@@ -125,22 +130,20 @@ struct ComparisonView: View {
                 let chosen = session.candidates.first { $0.id == session.selectedID }
                 ComparisonPairStage(pair: pair, historyDate: chosen.map { Self.timestamp.string(from: $0.date) } ?? "",
                                     currentDate: Self.timestamp.string(from: session.date), density: density)
-            } else if let old = session.old, let split {
+            } else if let old = session.old, let split, let pair = session.workspace {
                 HStack(spacing: 5) {
-                    if let chosen = session.candidates.first(where: { $0.id == session.selectedID }) {
-                        caption(chosen.date > session.date ? "参考" : "历史", date: chosen.date, image: old)
-                    }
+                    caption(pair, side: pair.order.left, reference: old)
                     Spacer(minLength: 0)
                     if split.focus != split.overlap, zoom == nil {
                         Text("斜纹处无对应区域").font(.system(size: 11))
                             .foregroundStyle(KP.muted).lineLimit(1)
                         Spacer(minLength: 0)
                     }
-                    caption("当前", date: session.date, image: session.current)
+                    caption(pair, side: pair.order.right, reference: old)
                 }
                 .padding(.horizontal, 18).padding(.top, 8).frame(height: 30)
                 ComparisonCanvas(image: session.current, previous: old, region: split, density: density, zoom: $zoom,
-                                 pair: session.workspace)
+                                 pair: pair)
                     .help("拖动分隔线对照，双击分隔线可居中。斜纹表示无对应区域。")
             } else {
                 ComparisonCanvas(image: session.current, density: density, zoom: $zoom)
@@ -148,10 +151,12 @@ struct ComparisonView: View {
         }
     }
 
-    private func caption(_ title: String, date: Date, image: CGImage) -> some View {
-        HStack(spacing: 8) {
-            Text(title).fontWeight(.semibold)
-            Text(Self.timestamp.string(from: date)).foregroundStyle(KP.muted)
+    private func caption(_ pair: ComparisonWorkspace, side: ComparisonWorkspace.Side, reference: CGImage) -> some View {
+        let date = side == .current ? session.date : session.candidates.first { $0.id == session.selectedID }?.date
+        let image = side == .current ? session.current : reference
+        return HStack(spacing: 8) {
+            Text(pair.title(side)).fontWeight(.semibold)
+            if let date { Text(Self.timestamp.string(from: date)).foregroundStyle(KP.muted) }
             Text(verbatim: "\(image.width) × \(image.height) px").foregroundStyle(KP.muted)
         }.monospacedDigit().font(.system(size: 12)).lineLimit(1)
     }
@@ -293,7 +298,7 @@ private struct ComparisonCard: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .accessibilityLabel("历史截图 \(timestamp)")
+        .accessibilityLabel("相似截图 \(timestamp)")
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .help("\(timestamp)  ·  \(candidate.width) × \(candidate.height) px")
         .task(id: candidate.id) {

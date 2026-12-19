@@ -62,6 +62,12 @@ struct ShortcutSettings: View {
             if unavailable {
                 Text("未启用").font(SettingsStyle.note).foregroundStyle(KP.accent)
             }
+            if action.standard == nil, !active, keys.isAssigned(action) {
+                Button { keys.clearOptionalShortcut(action) } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(KP.muted)
+                }
+                .buttonStyle(.plain).help("清除快捷键").accessibilityLabel("清除\(action.title)快捷键")
+            }
             Button {
                 lastEdited = action
                 keys.record(action)
@@ -90,6 +96,7 @@ extension ShortcutAction {
         case .video: return CaptureTool.video.icon
         case .screenText: return "text.viewfinder"
         case .history: return "list.clipboard"
+        case .restorePreview: return "clock.arrow.circlepath"
         case .allInOne: return "square.grid.2x2"
         case .plainText: return "doc.plaintext"
         }

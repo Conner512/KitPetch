@@ -208,7 +208,7 @@ extension AppController {
         guard ensureCaptureAccess() else { return }
         let generation = clipboard.changeCount
         beginStillCapture()
-        captureService.capture(.screenText) { [weak self] result, _, error in
+        captureService.capture(.screenText, visibility: captureVisibility) { [weak self] result, _, error in
             guard let self else { return }
             self.finishStillCapture()
             if let error { self.toast(error, warning: true); return }

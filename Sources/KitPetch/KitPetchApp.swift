@@ -33,6 +33,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             if oldValue.recording != prefs.recording || oldValue.excluded != prefs.excluded {
                 updateMonitor()
             }
+            if oldValue.historyPause != prefs.historyPause || oldValue.history != prefs.history {
+                scheduleHistoryResume()
+                refreshPanel()
+            }
             if isCapturing && prefs.hideIslandDuringCapture != oldValue.hideIslandDuringCapture {
                 shelf.setCapturing(true, hide: prefs.hideIslandDuringCapture)
             }
@@ -78,6 +82,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private let updateBadge = UpdateBadge(frame: .zero)
     private var statusMenuSession: StatusMenuSession?
     private var timer: Timer?
+    var historyResumeTimer: AnyCancellable?
     private var events = Set<AnyCancellable>()
     let historyMotion = HistoryMotion()
     var panel: NSPanel?
@@ -193,6 +198,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         timer?.tolerance = 8
         keys.start()
         keys.appActivationChanged(NSApp.isActive)
+        let center = NotificationCenter.default
+        Publishers.Merge3(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification),
+                          center.publisher(for: .NSSystemClockDidChange),
+                          center.publisher(for: .NSSystemTimeZoneDidChange))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.reconcileHistoryPause() }
+            .store(in: &events)
+        reconcileHistoryPause()
         updateMonitor()
         if let issue = keys.issue { toast(issue, warning: true) }
     }
@@ -218,6 +231,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let reply = updates.restart.terminationReply(for: self) { return reply }
         if let session = advancedCapture {
             session.requestEnd()
             return .terminateCancel
@@ -249,6 +263,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         statusMenuSession?.dismiss()
         statusMenuSession = nil
         timer?.invalidate()
+        historyResumeTimer = nil
         comparisonWindow?.close()
         shelf.stop()
         screenText.cancel()
@@ -356,7 +371,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                                    fullMenu: prefs.onboarded && advancedCapture == nil)
         }
         @discardableResult
-        func add(_ name: String, _ icon: String, _ action: Selector, localKey: String = "") -> NSMenuItem {
+        func add(_ name: String, _ icon: String, _ action: Selector?, localKey: String = "") -> NSMenuItem {
             let item = NSMenuItem(title: name, action: action, keyEquivalent: localKey)
             item.target = self
             item.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
@@ -396,14 +411,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             } else { shortcut(.screenText) }
             menu.addItem(.separator())
             shortcut(.video)
+            shortcut(.restorePreview)
             menu.addItem(.separator())
             shortcut(.history)
             if prefs.fileTray || prefs.musicControls {
                 let playback = prefs.playbackSource == .system ? "播放控制" : "Apple Music 控制"
                 add(prefs.fileTray ? "打开文件托盘" : playback, prefs.fileTray ? "tray" : "play.circle", #selector(openShelf))
             }
-            add(prefs.recording ? "暂停记录" : (prefs.history ? "恢复记录" : "开启历史记录"),
-                prefs.recording ? "pause.circle" : "play.circle", #selector(toggleHistory))
+            if prefs.history {
+                let item = add(prefs.historyPause.menuTitle, prefs.recording ? "pause.circle" : "play.circle", nil)
+                item.submenu = historyPauseMenu()
+            } else {
+                add("开启历史记录", "play.circle", #selector(enableHistory))
+            }
             add("关闭全部贴图", "pin.slash", #selector(closePins)).isEnabled = panels.hasPins
             menu.addItem(.separator())
             if updates.reminder {
@@ -451,13 +471,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
     @objc private func closePins() { panels.closePins() }
     @objc private func quit() { NSApp.terminate(nil) }
-    @objc func toggleHistory() {
-        var updated = prefs
-        updated.paused = prefs.recording
-        updated.history = true
-        prefs = updated
-        refreshPanel()
-    }
     @objc func help() {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -544,6 +557,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 if let selected = ShortcutAction(rawValue: tool.rawValue) { self?.requestShortcut(selected) }
             }, dismiss: {})
         case .screenText: captureScreenText()
+        case .restorePreview: showRecentPreviews()
         case .history: togglePanel()
         case .plainText: pasteAsPlainText()
         case .area: capture(.area)

@@ -12,6 +12,7 @@ struct CaptureRegion {
     let display: SCDisplay
     let rect: CGRect
     let filter: SCContentFilter
+    let desktopMask: DesktopIconMask?
     let action: RegionAction
     let recordingToolbar: RecordingToolbar?
     let capturedBundleIDs: Set<String>
@@ -113,12 +114,11 @@ extension RegionGeometry {
 @MainActor
 final class RegionPicker: NSObject {
     private enum Failure: LocalizedError {
-        case unavailable, busy, noFilter
+        case unavailable, busy
         var errorDescription: String? {
             switch self {
             case .unavailable: "找不到可用的显示器。"
             case .busy: "请先完成当前选区。"
-            case .noFilter: "未能排除 KitPetch 控件，请重新选择区域。"
             }
         }
     }
@@ -130,7 +130,8 @@ final class RegionPicker: NSObject {
     private var exclusions = Set<String>()
     private(set) var selectionConfirmed = false
 
-    func choose(state: CaptureProgress, hud: CaptureHUD, exclusions: Set<String>) async throws -> CaptureRegion? {
+    func choose(state: CaptureProgress, hud: CaptureHUD, exclusions: Set<String>,
+                visibility: CaptureVisibility) async throws -> CaptureRegion? {
         guard pending == nil else { throw Failure.busy }
         selectionConfirmed = false
         guard !NSScreen.screens.isEmpty else { throw Failure.unavailable }
@@ -141,7 +142,7 @@ final class RegionPicker: NSObject {
             try await withCheckedThrowingContinuation { continuation in
                 pending = continuation
                 session = token
-                show(state: state, hud: hud)
+                show(state: state, hud: hud, visibility: visibility)
             }
         } onCancel: {
             Task { @MainActor [weak self] in
@@ -150,7 +151,7 @@ final class RegionPicker: NSObject {
         }
     }
 
-    private func show(state: CaptureProgress, hud: CaptureHUD) {
+    private func show(state: CaptureProgress, hud: CaptureHUD, visibility: CaptureVisibility) {
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for event in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.willSleepNotification,
@@ -170,7 +171,8 @@ final class RegionPicker: NSObject {
                 }
             }
             surface.onConfirm = { [weak self, weak surface] rect, action in
-                self?.capture(rect: rect, screen: screen, action: action, toolbar: surface?.recordingToolbar, hud: hud)
+                self?.capture(rect: rect, screen: screen, action: action, toolbar: surface?.recordingToolbar,
+                              hud: hud, visibility: visibility)
             }
             panels.append(panel)
             panel.present(surface)
@@ -178,7 +180,8 @@ final class RegionPicker: NSObject {
         RegionPanel.focus(panels)
     }
 
-    private func capture(rect: CGRect, screen: NSScreen, action: RegionAction, toolbar: RecordingToolbar?, hud: CaptureHUD) {
+    private func capture(rect: CGRect, screen: NSScreen, action: RegionAction, toolbar: RecordingToolbar?,
+                         hud: CaptureHUD, visibility: CaptureVisibility) {
         guard request == nil, let token = session else { return }
         // Keep this set through the asynchronous display lookup and handoff
         // to AdvancedCapture, which can still be showing a permission panel.
@@ -194,21 +197,10 @@ final class RegionPicker: NSObject {
                 guard let display = content.displays.first(where: { $0.displayID == id?.uint32Value }) else {
                     throw Failure.unavailable
                 }
-                let pid = ProcessInfo.processInfo.processIdentifier
-                guard let app = content.applications.first(where: { $0.processID == pid }) ??
-                    content.windows.compactMap(\.owningApplication).first(where: { $0.processID == pid })
-                else { throw Failure.noFilter }
-                // Keep windows already visible to the user, e.g. the editor or
-                // a pinned image. Excluding them would reveal whatever is behind.
-                // Newly created control/notification panels remain filtered out.
-                let visible = CaptureWindowID.collect(NSApp.windows) {
-                    $0.isVisible && !($0 is RegionPanel)
-                }
-                let kept = content.windows.filter { $0.owningApplication?.processID == pid && visible.contains($0.windowID) }
-                let filter = SCContentFilter(display: display, excludingApplications: [app], exceptingWindows: kept)
+                let mask = try visibility.mask(display: display, content: content, excludeControls: true)
                 if action == .startRecording {
                     guard let toolbar else { throw Failure.unavailable }
-                    let scale = CaptureRaster.scale(filter: CGFloat(filter.pointPixelScale), backing: screen.backingScaleFactor)
+                    let scale = CaptureRaster.scale(filter: CGFloat(mask.filter.pointPixelScale), backing: screen.backingScaleFactor)
                     toolbar.transfer(to: screen.frame.origin, pixels: CaptureGeometry.pixels(rect.size, scale: scale))
                 }
                 let owners = action == .startRecording ? Set<String>() : CaptureWindowSource.owners(
@@ -218,9 +210,8 @@ final class RegionPicker: NSObject {
                                             layer: $0.windowLayer, onScreen: $0.isOnScreen)
                     })
                 let protected = CapturePrivacy(owners: owners).candidates(in: self.exclusions)
-                let check = OcclusionCheck(candidates: protected, display: display, content: content,
-                                           alsoExcluding: [app], keeping: kept)
-                let region = CaptureRegion(screen: screen, display: display, rect: rect, filter: filter,
+                let check = OcclusionCheck(candidates: protected, display: display, content: content, mask: mask)
+                let region = CaptureRegion(screen: screen, display: display, rect: rect, filter: mask.filter, desktopMask: mask.desktop,
                                            action: action, recordingToolbar: toolbar, capturedBundleIDs: owners,
                                            occlusionCheck: check)
                 // Only after building the exclusion filter. Keep the handoff

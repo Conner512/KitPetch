@@ -110,6 +110,7 @@ final class ImagePanels {
     }
 
     private var previews: [Preview] = []
+    let recent = RecentPreviews()
     private let qrPreview = QRPreviewController()
 
     struct QRSource {
@@ -178,6 +179,7 @@ final class ImagePanels {
         }
     }
     private var capturing = false
+    var canRestorePreview: Bool { !capturing }
     private var seconds = PreviewTiming.defaultSeconds
     private var pins: [UUID: PinnedImage] = [:]
     var hasPins: Bool { !pins.isEmpty }
@@ -242,6 +244,7 @@ final class ImagePanels {
     // All previews leave the screen during capture. Starting a new capture
     // never replaces an older pending image or resets its lifetime.
     func suspendForCapture() {
+        recent.dismiss()
         guard !capturing else { return }
         capturing = true
         qrPreview.close()
@@ -253,7 +256,17 @@ final class ImagePanels {
         }
     }
 
+    // Fail closed if a callback lost its capture session or AppKit did
+    // not order out a preview. Pinned images are intentionally separate.
+    func hiddenPreviews() throws -> Set<CGWindowID> {
+        guard capturing, !qrPreview.isVisible, previews.allSatisfy({ $0.panel?.isVisible != true }) else {
+            throw CaptureVisibility.Failure.previews
+        }
+        return CaptureWindowID.collect(previews.compactMap(\.panel)) { _ in true }
+    }
+
     func finishCapture() {
+        guard capturing else { return }
         capturing = false
         arrange()
         for item in previews { schedule(item) }
@@ -261,6 +274,7 @@ final class ImagePanels {
 
     func preview(_ image: NSImage, on screen: NSScreen?, outcome: CaptureOutcome, seconds: Int,
                  reference: ShotReference, record: ClipRecord?, recording: RecordingDraft? = nil, replacing slot: EditSlot? = nil,
+                 restoring: Bool = false,
                  qr: QRSource? = nil, drag: @escaping () -> PreviewAttachment?, action: @escaping (PreviewAction) -> Bool) {
         self.seconds = seconds
         let state = CaptureCardState(outcome: outcome)
@@ -279,9 +293,12 @@ final class ImagePanels {
         // an obsolete revision visible behind the new, potentially redacted one.
         remove(where: { $0.reference.sessionID == reference.sessionID ||
             (record != nil && $0.record?.id == record?.id && $0.record != record) }, reflow: false)
-        let position = slot.map { anchor in
-            previews.firstIndex { anchor.older.contains($0.reference.sessionID) } ?? previews.endIndex
-        } ?? 0
+        let position: Int
+        if restoring {
+            position = previews.firstIndex { $0.reference.capturedAt < reference.capturedAt } ?? previews.endIndex
+        } else if let slot {
+            position = previews.firstIndex { slot.older.contains($0.reference.sessionID) } ?? previews.endIndex
+        } else { position = 0 }
         previews.insert(item, at: position)
         if let qr, recording == nil, let pixels = StillFormat.pixels(of: image) {
             scan(pixels, item: item, source: qr)
@@ -295,7 +312,7 @@ final class ImagePanels {
     func togglePlayback(_ id: UUID) {
         guard !capturing, let item = previews.first(where: { $0.reference.sessionID == id }),
               item.depth == 0, !item.acting, !item.state.editing, let draft = item.recording,
-              draft.info.phase == .ready, !draft.busy, let playback = draft.playback else { return }
+              draft.info.phase == .ready, !draft.busy, draft.canReadSource, let playback = draft.playback else { return }
         for other in previews where other !== item { other.state.playback?.pause() }
         playback.toggle()
     }
@@ -521,7 +538,7 @@ final class ImagePanels {
     }
 
     private func schedule(_ item: Preview) {
-        guard item.state.outcome.shouldTimeOut(seconds: seconds,
+        guard item.recording == nil, item.state.outcome.shouldTimeOut(seconds: seconds,
                     interacting: capturing || item.acting || item.dragging || item.showingCodes ||
                         item.showingMenu || item.state.editing ||
                         item.state.hovered || item.panel?.isKeyWindow == true) else {
@@ -558,14 +575,18 @@ final class ImagePanels {
         } else if !item.state.editing { remove { $0 === item } }
     }
 
-    func closeAllPreviews() { remove { _ in true } }
+    func closeAllPreviews() {
+        recent.dismiss()
+        remove { _ in true }
+    }
 
     func closePreview(matching reference: ShotReference) {
         remove { $0.reference.pinID == reference.pinID }
     }
 
     func removeInvalidPreviews(_ isValid: (ClipRecord) -> Bool) {
-        remove { item in item.record.map { !isValid($0) } ?? false }
+        recent.invalidateRecords(unless: isValid)
+        remove { item in item.record.map { !isValid($0) } ?? (item.recording?.canReadSource == false) }
     }
 
     private func disposeWindow(_ item: Preview) {

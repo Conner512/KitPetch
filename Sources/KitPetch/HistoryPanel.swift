@@ -11,8 +11,9 @@ private enum HistoryPalette {
     static let selection = KP.color(0x0577EB, 0x85CBFF)
 }
 
-enum HistoryAction {
-    case copy, paste, plainText, pasteSingleLine, preview, reveal, delete, save, edit, pin, settings, close, resume, pause
+enum HistoryAction: Equatable {
+    case copy, paste, plainText, pasteSingleLine, preview, reveal, delete, save, edit, pin, settings, close, resume
+    case pause(HistoryPauseCommand)
 
     // The file destination is chosen by the user in Finder or another app.
     // Never inject a file paste into a previously focused text field.
@@ -73,6 +74,7 @@ struct HistoryPanelView: View {
     let targetName: String?
     let paused: Bool
     let enabled: Bool
+    var pauseTitle: String = "暂停记录"
     var destination: PasteDestination = .activeApp
     var pasteSelectedText = PassthroughSubject<Void, Never>()
     var plainTextKey: String? = nil
@@ -359,27 +361,7 @@ struct HistoryPanelView: View {
                     }
                     .help("多选文本，按选择顺序换行合并").accessibilityLabel("多选文本")
                 }
-                if enabled && !paused {
-                    Button { perform(.pause, nil) } label: {
-                        Image(systemName: "pause").font(.system(size: 16, weight: .semibold))
-                            .frame(width: 30, height: 30).contentShape(Rectangle())
-                    }
-                    .help("暂停记录").accessibilityLabel("暂停记录")
-                } else {
-                    Button { perform(enabled ? .resume : .settings, nil) } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: enabled ? "play.fill" : "pause.fill")
-                            if !compact { Text(enabled ? "已暂停" : "已关闭") }
-                        }
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(KP.accent)
-                        .padding(.horizontal, compact ? 0 : 9)
-                        .frame(minWidth: 30, minHeight: 30)
-                        .background(KP.highlight, in: Capsule())
-                    }
-                    .accessibilityLabel(enabled ? "恢复记录" : "记录已关闭，前往设置")
-                    .help(enabled ? "恢复记录" : "记录已关闭，前往设置")
-                }
+                pauseControl(compact: compact)
                 Button { perform(.settings, nil) } label: {
                     Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
                         .frame(width: 30, height: 30).contentShape(Rectangle())
@@ -391,6 +373,41 @@ struct HistoryPanelView: View {
         .lineLimit(1)
         .padding(.horizontal, width < 260 ? 8 : Self.inset + 2)
         .frame(height: Self.headerHeight)
+    }
+
+    @ViewBuilder private func pauseControl(compact: Bool) -> some View {
+        let status = HStack(spacing: 5) {
+            Image(systemName: enabled ? "play.fill" : "pause.fill")
+            if !compact { Text(enabled ? "已暂停" : "已关闭") }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(KP.accent)
+        .padding(.horizontal, compact ? 0 : 9)
+        .frame(minWidth: 30, minHeight: 30)
+        .background(KP.highlight, in: Capsule())
+        if enabled {
+            Menu {
+                ForEach(HistoryPauseCommand.choices(paused: paused), id: \.self) { choice in
+                    if choice == .indefinite { Divider() }
+                    Button(choice.rawValue) { perform(.pause(choice), nil) }
+                    if choice == .resume { Divider() }
+                }
+            } label: {
+                if paused { status }
+                else {
+                    Image(systemName: "pause.fill").font(.system(size: 14, weight: .medium))
+                        .frame(width: 30, height: 30).contentShape(Rectangle())
+                }
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+            .tint(paused ? KP.accent : HistoryPalette.text)
+            .frame(minWidth: 30, minHeight: 30).fixedSize()
+            .help(pauseTitle).accessibilityLabel(pauseTitle)
+        } else {
+            Button { perform(.settings, nil) } label: { status }
+                .accessibilityLabel("记录已关闭，前往设置")
+                .help("记录已关闭，前往设置")
+        }
     }
 
     private func filters(width: CGFloat) -> some View {

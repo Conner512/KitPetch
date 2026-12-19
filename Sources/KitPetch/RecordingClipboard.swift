@@ -20,6 +20,16 @@ final class RecordingClipboard {
     private var copyRequest: Int?
     private var rendering: Task<Void, Never>?
     private var retired = false
+    var onPublished: ((URL, ClipRecord?) -> Void)?
+
+    // A restored preview adopts the exact published revision. Do not run
+    // publish(), promote history, render a new file, or write the pasteboard.
+    func reuse(_ source: RecordingScratch, record: ClipRecord?) {
+        if let record {
+            history = (record.id, source.url, owner?.store.ownsRecording(record.id) == true)
+        }
+        current = (source.url, source)
+    }
 
     init(owner: AppController, excluded: Bool, preparesDrag: Bool = false) {
         self.owner = owner
@@ -160,6 +170,9 @@ final class RecordingClipboard {
         }
         write(destination, lease: lease)
         current = (destination, lease)
+        if !failed && (lease == nil || destination != lease?.url) {
+            onPublished?(destination, history.flatMap { owner.store.record($0.id) })
+        }
         if failed && (history != nil || owner.store.onError == nil) {
             reportFailure("录制未写入剪贴板历史。")
         }

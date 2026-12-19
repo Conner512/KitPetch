@@ -33,13 +33,54 @@ private final class TestHotKeys: HotKeyRegistry {
 
 final class HotKeysTests: XCTestCase {
     @MainActor
+    func testRestorePreviewShortcutIsOptInPersistsAndCanBeCleared() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = TestHotKeys()
+        let keys = HotKeys(defaults: defaults, registry: registry)
+        keys.start()
+        let before = registry.installed
+        XCTAssertNil(before[.restorePreview])
+        XCTAssertFalse(before.values.contains(KeyChord(keyCode: 15, flags: [.command])))
+        XCTAssertNil(keys.issue)
+        let item = NSMenuItem(title: "恢复预览", action: nil, keyEquivalent: "r")
+        keys.configureMenuShortcut(item, for: .restorePreview)
+        XCTAssertEqual(item.keyEquivalent, "")
+        XCTAssertNil(item.toolTip)
+        if #available(macOS 14.4, *) { XCTAssertNil(item.subtitle) }
+        let chord = KeyChord(keyCode: 15, flags: [.control, .option])
+        keys.assign(chord, to: .restorePreview)
+        XCTAssertEqual(registry.installed[.restorePreview], chord)
+        keys.stop()
+        let restored = HotKeys(defaults: defaults, registry: registry)
+        var commands = [ShortcutAction]()
+        restored.onAction = { commands.append($0) }
+        restored.start()
+        defer { restored.stop() }
+        registry.fire?(.restorePreview)
+        XCTAssertEqual(commands, [.restorePreview])
+        restored.configureMenuShortcut(item, for: .restorePreview)
+        XCTAssertEqual(item.keyEquivalent, "r")
+        XCTAssertEqual(item.keyEquivalentModifierMask, [.control, .option])
+        restored.clearOptionalShortcut(.restorePreview)
+        XCTAssertEqual(registry.installed, before)
+        XCTAssertFalse(HotKeys(defaults: defaults, registry: registry).isAssigned(.restorePreview))
+        restored.assign(chord, to: .restorePreview)
+        restored.reset()
+        XCTAssertEqual(registry.installed, before)
+        XCTAssertNil(restored.issue)
+    }
+
+    @MainActor
     func testScreenTextUpgradeKeepsExistingBindingsAndEscapeIsTemporary() throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let existing: [ShortcutAction] = [.area, .window, .screen, .history, .plainText, .allInOne]
-        var saved = Dictionary(uniqueKeysWithValues: existing.map { ($0, $0.standard) })
-        XCTAssertEqual(ShortcutAction.screenText.standard.label, "⌥⇧T")
+        var saved = try Dictionary(uniqueKeysWithValues: existing.map { ($0, try XCTUnwrap($0.standard)) })
+        XCTAssertEqual(ShortcutAction.screenText.standard?.label, "⌥⇧T")
         saved[.window] = ShortcutAction.screenText.standard
         defaults.set(try JSONEncoder().encode(saved), forKey: "KitPetch.shortcuts.v1")
         let mock = TestHotKeys()
@@ -50,7 +91,7 @@ final class HotKeysTests: XCTestCase {
         expected[.scroll] = ShortcutAction.scroll.standard
         XCTAssertEqual(mock.installed, expected)
         XCTAssertEqual(keys.failures, [.screenText])
-        keys.assign(ShortcutAction.window.standard, to: .window)
+        keys.assign(try XCTUnwrap(ShortcutAction.window.standard), to: .window)
         XCTAssertEqual(mock.installed[.screenText], ShortcutAction.screenText.standard)
         var cancellations = 0
         XCTAssertNil(mock.escape)
@@ -68,7 +109,7 @@ final class HotKeysTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let existing: [ShortcutAction] = [.area, .window, .screen, .history, .plainText, .allInOne, .screenText]
-        var saved = Dictionary(uniqueKeysWithValues: existing.map { ($0, $0.standard) })
+        var saved = try Dictionary(uniqueKeysWithValues: existing.map { ($0, try XCTUnwrap($0.standard)) })
         saved[.window] = ShortcutAction.video.standard
         saved[.history] = ShortcutAction.scroll.standard
         defaults.set(try JSONEncoder().encode(saved), forKey: "KitPetch.shortcuts.v1")
@@ -80,10 +121,10 @@ final class HotKeysTests: XCTestCase {
         XCTAssertEqual(keys.label(.video), "未设置")
         XCTAssertEqual(keys.label(.scroll), "未设置")
 
-        keys.assign(ShortcutAction.window.standard, to: .window)
+        keys.assign(try XCTUnwrap(ShortcutAction.window.standard), to: .window)
         XCTAssertEqual(keys.label(.video), "⌥⇧R")
         XCTAssertEqual(keys.failures, [.scroll])
-        keys.assign(ShortcutAction.history.standard, to: .history)
+        keys.assign(try XCTUnwrap(ShortcutAction.history.standard), to: .history)
         XCTAssertEqual(keys.label(.scroll), "⌥⇧L")
         XCTAssertTrue(keys.failures.isEmpty)
 
@@ -107,7 +148,7 @@ final class HotKeysTests: XCTestCase {
         let mock = TestHotKeys()
         let keys = HotKeys(defaults: defaults, registry: mock)
         keys.start()
-        XCTAssertEqual(mock.installed.count, ShortcutAction.allCases.count)
+        XCTAssertEqual(mock.installed.count, ShortcutAction.allCases.compactMap(\.standard).count)
         XCTAssertEqual(keys.label(.history), "⌥⇧V")
         XCTAssertEqual(keys.label(.plainText), "⌘⇧V")
         XCTAssertEqual(mock.installed[.plainText], KeyChord(keyCode: 9, flags: [.command, .shift]))
@@ -122,7 +163,7 @@ final class HotKeysTests: XCTestCase {
         XCTAssertNotNil(keys.feedback)
         XCTAssertEqual(mock.installed[.history], newKey)
         XCTAssertEqual(HotKeys(defaults: defaults, registry: mock).label(.history), "⌥⌘V")
-        keys.assign(ShortcutAction.area.standard, to: .history)
+        keys.assign(try XCTUnwrap(ShortcutAction.area.standard), to: .history)
         XCTAssertNotNil(keys.feedback)
         XCTAssertEqual(mock.installed[.history], newKey)
         keys.reset()
@@ -138,21 +179,21 @@ final class HotKeysTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let mock = TestHotKeys()
-        mock.reserved.insert(ShortcutAction.window.standard)
+        mock.reserved.insert(try XCTUnwrap(ShortcutAction.window.standard))
         let keys = HotKeys(defaults: defaults, registry: mock)
         var pressed: [ShortcutAction] = []
         keys.onAction = { pressed.append($0) }
         keys.start()
         XCTAssertNotNil(keys.issue)
         XCTAssertEqual(keys.failures, [.window])
-        XCTAssertEqual(mock.installed.count, ShortcutAction.allCases.count - 1)
+        XCTAssertEqual(mock.installed.count, ShortcutAction.allCases.compactMap(\.standard).count - 1)
         let item = NSMenuItem(title: ShortcutAction.window.title, action: nil, keyEquivalent: "w")
         keys.configureMenuShortcut(item, for: .window)
         XCTAssertTrue(item.isEnabled)
         XCTAssertEqual(item.keyEquivalent, "")
         XCTAssertNotNil(item.toolTip)
         if #available(macOS 14.4, *) { XCTAssertEqual(item.subtitle, "快捷键未启用") }
-        XCTAssertEqual(mock.installed.count, ShortcutAction.allCases.count - 1)
+        XCTAssertEqual(mock.installed.count, ShortcutAction.allCases.compactMap(\.standard).count - 1)
         mock.fire?(.area)
         mock.fire?(.plainText)
         XCTAssertEqual(pressed, [.area, .plainText])
@@ -162,7 +203,7 @@ final class HotKeysTests: XCTestCase {
         XCTAssertNotNil(keys.feedback)
         keys.assign(KeyChord(keyCode: 1, flags: [.option, .command]), to: .window)
         XCTAssertNil(keys.issue)
-        XCTAssertEqual(mock.installed.count, ShortcutAction.allCases.count)
+        XCTAssertEqual(mock.installed.count, ShortcutAction.allCases.compactMap(\.standard).count)
         keys.configureMenuShortcut(item, for: .window)
         XCTAssertEqual(item.keyEquivalent, "s")
         XCTAssertEqual(item.keyEquivalentModifierMask, [.option, .command])
@@ -203,7 +244,7 @@ final class HotKeysTests: XCTestCase {
         restored.start()
         XCTAssertEqual(mock.installed, expected)
 
-        mock.reserved.insert(ShortcutAction.plainText.standard)
+        mock.reserved.insert(try XCTUnwrap(ShortcutAction.plainText.standard))
         restored.reset()
         XCTAssertNotNil(restored.feedback)
         XCTAssertEqual(mock.installed, expected)
@@ -221,8 +262,8 @@ final class HotKeysTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let previous: [ShortcutAction: KeyChord] = [
-            .area: ShortcutAction.area.standard, .window: ShortcutAction.window.standard,
-            .screen: ShortcutAction.screen.standard, .history: ShortcutAction.plainText.standard
+            .area: try XCTUnwrap(ShortcutAction.area.standard), .window: try XCTUnwrap(ShortcutAction.window.standard),
+            .screen: try XCTUnwrap(ShortcutAction.screen.standard), .history: try XCTUnwrap(ShortcutAction.plainText.standard)
         ]
         defaults.set(try JSONEncoder().encode(previous), forKey: "KitPetch.shortcuts.v1")
         let mock = TestHotKeys()
@@ -234,7 +275,7 @@ final class HotKeysTests: XCTestCase {
         XCTAssertEqual(keys.failures, [.plainText])
         XCTAssertTrue(keys.issue?.contains(ShortcutAction.history.title) == true)
         XCTAssertEqual(keys.label(.plainText), "未设置")
-        keys.assign(ShortcutAction.plainText.standard, to: .plainText)
+        keys.assign(try XCTUnwrap(ShortcutAction.plainText.standard), to: .plainText)
         XCTAssertNotNil(keys.feedback)
         XCTAssertEqual(mock.installed, expected)
         let reserved = KeyChord(keyCode: 9, flags: [.control, .shift])
@@ -243,7 +284,7 @@ final class HotKeysTests: XCTestCase {
         XCTAssertNotNil(keys.feedback)
         XCTAssertEqual(mock.installed, expected)
         XCTAssertEqual(keys.failures, [.plainText])
-        keys.assign(ShortcutAction.history.standard, to: .history)
+        keys.assign(try XCTUnwrap(ShortcutAction.history.standard), to: .history)
         XCTAssertEqual(mock.installed[.history], ShortcutAction.history.standard)
         XCTAssertEqual(mock.installed[.plainText], ShortcutAction.plainText.standard)
         XCTAssertNil(keys.issue)
@@ -256,7 +297,7 @@ final class HotKeysTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let existing: [ShortcutAction] = [.area, .window, .screen, .history, .plainText]
-        var saved = Dictionary(uniqueKeysWithValues: existing.map { ($0, $0.standard) })
+        var saved = try Dictionary(uniqueKeysWithValues: existing.map { ($0, try XCTUnwrap($0.standard)) })
         saved[.window] = ShortcutAction.allInOne.standard
         defaults.set(try JSONEncoder().encode(saved), forKey: "KitPetch.shortcuts.v1")
         let mock = TestHotKeys()
@@ -268,7 +309,7 @@ final class HotKeysTests: XCTestCase {
         XCTAssertEqual(keys.label(.window), "⌥⇧S")
         XCTAssertEqual(keys.failures, [.allInOne])
         XCTAssertTrue(keys.issue?.contains("窗口截图") == true)
-        keys.assign(ShortcutAction.window.standard, to: .window)
+        keys.assign(try XCTUnwrap(ShortcutAction.window.standard), to: .window)
         XCTAssertEqual(mock.installed[.allInOne], ShortcutAction.allInOne.standard)
         XCTAssertNil(keys.issue)
         keys.stop()
@@ -297,7 +338,7 @@ final class ForegroundShortcutTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let registry = TestHotKeys()
-        registry.reserved.insert(ShortcutAction.screen.standard)
+        registry.reserved.insert(try XCTUnwrap(ShortcutAction.screen.standard))
         let keys = HotKeys(defaults: defaults, registry: registry)
         keys.start()
         defer { keys.stop() }
@@ -307,8 +348,8 @@ final class ForegroundShortcutTests: XCTestCase {
         keys.assign(custom, to: .area)
         var calls: [ShortcutAction] = []
         keys.onAction = { calls.append($0) }
-        XCTAssertFalse(keys.consumeLocal(try event(ShortcutAction.area.standard)))
-        XCTAssertFalse(keys.consumeLocal(try event(ShortcutAction.screen.standard)))
+        XCTAssertFalse(keys.consumeLocal(try event(XCTUnwrap(ShortcutAction.area.standard))))
+        XCTAssertFalse(keys.consumeLocal(try event(XCTUnwrap(ShortcutAction.screen.standard))))
         XCTAssertFalse(keys.consumeLocal(try event(KeyChord(keyCode: 7, flags: [.command]))))
         for view: NSView in [NSSearchField(), NSTextView(), NSView()] {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200),
@@ -319,7 +360,7 @@ final class ForegroundShortcutTests: XCTestCase {
             calls.removeAll()
             NSApp.sendEvent(try event(custom, in: window))
             NSApp.sendEvent(try event(custom, in: window, repeatKey: true))
-            NSApp.sendEvent(try event(ShortcutAction.video.standard, in: window))
+            NSApp.sendEvent(try event(XCTUnwrap(ShortcutAction.video.standard), in: window))
             NSApp.sendEvent(try event(custom, in: window))
             XCTAssertEqual(calls, [.area, .video, .area])
             window.close()
@@ -356,7 +397,7 @@ final class ForegroundShortcutTests: XCTestCase {
         keys.onAction = { calls.append($0) }
         var cancelled = 0
         XCTAssertTrue(keys.setScreenTextCancel { cancelled += 1 })
-        for action in ShortcutAction.allCases {
+        for action in ShortcutAction.allCases where action.standard != nil {
             calls.removeAll()
             keys.statusMenu(menu, tracking: true)
             center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
@@ -364,13 +405,13 @@ final class ForegroundShortcutTests: XCTestCase {
             let count = menu.cancellations
             XCTAssertFalse(keys.consumeLocal(try event(KeyChord(keyCode: 125, flags: []))))
             XCTAssertEqual(menu.cancellations, count)
-            NSApp.postEvent(try event(action.standard), atStart: true)
+            NSApp.postEvent(try event(XCTUnwrap(action.standard)), atStart: true)
             CFRunLoopRunInMode(CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString), 0.01, false)
             XCTAssertEqual(calls, [action])
             XCTAssertEqual(menu.cancellations, count + 1)
             center.post(name: NSMenu.didEndTrackingNotification, object: menu)
             keys.statusMenu(menu, tracking: false)
-            XCTAssertEqual(registry.installed.count, ShortcutAction.allCases.count)
+            XCTAssertEqual(registry.installed.count, ShortcutAction.allCases.compactMap(\.standard).count)
             registry.fire?(action)
             XCTAssertEqual(calls, [action, action])
         }
@@ -385,6 +426,15 @@ final class ForegroundShortcutTests: XCTestCase {
     func testCaptureStateDoesNotDropShortcutsOrInterruptVideoForStill() async {
         for action in ShortcutAction.allCases {
             XCTAssertEqual(ShortcutRoute.resolve(action, stillActive: false, session: nil), .invoke)
+            if action == .restorePreview {
+                XCTAssertEqual(ShortcutRoute.resolve(action, stillActive: true, session: nil), .wait)
+                for tool in [CaptureTool.scroll, .video] {
+                    for phase in [CapturePhase.selecting, .starting, .running, .paused, .saving] {
+                        XCTAssertEqual(ShortcutRoute.resolve(action, stillActive: false, session: (tool, phase)), .wait)
+                    }
+                }
+                continue
+            }
             if action == .plainText {
                 XCTAssertEqual(ShortcutRoute.resolve(action, stillActive: true, session: nil), .invoke)
                 XCTAssertEqual(ShortcutRoute.resolve(action, stillActive: false, session: (.video, .saving)), .invoke)

@@ -8,6 +8,38 @@ import SwiftUI
         var other: Self { self == .history ? .current : .history }
     }
 
+    // Side identifies a source, never a screen position. Keep all alignment,
+    // annotation and undo state in the original coordinate spaces.
+    struct Order {
+        let left: Side
+        var right: Side { left.other }
+        private let chronological: Bool
+
+        init(reference: Date? = nil, current: Date? = nil,
+             referenceID: UUID? = nil, currentID: UUID? = nil) {
+            if let reference, let current, reference != current,
+               reference > .distantPast, reference < .distantFuture,
+               current > .distantPast, current < .distantFuture {
+                chronological = true
+                left = current > reference ? .current : .history
+            } else {
+                // A manual drop has no reliable capture time. For tied cached
+                // captures the same pair must still read consistently both ways.
+                chronological = false
+                if let referenceID, let currentID {
+                    left = currentID.uuidString < referenceID.uuidString ? .current : .history
+                } else {
+                    left = .history
+                }
+            }
+        }
+
+        func title(_ side: Side) -> String {
+            if chronological { return side == left ? "变更后" : "变更前" }
+            return side == .current ? "当前" : "参考"
+        }
+    }
+
     enum Tool: String, CaseIterable {
         case move = "移动", rectangle = "矩形", ellipse = "圆形", arrow = "箭头", text = "文字"
         case mosaic = "马赛克", cover = "实色遮挡"
@@ -55,9 +87,8 @@ import SwiftUI
     }
 
     var marks: Marks? {
-        let left = history.document.state.marks
-        let right = current.document.state.marks
-        return left.isEmpty && right.isEmpty ? nil : Marks(history: left, current: right)
+        let marks = Marks(history: history.document.state.marks, current: current.document.state.marks)
+        return marks.history.isEmpty && marks.current.isEmpty ? nil : marks
     }
 
     private struct Pane {
@@ -73,10 +104,8 @@ import SwiftUI
     }
 
     let manual: Bool
-    private let newer: Bool
-    func title(_ side: Side) -> String {
-        side == .current ? "当前" : (manual || newer ? "参考" : "历史")
-    }
+    let order: Order
+    func title(_ side: Side) -> String { order.title(side) }
 
     // Registered panes share a single focus in the current image's top-left
     // pixel coordinates. Document and annotation coordinates never change.
@@ -122,9 +151,10 @@ import SwiftUI
     }
 
     init(old: CGImage, current: CGImage, marks: Marks? = nil, manual: Bool = false,
-         alignment: ComparisonAlignment? = nil, newer: Bool = false) {
+         alignment: ComparisonAlignment? = nil, order: Order = Order()) {
         self.manual = manual
-        self.newer = newer
+        self.order = order
+        active = order.left
         if let alignment, alignment.scale.isFinite, alignment.scale > 0,
            alignment.offset.x.isFinite, alignment.offset.y.isFinite,
            let region = ComparisonRegion(current: CGSize(width: current.width, height: current.height),
@@ -138,7 +168,7 @@ import SwiftUI
         if let marks {
             for mark in marks.history { history.document.put(mark) }
             for mark in marks.current { self.current.document.put(mark) }
-            if !marks.current.isEmpty { active = .current }
+            if marks.history.isEmpty != marks.current.isEmpty { active = marks.current.isEmpty ? .history : .current }
         }
     }
 
@@ -345,31 +375,22 @@ import SwiftUI
         })
     }
 
-    /// No preview bitmap, selection adornments, metadata or source attachments
-    /// are used here. Both complete images are rendered once, top aligned.
-    func flattened() -> CGImage? {
+    // A drag is still a preview until EditorSurface commits it on mouse-up.
+    // Weak references avoid keeping a removed pane or its window alive.
+    private let editors = NSHashTable<EditorSurface>.weakObjects()
+    func observe(_ editor: EditorSurface) { editors.add(editor) }
+    var drawing: Bool { editors.allObjects.contains { $0.isDraggingMark } }
+
+    func snapshot() -> ComparisonOutput? {
+        guard !drawing else { return nil }
         commitText()
-        guard let old = history.document.original, let new = current.document.original else { return nil }
-        let width = old.width + new.width, height = max(old.height, new.height)
-        guard width > 0, height > 0, width <= 100_000, height <= 100_000, width * height <= 100_000_000 else {
-            return nil
-        }
-        let profile = old.colorSpace?.name == CGColorSpace.displayP3 || new.colorSpace?.name == CGColorSpace.displayP3
-            ? CGColorSpace.displayP3 : CGColorSpace.sRGB
-        guard let space = CGColorSpace(name: profile),
-              let cg = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                 bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return nil }
-        cg.clear(CGRect(x: 0, y: 0, width: width, height: height))
-        cg.interpolationQuality = .none
-        for side in Side.allCases {
-            let doc = document(side)
-            cg.saveGState()
-            cg.translateBy(x: side == .history ? 0 : CGFloat(old.width), y: CGFloat(height) - doc.state.crop.height)
-            cg.clip(to: doc.state.crop)
-            doc.draw(in: cg, state: doc.state)
-            cg.restoreGState()
-        }
-        return cg.makeImage()
+        return ComparisonOutput(left: document(order.left), right: document(order.right))
     }
+
+    func matches(_ output: ComparisonOutput) -> Bool {
+        !drawing && !editingText &&
+            document(order.left).state == output.left.state && document(order.right).state == output.right.state
+    }
+
+    func flattened() -> CGImage? { snapshot()?.flattened() }
 }

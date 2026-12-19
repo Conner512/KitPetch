@@ -65,11 +65,16 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertEqual(groups, [
             ["设置…"],
             ["截图工具栏", "区域截图", "窗口截图", "全屏截图", "滚动截图", "屏幕取字"],
-            ["屏幕录制"],
+            ["屏幕录制", "恢复预览"],
             ["打开剪贴板", "打开文件托盘", "暂停记录", "关闭全部贴图"],
             ["发现新版本…", "检查更新…", "使用帮助"],
             ["退出 KitPetch"]
         ])
+        let recovery = try XCTUnwrap(menu.item(withTitle: "恢复预览"))
+        XCTAssertEqual(recovery.representedObject as? String, ShortcutAction.restorePreview.rawValue)
+        XCTAssertEqual(recovery.keyEquivalent, "")
+        XCTAssertNil(recovery.toolTip)
+        XCTAssertNotNil(recovery.action)
         let check = try XCTUnwrap(menu.item(withTitle: "检查更新…"))
         XCTAssertTrue(check.target === controller)
         XCTAssertEqual(check.action, NSSelectorFromString("showUpdate"))
@@ -94,7 +99,7 @@ final class StatusMenuTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let menu = NSMenu()
-        for (history, paused, title) in [(true, false, "暂停记录"), (true, true, "恢复记录"),
+        for (history, paused, title) in [(true, false, "暂停记录"), (true, true, "记录已暂停"),
                                          (false, false, "开启历史记录")] {
             var prefs = Preferences()
             prefs.completeOnboarding(history: history)
@@ -104,13 +109,21 @@ final class StatusMenuTests: XCTestCase {
             controller.menuNeedsUpdate(menu)
             XCTAssertEqual(menu.minimumWidth, 280)
             XCTAssertEqual(menu.font.pointSize, 14)
-            let commands = menu.items.filter { $0.action == #selector(AppController.toggleHistory) }
-            XCTAssertEqual(commands.map(\.title), [title])
-            XCTAssertEqual(commands.first?.keyEquivalent, "")
-            XCTAssertNotNil(commands.first?.image)
+            let command = try XCTUnwrap(menu.item(withTitle: title))
+            XCTAssertEqual(command.keyEquivalent, "")
+            XCTAssertNotNil(command.image)
+            if history {
+                let options = try XCTUnwrap(command.submenu)
+                XCTAssertEqual(options.item(withTitle: "恢复记录") != nil, paused)
+                XCTAssertNotNil(options.item(withTitle: "暂停 15 分钟"))
+                XCTAssertNotNil(options.item(withTitle: "一直暂停"))
+            } else {
+                XCTAssertNil(command.submenu)
+                XCTAssertNotNil(command.action)
+            }
             menu.update()
             XCTAssertEqual(menu.item(withTitle: "关闭全部贴图")?.isEnabled, false)
-            XCTAssertTrue(commands.first?.isEnabled == true)
+            XCTAssertTrue(command.isEnabled)
         }
     }
 

@@ -32,13 +32,16 @@ final class ComparisonSessionRecoveryTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(5))
         let second = ShotReference(id: nil)
         XCTAssertTrue(service.enqueue(image, reference: second, source: nil, png: png))
-        for (source, target, title) in [(first, second, "参考"), (second, first, "历史")] {
+        for (source, target, title) in [(first, second, "变更后"), (second, first, "变更前")] {
             let session = ComparisonSession(current: pixels, date: source.capturedAt, png: png)
             session.start(service, id: source.sessionID, autoSelect: true)
             try await settle(service, session)
             XCTAssertEqual(session.candidates.map(\.id), [target.sessionID])
             XCTAssertEqual(session.selectedID, target.sessionID)
             XCTAssertEqual(session.workspace?.title(.history), title)
+            let pair = try XCTUnwrap(session.workspace)
+            XCTAssertEqual(pair.title(pair.order.left), "变更后")
+            XCTAssertEqual(pair.title(pair.order.right), "变更前")
             XCTAssertEqual(session.alignment?.scale, 1)
             XCTAssertEqual(session.alignment?.offset, .zero)
             session.close()

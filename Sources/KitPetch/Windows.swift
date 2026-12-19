@@ -115,7 +115,8 @@ extension AppController {
     func refreshPanel() {
         guard let panel else { return }
         let view = HistoryPanelView(store: store, targetName: historyTarget, paused: prefs.paused,
-                                    enabled: prefs.history, destination: prefs.pasteDestination,
+                                    enabled: prefs.history, pauseTitle: prefs.historyPause.menuTitle,
+                                    destination: prefs.pasteDestination,
                                     pasteSelectedText: pasteSelectedText,
                                     plainTextKey: keys.failures.contains(.plainText) ? nil : keys.label(.plainText),
                                     recognizedText: imageText.results,
@@ -222,8 +223,9 @@ extension AppController {
     func perform(_ action: HistoryAction, id: UUID?) {
         switch action {
         case .settings: showSettings(.clipboard); return
-        case .pause, .resume:
-            if (action == .resume) != prefs.recording { toggleHistory() }
+        case .pause(let command): applyHistoryPause(command); return
+        case .resume:
+            if prefs.history { setHistoryPause(.recording) } else { enableHistory() }
             return
         case .close: closeHistory(); return
         case .pasteSingleLine:

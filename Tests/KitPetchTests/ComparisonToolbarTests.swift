@@ -89,8 +89,10 @@ final class ComparisonToolbarTests: XCTestCase {
         let mark = EditorMark(kind: .ellipse, a: CGPoint(x: 18, y: 38), b: CGPoint(x: 68, y: 94),
                               ink: .green, weight: 6)
         pair.canvas(.history).document.put(mark)
+        var copies = 0
         let view = VStack(spacing: 0) {
-            ComparisonTools(pair: pair, canSlide: false, sideBySide: .constant(true), export: { XCTFail() })
+            ComparisonTools(pair: pair, canSlide: false, sideBySide: .constant(true),
+                            compact: true, busy: false, copy: { copies += 1 }, export: { XCTFail() })
                 .frame(height: 46)
             ComparisonPairStage(pair: pair, historyDate: "历史日期", currentDate: "当前日期", density: 2)
         }
@@ -127,6 +129,8 @@ final class ComparisonToolbarTests: XCTestCase {
         try await click(window, at: CGPoint(x: 128, y: 337))
         XCTAssertTrue(pair.linked)
         XCTAssertEqual(pair.camera(.current).zoom, 2)
+        try await click(window, at: CGPoint(x: 603, y: 337))
+        XCTAssertEqual(copies, 1)
     }
 
     func testOneClickOpensSevenDistinctColorsAndAppliesThePickedSwatch() async throws {
@@ -138,7 +142,8 @@ final class ComparisonToolbarTests: XCTestCase {
         let canvas = pair.canvas(.history)
         canvas.document.put(mark)
         canvas.selected = mark.id
-        let tools = ComparisonTools(pair: pair, canSlide: true, sideBySide: .constant(true), export: { XCTFail() })
+        let tools = ComparisonTools(pair: pair, canSlide: true, sideBySide: .constant(true),
+                            compact: true, busy: false, copy: { XCTFail() }, export: { XCTFail() })
         let host = NSHostingView(rootView: tools.environment(\.controlActiveState, .key).background(KP.background))
         let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 740, height: 46),
                               styleMask: .borderless, backing: .buffered, defer: false)

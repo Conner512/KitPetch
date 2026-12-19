@@ -79,7 +79,7 @@ struct WelcomeView: View {
             Image(systemName: action.icon).frame(width: 20).accessibilityHidden(true)
             Text(title).font(.system(size: 14, weight: .medium)).fixedSize()
             Spacer(minLength: 8)
-            KPKeyCap(action.standard.label)
+            if let chord = action.standard { KPKeyCap(chord.label) }
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)

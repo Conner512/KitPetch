@@ -150,8 +150,14 @@ struct ComparisonCanvas: NSViewRepresentable {
                 if region.focus != region.overlap { drawUnavailable(in: visible, excluding: mask, cg: cg) }
                 guard !mask.isEmpty else { return }
                 let x = mask.minX + fraction * mask.width
-                draw(old, side: .history, in: map.project(region.old), clip: CGRect(x: mask.minX, y: mask.minY, width: x - mask.minX, height: mask.height), cg: cg)
-                draw(stage.image, in: map.project(region.current), clip: CGRect(x: x, y: mask.minY, width: mask.maxX - x, height: mask.height), cg: cg)
+                let left = stage.pair?.order.left ?? .history
+                for side in [left, left.other] {
+                    let frame = map.project(side == .history ? region.old : region.current)
+                    let clip = side == left
+                        ? CGRect(x: mask.minX, y: mask.minY, width: x - mask.minX, height: mask.height)
+                        : CGRect(x: x, y: mask.minY, width: mask.maxX - x, height: mask.height)
+                    draw(side == .history ? old : stage.image, side: side, in: frame, clip: clip, cg: cg)
+                }
                 drawDivider(x: x, mask: mask, cg: cg)
             } else {
                 draw(stage.image, in: map.frame, clip: visible, cg: cg)

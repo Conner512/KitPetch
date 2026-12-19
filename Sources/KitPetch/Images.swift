@@ -53,7 +53,8 @@ extension AppController {
         toastPanel?.orderOut(nil)
         guard ensureCaptureAccess() else { return }
         beginStillCapture()
-        captureService.capture(mode, windowStyle: prefs.windowCaptureStyle, excluding: excluded) { [weak self] result, target, error in
+        captureService.capture(mode, visibility: captureVisibility, windowStyle: prefs.windowCaptureStyle,
+                               excluding: excluded) { [weak self] result, target, error in
             guard let self else { return }
             self.finishStillCapture()
             if let error { self.toast(error, warning: true) }
@@ -77,7 +78,7 @@ extension AppController {
         beginStillCapture()
         window.orderOut(nil)
         let excluded = prefs.excluded
-        captureService.capture(mode, excluding: excluded) { [weak self, weak window] image, _, error in
+        captureService.capture(mode, visibility: captureVisibility, excluding: excluded) { [weak self, weak window] image, _, error in
             guard let self else { return }
             self.finishStillCapture()
             guard let window, window === self.editor, self.editorReference?.sessionID == reference.sessionID else { return }
@@ -125,13 +126,17 @@ extension AppController {
 
     // Initial captures and committed edits use the same overlay and handlers.
     // Presenting the result must not repeat automatic copy/save/history writes.
-    fileprivate func presentShot(_ image: NSImage, reference: ShotReference,
-                                 outcome: CaptureOutcome, on target: NSScreen?,
-                                 replacing slot: ImagePanels.EditSlot? = nil, composition: WindowComposition? = nil,
-                                 saved: PreviewAttachment.SavedImage? = nil) {
+    func presentShot(_ image: NSImage, reference: ShotReference,
+                     outcome: CaptureOutcome, on target: NSScreen?,
+                     replacing slot: ImagePanels.EditSlot? = nil, composition: WindowComposition? = nil,
+                     saved: PreviewAttachment.SavedImage? = nil, restoring: RecentPreviews.Item? = nil) {
         let record = reference.recordID.flatMap { id in store.records.first { $0.id == id } }
         if reference.recordID != nil && record == nil { return }
         if let record, !store.isCurrentAndAccessible(record) { return }
+        let contentRect = composition?.contentRect ?? restoring?.contentRect
+        if restoring == nil {
+            panels.recent.remember(reference, record: record, saved: saved, contentRect: contentRect)
+        }
         // A recorded screenshot already has a full-size copy on disk. Do not
         // retain another full raster per item in a long stack.
         let original = record == nil ? image : nil
@@ -155,7 +160,7 @@ extension AppController {
         }
         panels.previewOnLeft = prefs.previewOnLeft
         panels.preview(image, on: target, outcome: outcome, seconds: prefs.previewSeconds,
-                       reference: reference, record: record, replacing: slot,
+                       reference: reference, record: record, replacing: slot, restoring: restoring != nil,
                        qr: qr, drag: drag) { [weak self] action in
             guard let self else { return false }
             if let record, !self.store.isCurrentAndAccessible(record) {
@@ -178,7 +183,7 @@ extension AppController {
                 guard self.prefs.comparison.enabled, !reference.excluded,
                       let pixels = original.flatMap(StillFormat.pixels) ?? stored.flatMap(ComparisonPixels.decode)
                 else { return false }
-                self.showComparison(pixels, reference: reference, contentRect: composition?.contentRect, png: stored)
+                self.showComparison(pixels, reference: reference, contentRect: contentRect, png: stored)
                 return true
             case .copy, .save:
                 guard let png = stored ?? original?.outputPNG() else {
@@ -186,13 +191,19 @@ extension AppController {
                     return false
                 }
                 if action == .save {
-                    guard self.save(png, record: reference.recordID) else { return false }
+                    guard self.save(png, record: reference.recordID, didSave: { file in
+                        self.panels.recent.remember(reference, record: record, saved: file, contentRect: contentRect)
+                    }) else { return false }
                     self.toast("图片已保存")
                     return true
                 }
                 var copy = reference
-                return ShotHistory(store: self.store, preserving: self.protectedEditorRecord)
-                    .copy(png: png, reference: &copy, to: self.clipboard, preferences: self.prefs) != nil
+                let result = ShotHistory(store: self.store, preserving: self.protectedEditorRecord)
+                    .copy(png: png, reference: &copy, to: self.clipboard, preferences: self.prefs)
+                if reference.recordID == nil, let id = copy.recordID, let entry = self.store.record(id) {
+                    self.panels.recent.remember(copy, record: entry, saved: saved, contentRect: contentRect)
+                }
+                return result != nil
             case .edit, .pin:
                 guard let image = original ?? stored.flatMap({ NSImage(data: $0) }) else {
                     self.toast("无法读取原图，请重试。", warning: true)
@@ -267,13 +278,16 @@ extension AppController {
         // path even if committing the full-size edit would exceed its quota.
         // An excluded supplement must not replace an existing history entry.
         let destination = supplement.map { ShotReference(id: nil, restriction: $0) } ?? reference
+        var saved: PreviewAttachment.SavedImage?
         if action != .save && !canCommitImage(png, record: destination.recordID) { return false }
         switch action {
         case .copy: guard clipboard.write(.image(png)) else { return false }
-        case .save: guard save(png, record: reference.recordID, commitsEdit: supplement == nil) else { return false }
+        case .save: guard save(png, record: reference.recordID, commitsEdit: supplement == nil,
+                               didSave: { saved = $0 }) else { return false }
         case .pin: panels.pin(image, id: destination.pinID)
         }
         panels.closePreview(matching: reference)
+        panels.recent.forget(reference)
         let updated = ShotHistory(store: store).commit(destination, png: png, copied: action == .copy,
                                                        recording: prefs.recording)
         panels.updatePins(id: destination.pinID, image: image)
@@ -294,6 +308,9 @@ extension AppController {
             let status = action == .copy
                 ? ShotCopyStatus(recordID: updated, excluded: result.excluded, preferences: prefs) : nil
             completed?(image, result, status)
+            if updated == nil, let saved, panels.previewIDs.contains(result.sessionID) {
+                panels.recent.remember(result, record: nil, saved: saved)
+            }
         }
         return true
     }
@@ -326,7 +343,8 @@ extension AppController {
 
     /// True means the caller can consume its preview or commit the editor.
     /// A copy-only export owns its own feedback and leaves both in place.
-    func save(_ png: Data, record: UUID?, commitsEdit: Bool = false) -> Bool {
+    func save(_ png: Data, record: UUID?, commitsEdit: Bool = false,
+              didSave: ((PreviewAttachment.SavedImage) -> Void)? = nil) -> Bool {
         let source = record.flatMap { id in store.records.first { $0.id == id } }
         let dialog = NSSavePanel()
         dialog.title = "保存图片"
@@ -362,6 +380,7 @@ extension AppController {
         }
         do {
             try data.write(to: url, options: .atomic)
+            didSave?(.init(url, contents: data))
             return true
         } catch {
             inform("未能保存图片", "请检查所选位置的写入权限和磁盘空间。")

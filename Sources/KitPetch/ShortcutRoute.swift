@@ -8,6 +8,8 @@ enum ShortcutRoute {
         // A paste belongs to the current text field. Never defer it across
         // the dismissal of a window or the finalization of a recording.
         if action == .plainText { return .invoke }
+        // A recovery panel must never interrupt a picker or enter a recording.
+        if action == .restorePreview { return stillActive || session != nil ? .wait : .invoke }
         if stillActive { return .replaceStill }
         guard let (tool, phase) = session else { return .invoke }
         switch phase {

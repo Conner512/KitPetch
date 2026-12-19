@@ -5,22 +5,23 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.4 Beta 3</title>
-      <sparkle:version>51</sparkle:version>
+      <title>KitPetch 0.7.4 Beta 4</title>
+      <sparkle:version>52</sparkle:version>
       <sparkle:shortVersionString>0.7.4</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 3（构建 51）
+      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 4（构建 52）
 
-• 并排对照时，自动对齐整张截图和局部截图中的共同内容。缩放、拖动时保持对齐，手动拖入的参考图也支持。
-• 关闭「联动」可查看两张完整截图，保留已有标注。无法可靠定位时继续使用普通联动。
-• 从先截或后截的浮窗都能查找另一张截图。优先显示相同截图，没有结果时会在新截图分析完成后自动重查。
-• 对照索引缺失或损坏时，尝试从本机原图重建。暂时无法读取时，可点「重新查找」重试。
+• 优化「重启并更新」，避免退出时因等待截图写入而长时间无响应。新版安装后，后续更新会使用新流程。
+• 可直接复制对照图，和导出一样保留两张完整截图、标注和遮挡。拍摄时间明确时，左边显示较新的截图，右边显示较早的截图。
+• 菜单栏新增「恢复预览」，可设置快捷键。按 1–5 恢复最近几项，点缩略图仅恢复该项。
+• 剪贴板记录可以暂停 15 分钟、自定时长或一直暂停。恢复后不会补录暂停期间的内容。
+• 截图和录屏共用「拍摄时显示桌面图标」开关，预览浮窗始终隐藏。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.3/KitPetch-0.7.4-beta.3.dmg" type="application/octet-stream" length="6996724" sparkle:edSignature="7IujOGhiH0UXMinn7R42RxsTi28xcnJTlVxI1plfCRXOdjhU9vkSgKKuI9BqQVwQ6wjc3fAqlmFhnjuwFSacAg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.4/KitPetch-0.7.4-beta.4.dmg" type="application/octet-stream" length="7132484" sparkle:edSignature="aMdEy+15SLOsGqGju2ovxqUVIjk/z8xpyKnoUnhaUG2flUP8R0ZVmjy2yuKvpTthh2QT5oxP7UVSxuovTfVaCw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: bPctzTPutqkZAhOtCwEzcmDHzmu3DZ7NS4RPkPvP+Uo6ihRw1AXpGnrD4ufruB71OBhyfVI1FUsRTtxRYTI+BQ==
-length: 1755
+edSignature: ZrlZjWl0rdu7uA3NmE/Il7oJBrJysW0AKI4VKZCUCcjTqi/hjJPqJD7Upivn7eSOnt40sVAiaCaCsAAaHk2kAw==
+length: 1867
 -->

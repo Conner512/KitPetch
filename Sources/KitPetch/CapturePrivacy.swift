@@ -81,16 +81,22 @@ final class OcclusionCheck {
     }
 
     convenience init?(candidates: Set<String>, display: SCDisplay, content: SCShareableContent,
-                      alsoExcluding: [SCRunningApplication] = [], keeping: [SCWindow] = []) {
+                      mask: CaptureVisibility.Mask) {
         guard !candidates.isEmpty else { return nil }
         let ids = Set(candidates.map { $0.lowercased() })
         let apps = content.applications + content.windows.compactMap(\.owningApplication)
         var seen = Set<pid_t>()
         let matches = apps.filter { ids.contains($0.bundleIdentifier.lowercased()) && seen.insert($0.processID).inserted }
         guard Set(matches.map { $0.bundleIdentifier.lowercased() }) == ids,
-              alsoExcluding.allSatisfy({ !ids.contains($0.bundleIdentifier.lowercased()) }) else { return nil }
-        let filter = SCContentFilter(display: display, excludingApplications: matches + alsoExcluding,
-                                     exceptingWindows: keeping)
+              mask.excludedApps.allSatisfy({ !ids.contains($0.bundleIdentifier.lowercased()) }) else { return nil }
+        // Adding a protected app flips the meaning of that app's window
+        // exceptions. Never re-include a hidden Finder or KitPetch window.
+        let exceptions = mask.exceptions.filter { window in
+            guard let owner = window.owningApplication else { return false }
+            return !seen.contains(owner.processID)
+        }
+        let filter = SCContentFilter(display: display, excludingApplications: matches + mask.excludedApps,
+                                     exceptingWindows: exceptions)
         self.init(candidates: candidates) { config, reply in
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) { image, error in
                 reply(error == nil ? image : nil)

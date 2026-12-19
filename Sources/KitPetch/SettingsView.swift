@@ -348,7 +348,10 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var screenshot: some View {
-        SettingsGroup("截图后") {
+        SettingsGroup("拍摄选项") {
+            toggle("拍摄时显示桌面图标", "", $controller.prefs.showDesktopIconsDuringCapture)
+                .help("关闭后，截图和录屏会隐藏桌面文件与文件夹图标。预览浮窗始终不会入镜。")
+            divider
             toggle("自动复制截图", "", Binding(get: { prefs.autoCopy }, set: { enabled in
                 var updated = controller.prefs
                 updated.autoCopy = enabled
