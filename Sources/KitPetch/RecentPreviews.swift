@@ -2,8 +2,7 @@ import AppKit
 import Darwin
 import SwiftUI
 
-/// Only files produced by this capture session can enter the picker. A new
-/// file at an old path must not inherit the old thumbnail or commands.
+/// A new file at an old path must not inherit the old thumbnail or commands.
 struct PreviewFile: Equatable, Sendable {
     let url: URL
     private let identity: dev_t
@@ -80,6 +79,7 @@ final class RecentPreviews {
     }
 
     private var items: [Item] = []
+    private var history = RecentPreviewHistory()
     private var popup: RecentPreviewPanel?
     private var pending: Task<Void, Never>?
 
@@ -94,38 +94,58 @@ final class RecentPreviews {
                         format: format, contentRect: contentRect)
         if let file { items.removeAll { $0.file?.url == file.url } }
         items.insert(item, at: items.firstIndex { $0.reference.capturedAt <= reference.capturedAt } ?? items.count)
-        // Permit backfilling after deletion and expiration without traversing
-        // an unbounded history or admitting unrelated clipboard files.
-        if items.count > 20 { items.removeLast() }
+        // More than twenty screenshots can be taken in a single day. Retain
+        // their lightweight references for the day filters, never extra pixels.
+        let cutoff = RecentPreviewHistory.firstDay()
+        while items.count > RecentPreviewHistory.latestCount, let last = items.last,
+              last.reference.capturedAt < cutoff { items.removeLast() }
     }
 
     func forget(_ reference: ShotReference) {
+        history.forget(reference)
         items.removeAll { $0.reference.sessionID == reference.sessionID || $0.record?.id == reference.pinID }
     }
 
     func invalidateRecords(unless valid: (ClipRecord) -> Bool) {
         let previous = items.count
         items.removeAll { $0.record.map { !valid($0) } ?? false }
-        if items.count != previous { dismiss() }
+        if history.invalidateRecords(unless: valid) || items.count != previous { dismiss() }
     }
 
     func choices(for app: AppController) -> [Item] {
-        let visible = Set(app.panels.previewIDs)
-        return Array(items.lazy.filter {
-            !visible.contains($0.reference.sessionID) && $0.reference.pinID != app.editorReference?.pinID &&
-                $0.valid(in: app.store)
-        }.prefix(5))
+        Array(allChoices(for: app).prefix(5))
+    }
+
+    func allChoices(for app: AppController) -> [Item] {
+        let cutoff = RecentPreviewHistory.firstDay()
+        var excluded = Set(app.panels.previewIDs)
+        if let editor = app.editorReference { excluded.insert(editor.pinID) }
+        var choices = items.filter {
+            !excluded.contains($0.reference.sessionID) && !excluded.contains($0.reference.pinID)
+                && $0.valid(in: app.store)
+        }
+        excluded.formUnion(items.compactMap { $0.record?.id })
+        choices += history.choices(in: app.store, since: cutoff, excluding: excluded)
+        choices.sort { $0.reference.capturedAt > $1.reference.capturedAt }
+        if let index = choices.dropFirst(RecentPreviewHistory.latestCount).firstIndex(where: {
+            $0.reference.capturedAt < cutoff
+        }) { choices.removeSubrange(index...) }
+        return choices
     }
 
     enum Choice: Equatable {
         case first(Int)
         case only(UUID)
+        case multiple(Set<UUID>)
         case cancel
 
         func selected(from items: [Item]) -> [Item] {
             switch self {
             case .first(let count): return Array(items.prefix(max(0, min(count, 5))))
             case .only(let id): return items.filter { $0.id == id }
+            case .multiple(let ids):
+                guard ids.count <= 5 else { return [] }
+                return items.filter { ids.contains($0.id) }
             case .cancel: return []
             }
         }
@@ -145,7 +165,7 @@ final class RecentPreviews {
     func show(on screen: NSScreen, for app: AppController) {
         if popup != nil { dismiss(); return }
         dismiss()
-        let options = choices(for: app)
+        let options = allChoices(for: app)
         let panel = RecentPreviewPanel(options: options, store: app.store, on: screen)
         panel.choose = { [weak self, weak app] choice in
             guard let self, let app else { return }
@@ -162,7 +182,8 @@ final class RecentPreviews {
 
     func restore(_ selected: [Item], in app: AppController) async {
         func canRestore(_ item: Item) -> Bool {
-            !Task.isCancelled && !app.isCapturing && app.panels.canRestorePreview && items.contains { $0.id == item.id }
+            !Task.isCancelled && !app.isCapturing && app.panels.canRestorePreview
+                && (history.contains(item) || items.contains { $0.id == item.id })
                 && !app.panels.previewIDs.contains(item.reference.sessionID)
                 && app.editorReference?.pinID != item.reference.pinID && item.valid(in: app.store)
         }
@@ -191,33 +212,17 @@ extension AppController {
     }
 }
 
-/// Use the same geometry when laying out the panel and rendering previews.
-/// Fit all five in a single row, including on a smaller secondary display.
-enum RecentPreviewLayout {
-    static let inset: CGFloat = 18
-    static let spacing: CGFloat = 12
-    static let tileWidth: CGFloat = 208
-
-    static func frame(for count: Int, in visible: CGRect) -> CGRect {
-        let area = visible.insetBy(dx: 12, dy: 12)
-        let slots = CGFloat(max(1, min(count, 5)))
-        let ideal = slots * tileWidth + (slots - 1) * spacing + 2 * inset
-        let width = min(area.width, max(352, ideal))
-        let available = (width - 2 * inset - (slots - 1) * spacing) / slots
-        let height = min(area.height, count == 0 ? 168 : (126 + min(tileWidth, available) * 0.625).rounded(.up))
-        return CGRect(x: (area.midX - width / 2).rounded(), y: (area.midY - height / 2).rounded(),
-                      width: width, height: height)
-    }
-}
-
 @MainActor
 final class RecentPreviewPanel: NSPanel {
+    let browser: RecentPreviewBrowser
     var choose: ((RecentPreviews.Choice) -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
     init(options: [RecentPreviews.Item], store: HistoryStore, on screen: NSScreen) {
-        let frame = RecentPreviewLayout.frame(for: options.count, in: screen.visibleFrame)
+        let browser = RecentPreviewBrowser(options: options)
+        self.browser = browser
+        let frame = RecentPreviewLayout.frame(for: browser, in: screen.visibleFrame)
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isFloatingPanel = true
         hidesOnDeactivate = false
@@ -229,11 +234,19 @@ final class RecentPreviewPanel: NSPanel {
         backgroundColor = .clear
         isOpaque = false
         hasShadow = true
-        let host = NSHostingView(rootView: RecentPreviewPicker(options: options, store: store) { [weak self] choice in
+        let host = NSHostingView(rootView: RecentPreviewPicker(browser: browser, store: store) { [weak self] choice in
             self?.choose?(choice)
         })
         host.sizingOptions = []
         contentView = host
+        browser.rangeChanged = { [weak self] in
+            guard let self else { return }
+            // Keep the filters under the pointer as more rows are revealed.
+            let area = (self.screen ?? screen).visibleFrame
+            var next = RecentPreviewLayout.frame(for: self.browser, in: area)
+            next.origin.y = max(area.minY + 12, min(self.frame.maxY, area.maxY - 12) - next.height)
+            self.setFrame(next, display: true)
+        }
     }
 
     static func choice(for event: NSEvent, focused: Bool) -> RecentPreviews.Choice? {
@@ -245,85 +258,21 @@ final class RecentPreviewPanel: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if let choice = Self.choice(for: event, focused: isKeyWindow) { choose?(choice); return }
+        if let choice = Self.choice(for: event, focused: isKeyWindow) {
+            if let result = browser.resolve(choice) { choose?(result) }
+            return
+        }
+        if isKeyWindow, browser.selecting, event.type == .keyDown, !event.isARepeat,
+           event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+           event.keyCode == 36 || event.keyCode == 76 {
+            if let choice = browser.confirmation { choose?(choice) }
+            return
+        }
         super.sendEvent(event)
     }
 
     override func resignKey() {
         super.resignKey()
         choose?(.cancel)
-    }
-}
-
-struct RecentPreviewPicker: View {
-    let options: [RecentPreviews.Item]
-    let store: HistoryStore
-    let choose: (RecentPreviews.Choice) -> Void
-
-    var body: some View {
-        VStack(spacing: RecentPreviewLayout.spacing) {
-            HStack {
-                Text("恢复预览").font(.system(size: 16, weight: .semibold))
-                Spacer()
-                Button { choose(.cancel) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(KP.muted)
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("关闭")
-            }
-            if options.isEmpty {
-                Label("暂无可恢复的预览", systemImage: "photo.on.rectangle").foregroundStyle(KP.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                HStack(spacing: RecentPreviewLayout.spacing) {
-                    ForEach(Array(options.enumerated()), id: \.element.id) { index, item in
-                        RecentPreviewTile(item: item, index: index + 1, store: store) { choose(.only(item.id)) }
-                    }
-                }.frame(maxHeight: .infinity)
-                Text(options.count == 1 ? "按 1 或点缩略图恢复预览" : "按 1–5 恢复最近几项，点缩略图只恢复该项")
-                    .font(.system(size: 13)).foregroundStyle(KP.muted)
-            }
-        }
-        .padding(.horizontal, RecentPreviewLayout.inset)
-        .padding(.vertical, 16)
-        .background(KPGlass(radius: 22))
-    }
-}
-
-private struct RecentPreviewTile: View {
-    let item: RecentPreviews.Item
-    let index: Int
-    let store: HistoryStore
-    let select: () -> Void
-    @ViewState private var thumbnail: NSImage?
-    @ViewState private var hovered = false
-
-    var body: some View {
-        let kind = item.format?.title ?? "截图"
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        Button(action: select) {
-            VStack(spacing: 8) {
-                shape.fill(KP.canvas)
-                    .overlay {
-                        if let thumbnail {
-                            Image(nsImage: thumbnail).resizable().interpolation(.high).scaledToFit()
-                        } else {
-                            Image(systemName: item.format == nil ? "photo" : "film")
-                                .font(.title2).foregroundStyle(KP.muted)
-                        }
-                    }
-                    .clipShape(shape)
-                    .overlay(shape.strokeBorder(hovered ? KP.accent : KP.line, lineWidth: hovered ? 2 : 1))
-                HStack(spacing: 7) {
-                    Text("\(index)").monospacedDigit().fontWeight(.semibold)
-                        .foregroundStyle(hovered ? KP.accent : .primary)
-                    Text(kind).foregroundStyle(KP.muted)
-                }.font(.system(size: 14)).lineLimit(1)
-            }
-            .frame(minWidth: 0, maxWidth: 256).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .accessibilityLabel("仅恢复第 \(index) 项，\(kind)")
-        .task(id: item.id) { thumbnail = await item.thumbnail(in: store) }
     }
 }

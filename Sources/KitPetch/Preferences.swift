@@ -256,14 +256,16 @@ struct Preferences: Codable, Equatable {
 struct ShotReference {
     var recordID: UUID?
     let sessionID: UUID
-    let capturedAt = Date()
+    let capturedAt: Date
     let restriction: ShotRestriction?
     var excluded: Bool { restriction != nil }
     var pinID: UUID { recordID ?? sessionID }
-    init(id: UUID?, excluded: Bool = false, restriction: ShotRestriction? = nil) {
+    init(id: UUID?, excluded: Bool = false, restriction: ShotRestriction? = nil,
+         sessionID: UUID = UUID(), capturedAt: Date = Date()) {
         self.recordID = id
         self.restriction = restriction ?? (excluded ? ShotRestriction(.unknown) : nil)
-        self.sessionID = UUID()
+        self.sessionID = sessionID
+        self.capturedAt = capturedAt
     }
 }
 

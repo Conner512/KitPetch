@@ -17,8 +17,8 @@ final class RecentPreviewTests: XCTestCase, PreviewFixtures, SilentRecordingFixt
 
     func testPickerSizesForFivePreviewsAndSmallerSecondaryDisplays() {
         let desktop = CGRect(x: 0, y: 25, width: 1440, height: 875)
-        XCTAssertEqual(RecentPreviewLayout.frame(for: 5, in: desktop).size, CGSize(width: 1124, height: 256))
-        XCTAssertEqual(RecentPreviewLayout.frame(for: 1, in: desktop).size, CGSize(width: 352, height: 256))
+        XCTAssertEqual(RecentPreviewLayout.frame(for: 5, in: desktop).size, CGSize(width: 1176, height: 292))
+        XCTAssertEqual(RecentPreviewLayout.frame(for: 1, in: desktop).size, CGSize(width: 460, height: 324))
         let secondary = CGRect(x: -800, y: -164, width: 800, height: 600)
         for screen in [desktop, secondary] {
             for count in 0...5 {
@@ -55,7 +55,8 @@ final class RecentPreviewTests: XCTestCase, PreviewFixtures, SilentRecordingFixt
             let folder = URL(fileURLWithPath: path, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             func render(_ name: String, count: Int, width: CGFloat, scheme: ColorScheme) async throws {
-                let picker = RecentPreviewPicker(options: Array(options.prefix(count)), store: app.store, choose: { _ in })
+                let picker = RecentPreviewPicker(browser: RecentPreviewBrowser(options: Array(options.prefix(count))),
+                                                 store: app.store, choose: { _ in })
                 let host = NSHostingView(rootView: picker.environment(\.controlActiveState, .key)
                     .environment(\.colorScheme, scheme))
                 let frame = RecentPreviewLayout.frame(for: count, in: CGRect(x: 0, y: 0, width: width, height: 600))

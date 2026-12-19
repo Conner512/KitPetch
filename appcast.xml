@@ -5,21 +5,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.4 Beta 5</title>
-      <sparkle:version>53</sparkle:version>
+      <title>KitPetch 0.7.4 Beta 6</title>
+      <sparkle:version>54</sparkle:version>
       <sparkle:shortVersionString>0.7.4</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 5（构建 53）
+      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 6（构建 54）
 
-• 放大「恢复预览」窗口和缩略图，窄屏自动适配。保留数字键和单击恢复。
-• 剪贴板一屏最多显示六张完整卡片。图片预览更大，未选中时显示识别文字摘要，选中后可查看、复制或粘贴文字。
-• 修复剪贴板首次呼出后，点击其他位置仍不收起的问题。
+• 「恢复预览」支持查看最近 5、10、20 项，或按今天、近 3 天、近 7 天分组浏览。
+• 点「多选」或按住 ⌘ 点击，可跨日期勾选最多 5 项。按回车或点「恢复所选」确认。
+• 重启应用后，仍可从本机历史找回 KitPetch 截图和应用管理的录制。
+• 剪贴板顶栏不再显示粘贴目标，复制、粘贴和快捷键的行为保持不变。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.5/KitPetch-0.7.4-beta.5.dmg" type="application/octet-stream" length="7145775" sparkle:edSignature="lRoeBl+A1XqiSXz+apJFmOrMi1fwbR8M4Mz8C+3k150zmOBGBPotCG10Ukbyg9RCsUbJdRxeQt6tfCatw9eDBA=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.6/KitPetch-0.7.4-beta.6.dmg" type="application/octet-stream" length="7245012" sparkle:edSignature="sNhyy9kI4F15CDM8stjUamCeHY/DVmSDK646CtVW6Ee5P6gwLnORKsMxthzsYtXH51l9K1NgL80t5F6CSnmgBA=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: zZYzjeUF+SKSM3rAQwrwE3jEKOnYbKJL9bSmxRKhV9ECktk2hdeLw1V4wJzelJFY2Ywb+8Ys7d8tyFdNKP/hDA==
-length: 1549
+edSignature: UHhP5spcI41TBfO7f1qB7mPSX8DdVrGrCRuASWgUUr7BVxjiwfw5/5vVjQbW9EWcBqQZ62Ubk/OtqOlDZCoxCA==
+length: 1627
 -->

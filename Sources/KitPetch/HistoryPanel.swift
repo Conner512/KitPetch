@@ -265,7 +265,7 @@ struct HistoryPanelView: View {
         let tiny = width < 350
         let compact = width < 720
         let title = canPasteToField ? "合并粘贴" : "合并复制"
-        let hint = canPasteToField ? "按选择顺序换行，粘贴到 " + (targetName ?? "") : "按选择顺序换行，复制后用 ⌘V 粘贴"
+        let hint = canPasteToField ? "按选择顺序换行合并" : "按选择顺序换行，复制后用 ⌘V 粘贴"
         return HStack(spacing: tiny ? 4 : compact ? 8 : 12) {
             if compact {
                 filterMenu(showTitle: width >= 420)
@@ -347,9 +347,6 @@ struct HistoryPanelView: View {
                 filterMenu(showTitle: width >= 300).help("筛选历史 · \(filterTitle)\n\(shortcutHelp)")
             } else {
                 filters(width: min(336, width * 0.50)).help(shortcutHelp)
-            }
-            if width >= 900 {
-                actionHint(current: current).help(shortcutHelp)
             }
             if !compact { Spacer(minLength: 0) }
             search(compact: width < 520)
@@ -598,31 +595,7 @@ struct HistoryPanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // The active action and destination share the toolbar. Keep longer
-    // keyboard help on hover, without requiring a separate row or a popover.
-    private func actionHint(current: ClipRecord?) -> some View {
-        let key: String
-        let action: String
-        if focus == .search {
-            (key, action) = ("⇥", "选择结果")
-        } else if current == nil {
-            (key, action) = ("⌘F", "搜索历史")
-        } else if current?.isVideo == true {
-            (key, action) = ("↩", "复制视频")
-        } else if current?.isFile == true {
-            (key, action) = ("↩", "复制文件")
-        } else if focus == .pin && current?.isImage == true {
-            (key, action) = ("↩", "置顶贴图")
-        } else {
-            (key, action) = ("↩", copiesOnly ? "复制" : "粘贴到 " + (targetName ?? ""))
-        }
-        return Text(verbatim: "\(key)  \(action)")
-            .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(KP.muted)
-            .truncationMode(.tail)
-            .frame(maxWidth: 172, alignment: .leading)
-    }
-
+    // Keep shortcut help on the filter controls without a visible destination label.
     private func hints(current: ClipRecord?) -> String {
         var hints = [String]()
         if focus == .search {

@@ -52,6 +52,9 @@ final class HistoryStore: ObservableObject {
 
     @Published private(set) var records: [ClipRecord] = []
     @Published private(set) var templates: [ClipRecord] = []
+    // Only revisions already present on opening the store may backfill a
+    // previous session. Newly captured previews use their own live references.
+    private(set) var startupPreviewRecords: [ClipRecord] = []
     var onError: ((String) -> Void)? {
         didSet {
             if let deferredError, let onError {
@@ -118,6 +121,9 @@ final class HistoryStore: ObservableObject {
             }
             database = db
             publish(initial)
+            startupPreviewRecords = initial.rows.filter {
+                $0.source == "KitPetch" && ($0.isImage || (initial.recordings[$0.id]?.size ?? 0) > 0)
+            }.sorted { $0.date > $1.date }
             if !cleaned { report("部分录制副本暂时无法清理，下次更新历史时将重试。") }
         } catch {
             database = nil
@@ -807,6 +813,10 @@ final class HistoryStore: ObservableObject {
     }
 
     private func publish(_ snapshot: IndexSnapshot) {
+        startupPreviewRecords.removeAll { original in
+            guard let index = snapshot.positions[original.id] else { return true }
+            return snapshot.rows[index] != original
+        }
         for previous in records where previous.isImage {
             if let index = snapshot.positions[previous.id], snapshot.rows[index] == previous { continue }
             thumbnails.removeObject(forKey: previous.id as NSUUID)
