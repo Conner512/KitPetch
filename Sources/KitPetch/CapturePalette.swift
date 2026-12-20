@@ -36,7 +36,9 @@ final class CapturePalette {
         panel.setFrame(frame, display: false)
         panel.title = ShortcutAction.allInOne.title
         panel.isOpaque = false
-        panel.backgroundColor = .clear
+        // WindowServer can pass clicks between glyphs through a clear panel
+        // before SwiftUI sees them. Keep a faint backing under the glass.
+        panel.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.02)
         panel.isFloatingPanel = true
         panel.worksWhenModal = true
         panel.isReleasedWhenClosed = false
