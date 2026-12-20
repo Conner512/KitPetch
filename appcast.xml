@@ -5,20 +5,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.4 Beta 8</title>
+      <title>KitPetch 0.7.4</title>
       <sparkle:version>56</sparkle:version>
       <sparkle:shortVersionString>0.7.4</sparkle:shortVersionString>
-      <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 8（构建 56）
+      <description sparkle:format="plain-text"><![CDATA[截图对照、快捷键与预览恢复
 
-• 修复点击截图工具栏时，工具栏收起、点击却落到后方窗口的问题。
-• 区域截图、窗口截图、全屏截图、滚动截图和屏幕录制均可直接点击图标、文字或按钮内的留白。数字键 1–5 和 Esc 的操作保持不变。
+• 不同尺寸的截图可以按共同内容对齐，缩放和拖动时保持联动。可直接复制带标注的对照图。
+• 修复截图工具栏点击穿透。打开菜单、设置或编辑器时也能使用截图和录屏快捷键。
+• 从菜单栏「恢复预览」按日期查找截图和录制，可一次恢复最多 5 项。
+• 剪贴板支持暂停记录，图片卡片可查看和复制识别文字。
+• 优化屏幕取字和更新重启流程。识别错误码时，仍请核对字母 O、I 与数字 0、1。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.8/KitPetch-0.7.4-beta.8.dmg" type="application/octet-stream" length="7247426" sparkle:edSignature="E2vxUvYNfxcuOWCaTd8jhE5PofNxHK3cOxc9yfz0Ty0McxtWDhm7C0nfkDrOTCSnFf2lnHXTIM0jAJIXpYFlCw=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4/KitPetch-0.7.4.dmg" type="application/octet-stream" length="7247426" sparkle:edSignature="E2vxUvYNfxcuOWCaTd8jhE5PofNxHK3cOxc9yfz0Ty0McxtWDhm7C0nfkDrOTCSnFf2lnHXTIM0jAJIXpYFlCw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: JISy7PWVxfpn0bj0OonWzyKa4oKPIg0Tozr1x9/APKYEzz5mIUGABGHjM1MAgY8D0KhEhsZrX7kKhn/wPDU4AA==
-length: 1484
+edSignature: Rv+2EI/0Zs7+v9uJzvgxNoAsC250MLx/M3BbTgFY6jC7KPKJAXMUTFruCSA5dxdUrANk0Y3JK/RWLG1mnkY7Bg==
+length: 1685
 -->
