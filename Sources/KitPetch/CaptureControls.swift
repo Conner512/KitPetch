@@ -173,6 +173,7 @@ final class CaptureHUD {
     nonisolated static let size = CGSize(width: 620, height: 66)
     nonisolated static func height(for width: CGFloat) -> CGFloat { width < 530 ? 102 : size.height }
     private var windows = [NSPanel]()
+    private(set) var recording: RecordingHUD?
 
     nonisolated static func frame(around selection: CGRect, visible: CGRect) -> CGRect {
         let safe = visible.insetBy(dx: 8, dy: 8)
@@ -239,18 +240,14 @@ final class CaptureHUD {
             // Space. Restore physical display coordinates after that handoff.
             if panel.frame != target { panel.setFrame(target, display: true) }
         }
-        // Move the original bar under the picker before the picker orders
-        // out. Its selection controls remain visible across the async resume.
-        if let toolbar = region.recordingToolbar {
-            let panel = recordingPanel(toolbar, visible: region.screen.visibleFrame)
-            windows.append(panel)
-            panel.orderFrontRegardless()
-        }
     }
 
-    func present(_ region: CaptureRegion, strip: CaptureStrip) {
-        if let toolbar = region.recordingToolbar {
-            toolbar.bind(strip, animated: true)
+    func present(_ region: CaptureRegion, strip: CaptureStrip, placement: RecordingPlacement = .automatic) {
+        if region.action == .startRecording {
+            // All live panels are created after the process exclusion filter.
+            // Only the ink drawing is composited back into the output.
+            recording = RecordingHUD(screen: region.screen, selection: region.screenRect,
+                                     strip: strip, placement: placement)
             return
         }
         let frame = Self.frame(around: region.screenRect, visible: region.screen.visibleFrame)
@@ -314,6 +311,7 @@ final class CaptureHUD {
     }
 
     func setHidden(_ hidden: Bool) {
+        recording?.setHidden(hidden)
         for window in windows {
             if hidden { window.orderOut(nil) }
             else { window.orderFrontRegardless() }
@@ -321,6 +319,8 @@ final class CaptureHUD {
     }
 
     func close() {
+        recording?.close()
+        recording = nil
         for window in windows { window.orderOut(nil); window.close() }
         windows.removeAll()
     }

@@ -96,16 +96,17 @@ final class RecordingVideo {
         return false
     }
 
-    func append(_ sample: CMSampleBuffer, at time: CMTime, resumed: Bool = false) throws {
+    @discardableResult
+    func append(_ sample: CMSampleBuffer, at time: CMTime, resumed: Bool = false) throws -> Bool {
         if let movie {
             do {
-                try movie.append(sample, at: time)
+                guard try movie.append(sample, at: time) else { return false }
                 submitted += 1
                 firstFrame = submitted == 1 ? sample : nil
-                return
+                return true
             } catch { try switchEncoder(after: error) }
         }
-        try jpeg?.append(sample, at: time, resumed: resumed)
+        return try jpeg?.append(sample, at: time, resumed: resumed) ?? false
     }
 
     func finish(at time: CMTime, completion: @escaping (Result<Void, Error>) -> Void) throws {
@@ -161,13 +162,15 @@ final class MotionJPEG {
         return description
     }
 
-    func append(_ sample: CMSampleBuffer, at time: CMTime, resumed: Bool = false) throws {
-        if !resumed, let lastTime, time - lastTime < Self.interval { return }
+    @discardableResult
+    func append(_ sample: CMSampleBuffer, at time: CMTime, resumed: Bool = false) throws -> Bool {
+        if !resumed, let lastTime, time - lastTime < Self.interval { return false }
         guard let pixels = sample.imageBuffer else { throw RecordingError("未收到 MOV 画面。") }
         let timing = CMSampleTimingInfo(duration: Self.interval, presentationTimeStamp: time, decodeTimeStamp: .invalid)
         let compressed = try Self.sample(data: encode(pixels), format: format, timing: timing)
-        try movie.append(compressed, at: time)
+        guard try movie.append(compressed, at: time) else { return false }
         lastTime = time
+        return true
     }
 
     static func sample(data: NSData, format: CMVideoFormatDescription, timing: CMSampleTimingInfo) throws -> CMSampleBuffer {

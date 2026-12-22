@@ -105,6 +105,23 @@ struct RegionGeometry {
 }
 
 extension RegionGeometry {
+    // Snap the recording rectangle, keeping the same display filter as a hand-drawn
+    // selection. Only the visible part on the clicked display will be recorded.
+    func windowSelection(at point: CGPoint, on display: CGRect, primaryTop: CGFloat,
+                         windows: [[String: Any]]) -> CGRect? {
+        for row in windows {
+            guard (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue != 0,
+                  let raw = row[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: raw as CFDictionary),
+                  !frame.isEmpty, frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite else { continue }
+            let local = CaptureGeometry.flipped(frame, height: primaryTop)
+                .offsetBy(dx: -display.minX, dy: -display.minY).intersection(bounds)
+            if local.contains(point) { return valid(local) ? local : nil }
+        }
+        return nil
+    }
+
     init(size: CGSize, scale: CGFloat, tool: CaptureTool) {
         self.init(bounds: CGRect(origin: .zero, size: size), scale: scale,
                   minimumSide: tool == .area ? 2 : Self.minimum)
@@ -366,6 +383,8 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
         primary.target = self
         primary.action = #selector(confirmSelection)
         if let recordingToolbar {
+            hint.stringValue = "点选窗口或拖动框选"
+            hint.toolTip = "点击窗口选取当前范围，录制时选区固定。按住 ⌥ 拖动可重新框选。"
             recordingToolbar.configure(hint: hint, fields: dimensions, full: full, cancel: close, start: primary)
             return
         }
@@ -567,6 +586,16 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
         mouseDragged(with: event)
         gesture = nil
         initialEditRect = nil
+        let end = convert(event.locationInWindow, from: nil)
+        if recordingToolbar != nil, (start.action == .select || event.clickCount == 2),
+           hypot(start.start.x - end.x, start.start.y - end.y) < 3,
+           let screen = window?.screen, let top = NSScreen.screens.first?.frame.maxY,
+           let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                kCGNullWindowID) as? [[String: Any]],
+           let target = geometry.windowSelection(at: end, on: screen.frame, primaryTop: top, windows: info) {
+            setSelection(target)
+            return
+        }
         if let value = rect, !geometry.valid(value) {
             rect = geometry.valid(start.original) ? start.original : nil
         }

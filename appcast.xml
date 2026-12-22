@@ -5,20 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 7 · 助手圆点颜色</title>
-      <sparkle:version>63</sparkle:version>
+      <title>KitPetch 0.7.5 Beta 8 · 录屏实时批注与智能控件</title>
+      <sparkle:version>64</sparkle:version>
       <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 7（构建 63）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 8（构建 64）
 
-• 在「设置 › 助手 › 圆点颜色」中，可以选择「跟随系统」「浅色」或「深色」。默认跟随 macOS 外观。
-• 切换后立即生效并自动保存。只改变收起时的圆点，展开菜单仍沿用 KitPetch 的外观。
+• 录制视频和 GIF 时可直接批注，用画笔、箭头、文字、步骤编号和马赛克标记画面，还可开启激光笔、聚光灯、放大镜、点击高亮和快捷键显示。
+• 录屏控件默认优先固定在选区外。全屏或空间不足时，点顶部计时胶囊展开。鼠标离开控件 5 秒后自动收起，画笔仍可使用。
+• 详细菜单紧邻批注工具栏，随空间一起向上或向下展开。在「设置 › 截图与录制 › 屏幕录制」可改为固定显示或菜单栏显示。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.7/KitPetch-0.7.5-beta.7.dmg" type="application/octet-stream" length="7476174" sparkle:edSignature="u7vJoKo+N2pn6udaKLLDMrfPLRqx6B5/GMZspza4IM8hCJUzKe7u5oXs1LUC7LLvNqzvuLI0aB1snniBhNxxAw=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.8/KitPetch-0.7.5-beta.8.dmg" type="application/octet-stream" length="7582329" sparkle:edSignature="QfvEQQBV4rwtI1MuRnTlogwgF5iOWxZkZhHL+wjoXseKdo4wOKd8LlN+c8z66nrkiABbHr7700qBuQNyhuTRBQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: YuSLTNUTYZj3tJnt4JicjWW2rIFUDrz2Y73g/8keuz6PDKWnPTbFyaqEfIIoXZdaXFuDYb0ov+8hV32zfNJ0AA==
-length: 1488
+edSignature: KI9Q6oq+3bIwHSCXrpDJbDkx5OoOiiMDx5FoFwk/KH/NYEYf7RXXyqdfcmlyGhcaGVgdyBYsEFyc5f0aM7/lDA==
+length: 1784
 -->

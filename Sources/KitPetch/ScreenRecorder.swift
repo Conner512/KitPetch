@@ -59,6 +59,7 @@ final class ScreenRecorder {
     var onSystemStop: (() -> Void)?
 
     func start(region: CaptureRegion, format: RecordingFormat, destination: URL,
+               ink: RecordingInkOutput? = nil,
                onFailure: @escaping (String) -> Void) async throws {
         guard session == nil, !isFinalizing else { throw RecordingError("录制已开始。") }
         let scale = CaptureRaster.scale(filter: CGFloat(region.filter.pointPixelScale),
@@ -68,7 +69,7 @@ final class ScreenRecorder {
         let config = size.configuration(source: source, scale: scale, format: format)
 
         let id = UUID()
-        let output = try RecordingOutput(size: size, format: format, destination: destination) { [weak self] event in
+        let output = try RecordingOutput(size: size, format: format, destination: destination, ink: ink) { [weak self] event in
             Task { @MainActor in await self?.handle(event, id: id) }
         }
         let stream = SCStream(filter: region.filter, configuration: config, delegate: output)
@@ -107,7 +108,7 @@ final class ScreenRecorder {
 
     private func finalize(_ current: Session, end: TimeInterval, stopStream: Bool) async throws {
         session = nil
-        current.output.stopAcceptingFrames()
+        current.output.stopAcceptingFrames(end: end)
         let task = Task {
             if stopStream {
                 do {
@@ -162,6 +163,7 @@ struct RecordingTimeline {
     private var resumedAt: TimeInterval?
     private var gaps: TimeInterval = 0
     private var waitingForResumeFrame = false
+    var isPaused: Bool { pausedAt != nil }
 
     mutating func setPaused(_ paused: Bool, at uptime: TimeInterval) {
         guard uptime.isFinite else { return }
@@ -217,16 +219,22 @@ final class RecordingOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     private let destination: URL
     private let movie: RecordingVideo?
     private let gif: RecordingGIF?
+    private let ink: RecordingInkOutput?
+    private let compositor = RecordingInkCompositor()
+    private let frameInterval: CMTime
+    private var lastWritten: CMTime?
     private var timeline = RecordingTimeline()
     private var failure: Error?
     private var closed = false
 
-    init(size: RecordingSize, format: RecordingFormat, destination: URL,
+    init(size: RecordingSize, format: RecordingFormat, destination: URL, ink: RecordingInkOutput? = nil,
          onEvent: @escaping @Sendable (Event) -> Void) throws {
         guard !FileManager.default.fileExists(atPath: destination.path) else {
             throw RecordingError("同名文件已存在，请更换文件名。")
         }
         self.destination = destination
+        self.ink = ink
+        frameInterval = CMTime(value: 1, timescale: format == .gif ? 12 : 30)
         self.onEvent = onEvent
         folder = destination.deletingLastPathComponent().appendingPathComponent(".KitPetch-\(UUID().uuidString)", isDirectory: true)
         partial = folder.appendingPathComponent(destination.lastPathComponent)
@@ -243,6 +251,15 @@ final class RecordingOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
+        }
+        super.init()
+        // No periodic timer while idle. If a real SC frame already painted
+        // the latest drawing this one-shot callback will have nothing to do.
+        ink?.connect { [weak self] in
+            guard let self else { return }
+            queue.asyncAfter(deadline: .now() + frameInterval.seconds) { [weak self] in
+                self?.refreshInk(at: ProcessInfo.processInfo.systemUptime)
+            }
         }
     }
 
@@ -269,14 +286,25 @@ final class RecordingOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
 
     func setPaused(_ paused: Bool, at uptime: TimeInterval) {
         queue.async { [self] in
-            if !closed { timeline.setPaused(paused, at: uptime) }
+            guard !closed else { return }
+            if paused, !timeline.isPaused { refreshInk(at: uptime, closing: true) }
+            timeline.setPaused(paused, at: uptime)
+            if !paused { ink?.resume() }
         }
     }
 
-    func stopAcceptingFrames() {
+    func stopAcceptingFrames(end: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         // Drain prior callbacks, but never encode the UI transition or frames
         // received while awaiting SCStream.stopCapture().
-        queue.async { [self] in closed = true }
+        ink?.freeze()
+        queue.async { [self] in closeFrames(at: end) }
+    }
+
+    private func closeFrames(at end: TimeInterval) {
+        guard !closed else { return }
+        refreshInk(at: end, closing: true)
+        closed = true
+        ink?.disconnect()
     }
 
     func consume(_ sample: CMSampleBuffer) {
@@ -285,15 +313,58 @@ final class RecordingOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]],
               let raw = attachments.first?[.status] as? Int, let status = SCFrameStatus(rawValue: raw),
-              status == .complete || status == .started, let pixels = sample.imageBuffer,
+              status == .complete || status == .started, sample.imageBuffer != nil,
               sample.presentationTimeStamp.isNumeric else { return }
         let displayTicks = (attachments.first?[.displayTime] as? NSNumber)?.uint64Value ?? 0
         let uptime = displayTicks > 0 ? CMClockMakeHostTimeFromSystemUnits(displayTicks).seconds : nil
         guard let frame = timeline.accept(sample.presentationTimeStamp, displayedAt: uptime) else { return }
+        let layer = ink?.take(sample)?.layer
+        if let lastWritten, frame.time <= lastWritten {
+            // SC may deliver slightly late after a synthesized frame. Keep
+            // its fresh background but never feed a backwards time to GIF.
+            ink?.retry()
+            return
+        }
+        encode(sample, layer: layer, at: frame.time, resumed: frame.resumed)
+    }
+
+    // Synthesized frames use the same pause-adjusted clock, without
+    // advancing SC's PTS watermark or accepting a delayed paused frame.
+    func refreshInk(at uptime: TimeInterval, closing: Bool = false) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        guard !closed, failure == nil, let ink else { return }
+        guard !timeline.isPaused else { ink.deferRefresh(); return }
+        guard let frame = ink.take(nil) else { return }
+        let time = timeline.duration(endingAt: uptime) - (closing ? frameInterval : .zero)
+        guard time >= .zero, lastWritten.map({ time > $0 }) ?? true else {
+            ink.retry()
+            return
+        }
+        encode(frame.sample, layer: frame.layer, at: time, resumed: false)
+    }
+
+    private func encode(_ clean: CMSampleBuffer, layer: RecordingInkOutput.Layer?, at time: CMTime, resumed: Bool) {
         do {
             try autoreleasepool {
-                try gif?.append(pixels, at: frame.time, resumed: frame.resumed)
-                try movie?.append(sample, at: frame.time, resumed: frame.resumed)
+                let sample: CMSampleBuffer
+                if let layer {
+                    let source = layer.needsSource ? ink?.sourceImage() : nil
+                    sample = try compositor.composite(clean, layer: layer, source: source)
+                } else {
+                    sample = clean
+                }
+                let accepted: Bool
+                if let gif, let pixels = sample.imageBuffer {
+                    accepted = try gif.append(pixels, at: time, resumed: resumed)
+                } else if let movie {
+                    accepted = try movie.append(sample, at: time, resumed: resumed)
+                } else {
+                    throw RecordingError("无法获取录制画面。")
+                }
+                // A sampled GIF/MJPEG frame or a busy H.264 writer must
+                // not strand the last mark (or its removal) on a still screen.
+                if accepted { lastWritten = time }
+                else { ink?.retry() }
             }
         } catch {
             failure = error
@@ -302,10 +373,11 @@ final class RecordingOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     }
 
     func finish(end: TimeInterval) async throws {
+        ink?.freeze()
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 queue.async { [self] in
-                    closed = true
+                    closeFrames(at: end)
                     let time = timeline.duration(endingAt: end)
                     do {
                         if let failure { throw failure }
@@ -331,6 +403,7 @@ final class RecordingOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         await withCheckedContinuation { continuation in
             queue.async { [self] in
                 closed = true
+                ink?.disconnect()
                 movie?.cancel()
                 gif?.cancel()
                 try? FileManager.default.removeItem(at: folder)

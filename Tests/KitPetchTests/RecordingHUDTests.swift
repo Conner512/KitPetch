@@ -1,0 +1,80 @@
+import AppKit
+import XCTest
+@testable import KitPetch
+
+final class RecordingHUDTests: XCTestCase {
+    @MainActor private func press(_ title: String, in row: NSView) throws {
+        let button = try XCTUnwrap(([row] + row.subviews).compactMap { $0 as? NSButton }
+            .first { $0.accessibilityLabel() == title }, title)
+        let window = try XCTUnwrap(row.window)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertFalse(window.ignoresMouseEvents)
+        XCTAssertTrue(button.isEnabled)
+        XCTAssertFalse(button.isHidden)
+        XCTAssertTrue(button.sendAction(button.action, to: button.target))
+    }
+
+    @MainActor func testIndependentWindowsRetainInkThroughFoldAndCleanUp() throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.screens.first, screen.visibleFrame.width >= 600 else {
+            throw XCTSkip("需要已连接显示器的桌面会话。")
+        }
+        let progress = CaptureProgress(tool: .video, video: .mp4)
+        progress.phase = .starting
+        let strip = CaptureStrip(state: progress, togglePause: {}, end: {}, discard: {})
+        let area = CGRect(x: screen.visibleFrame.midX - 120, y: screen.visibleFrame.midY - 80,
+                          width: 240, height: 160)
+        let hud = RecordingHUD(screen: screen, selection: area, strip: strip, placement: .menu)
+        defer { hud.close() }
+        let bars = hud.controls
+        let windows = try [bars.main, bars.tools, bars.details, bars.style, bars.capsule].map { try XCTUnwrap($0.window) }
+        let main = windows[0], tools = windows[1], details = windows[2], color = windows[3], capsule = windows[4]
+        XCTAssertEqual(windows.filter(\.isVisible), [capsule])
+        progress.phase = .running
+        hud.changePhase(.running)
+        try press("展开录制控制", in: bars.capsule)
+        try press("切换批注", in: bars.main)
+        try press("更多批注工具", in: bars.tools)
+        XCTAssertTrue(hud.ink.enabled)
+        XCTAssertTrue(details.isVisible)
+        XCTAssertLessThan(main.frame.maxY, capsule.frame.minY)
+        XCTAssertEqual(main.frame.midX, screen.frame.midX, accuracy: 1)
+        XCTAssertLessThan(details.frame.maxY, tools.frame.minY)
+        XCTAssertLessThan(tools.frame.maxY, main.frame.minY)
+        let original = tools.frame
+        try press("颜色与粗细", in: bars.tools)
+        XCTAssertFalse(details.isVisible)
+        XCTAssertTrue(color.isVisible)
+        XCTAssertEqual(tools.frame, original)
+        XCTAssertLessThan(color.frame.maxY, tools.frame.minY)
+        let outside = CGPoint(x: area.minX, y: screen.visibleFrame.minY)
+        hud.checkMouse(at: 0, mouse: CGPoint(x: color.frame.midX, y: color.frame.midY))
+        hud.checkMouse(at: 20, mouse: CGPoint(x: tools.frame.midX, y: tools.frame.midY))
+        hud.checkMouse(at: 21, mouse: outside)
+        hud.checkMouse(at: 25.8, mouse: outside)
+        XCTAssertFalse(main.ignoresMouseEvents)
+        hud.checkMouse(at: 25.9, mouse: CGPoint(x: main.frame.midX, y: main.frame.midY))
+        hud.checkMouse(at: 26, mouse: outside)
+        hud.checkMouse(at: 30.99, mouse: outside)
+        XCTAssertFalse(main.ignoresMouseEvents)
+        hud.checkMouse(at: 31, mouse: outside)
+        XCTAssertTrue(main.ignoresMouseEvents)
+        XCTAssertTrue(hud.ink.enabled)
+        try press("展开录制控制", in: bars.capsule)
+        XCTAssertFalse(tools.ignoresMouseEvents)
+        XCTAssertTrue(color.ignoresMouseEvents)
+        progress.phase = .paused
+        hud.changePhase(.paused)
+        XCTAssertTrue(tools.ignoresMouseEvents)
+        progress.phase = .running
+        hud.changePhase(.running)
+        try press("切回鼠标", in: bars.tools)
+        XCTAssertFalse(hud.ink.enabled)
+        hud.setHidden(true)
+        XCTAssertFalse(windows.contains(where: \.isVisible))
+        hud.setHidden(false)
+        XCTAssertTrue(main.isVisible && tools.isVisible && capsule.isVisible)
+        hud.close()
+        XCTAssertFalse(windows.contains(where: \.isVisible))
+    }
+}

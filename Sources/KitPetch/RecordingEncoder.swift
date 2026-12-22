@@ -41,11 +41,12 @@ final class RecordingMovie {
         writer.startSession(atSourceTime: .zero)
     }
 
-    func append(_ sample: CMSampleBuffer, at time: CMTime) throws {
+    @discardableResult
+    func append(_ sample: CMSampleBuffer, at time: CMTime) throws -> Bool {
         guard writer.status == .writing else { throw writer.error ?? RecordingError("视频写入已中断。") }
         // Under pressure drop the incoming frame. Never retain a growing list of SCStream surfaces.
-        guard input.isReadyForMoreMediaData else { return }
-        if let last, time <= last.presentationTimeStamp { return }
+        guard input.isReadyForMoreMediaData else { return false }
+        if let last, time <= last.presentationTimeStamp { return false }
         var timing = CMSampleTimingInfo(duration: Self.interval, presentationTimeStamp: time, decodeTimeStamp: .invalid)
         var adjusted: CMSampleBuffer?
         if sample !== last, let pixels = sample.imageBuffer,
@@ -64,6 +65,7 @@ final class RecordingMovie {
             throw writer.error ?? RecordingError("视频帧编码失败。")
         }
         last = adjusted
+        return true
     }
 
     func finish(at time: CMTime, completion: @escaping (Result<Void, Error>) -> Void) throws {
@@ -121,13 +123,14 @@ final class RecordingGIF {
         [UInt8(truncatingIfNeeded: n), UInt8(truncatingIfNeeded: n >> 8)]
     }
 
-    func append(_ pixels: CVPixelBuffer, at time: CMTime, resumed: Bool = false) throws {
+    @discardableResult
+    func append(_ pixels: CVPixelBuffer, at time: CMTime, resumed: Bool = false) throws -> Bool {
         guard let tick = Int(exactly: (time.seconds * 100).rounded()), tick >= 0 else {
             throw RecordingError("GIF 画面时间无效。")
         }
         // Keep the first frame after a cut even if it arrived inside the
         // usual sampling interval. A static display may not send another.
-        if pending != nil && !resumed && tick - startTick < 7 { return }
+        if pending != nil && !resumed && tick - startTick < 7 { return false }
         try flush(until: tick)
         guard CVPixelBufferGetWidth(pixels) == width, CVPixelBufferGetHeight(pixels) == height,
               CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_32BGRA,
@@ -138,6 +141,7 @@ final class RecordingGIF {
         guard let address = CVPixelBufferGetBaseAddress(pixels) else { throw RecordingError("无法读取 GIF 画面。") }
         pending = Self.encodeBGRA(address, width: width, height: height, stride: CVPixelBufferGetBytesPerRow(pixels))
         startTick = tick
+        return true
     }
 
     // Export frames can be indexed, cropped or color managed. Render to the

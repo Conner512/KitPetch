@@ -115,7 +115,7 @@ final class AdvancedCapture {
                 let strip = CaptureStrip(state: state, togglePause: { [weak self] in self?.togglePause() },
                                          end: { [weak self] in self?.finishIfRunning() },
                                          discard: { [weak self] in self?.discard() })
-                hud.present(result, strip: strip)
+                hud.present(result, strip: strip, placement: owner?.prefs.recordingPlacement ?? .automatic)
                 if result.action == .startRecording {
                     // Remember only eligibility, never the sequence of applications.
                     // A pause at any point suppresses history even if it expires
@@ -229,12 +229,14 @@ final class AdvancedCapture {
             defer { starting = nil }
             do {
                 try Task.checkCancellation()
-                try await recorder.start(region: region, format: draft.format, destination: draft.url) { [weak self] message in
+                try await recorder.start(region: region, format: draft.format, destination: draft.url,
+                                         ink: hud.recording?.output) { [weak self] message in
                     self?.close(message)
                 }
                 guard current, state.phase == .starting else { return }
                 region.rememberSelection()
                 state.phase = .running
+                hud.recording?.changePhase(.running)
                 startClock()
                 owner?.resumeShortcut()
             } catch {
@@ -280,6 +282,7 @@ final class AdvancedCapture {
         if pause { stopwatch.pause(at: now) } else { stopwatch.resume(at: now) }
         state.elapsed = Int(stopwatch.seconds(at: now))
         state.phase = pause ? .paused : .running
+        hud.recording?.changePhase(state.phase)
     }
 
     func finishIfRunning() {
@@ -296,6 +299,7 @@ final class AdvancedCapture {
     private func saving() {
         clock?.invalidate()
         state.phase = .saving
+        hud.recording?.changePhase(.saving)
     }
 
     private func checkRecordingSource(_ bundleID: String?) {
