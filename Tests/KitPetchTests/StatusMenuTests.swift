@@ -67,7 +67,7 @@ final class StatusMenuTests: XCTestCase {
             ["截图工具栏", "区域截图", "窗口截图", "全屏截图", "滚动截图", "屏幕取字"],
             ["屏幕录制", "恢复预览"],
             ["打开剪贴板", "打开文件托盘", "暂停记录", "关闭全部贴图"],
-            ["发现新版本…", "检查更新…", "使用帮助"],
+            ["更新到 v1.1…", "使用帮助"],
             ["退出 KitPetch"]
         ])
         let recovery = try XCTUnwrap(menu.item(withTitle: "恢复预览"))
@@ -75,10 +75,10 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertEqual(recovery.keyEquivalent, "")
         XCTAssertNil(recovery.toolTip)
         XCTAssertNotNil(recovery.action)
-        let check = try XCTUnwrap(menu.item(withTitle: "检查更新…"))
+        let check = try XCTUnwrap(menu.item(withTitle: "更新到 v1.1…"))
         XCTAssertTrue(check.target === controller)
-        XCTAssertEqual(check.action, NSSelectorFromString("showUpdate"))
-        XCTAssertEqual(check.action, menu.item(withTitle: "发现新版本…")?.action)
+        XCTAssertEqual(check.action, NSSelectorFromString("showUpdate:"))
+        XCTAssertEqual(check.representedObject as? AppUpdates.MenuUpdate, updates.menuUpdate)
         menu.performActionForItem(at: menu.index(of: check))
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }

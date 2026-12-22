@@ -428,10 +428,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }
             add("关闭全部贴图", "pin.slash", #selector(closePins)).isEnabled = panels.hasPins
             menu.addItem(.separator())
-            if updates.reminder {
-                add("发现新版本…", "arrow.down.circle.fill", #selector(showUpdate))
-            }
-            add("检查更新…", "arrow.triangle.2.circlepath", #selector(showUpdate))
+            let update = updates.menuUpdate
+            add(update?.title ?? "检查更新…", update == nil ? "arrow.triangle.2.circlepath" : "arrow.down.circle.fill",
+                #selector(showUpdate(_:))).representedObject = update
             add("使用帮助", "questionmark.circle", #selector(help))
         }
         menu.addItem(.separator())
@@ -456,8 +455,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let raw = sender.representedObject as? String, let action = ShortcutAction(rawValue: raw) else { return }
         requestShortcut(action)
     }
-    @objc private func showUpdate() {
-        DispatchQueue.main.async { [weak self] in self?.updates.check() }
+    @objc private func showUpdate(_ sender: NSMenuItem) {
+        // The menu is frozen during tracking. Only request the version the user actually saw.
+        let update = sender.representedObject as? AppUpdates.MenuUpdate
+        DispatchQueue.main.async { [weak self] in self?.updates.check(requesting: update) }
     }
 
     @objc func openSettings() {
