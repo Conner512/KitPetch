@@ -363,8 +363,8 @@ struct AssistantPosition: Codable {
     private func finish(_ action: AssistantAction?) {
         guard fan != nil else { return }
         hide()
-        // Collapse animation needs the same center that just held the menu.
-        if action == .collapsePins && shouldShow { dot.orderFrontRegardless() }
+        // Both directions sample their anchor synchronously while the menu is closing.
+        if shouldShow && (action == .collapsePins || action == .restorePins) { dot.orderFrontRegardless() }
         // The callback synchronously enters the normal shortcut route, which
         // can suppress the launcher before its next frame is drawn.
         if let shortcut = action?.shortcut { onShortcut?(shortcut) }

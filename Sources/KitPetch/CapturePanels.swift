@@ -256,8 +256,8 @@ final class ImagePanels {
         capturing = true
         interruptedFlights = CaptureWindowID.collect(pins.values.compactMap(\.flight)) { _ in true }
         for pin in pins.values {
-            pin.stopFlight()
             pin.hideControls(true)
+            pin.stopFlight()
         }
         qrPreview.close()
         for item in previews {
@@ -652,7 +652,7 @@ final class ImagePanels {
     }
 
     func collapsePin(_ token: UUID) {
-        guard !capturing, pins[token]?.panel.isVisible == true else { return }
+        guard !capturing, pins[token]?.isPresented == true else { return }
         collapsePins([token])
     }
 
@@ -662,15 +662,24 @@ final class ImagePanels {
         let windows = NSWindow.windowNumbers(options: []) ?? []
         var rank = [Int: Int]()
         for (index, number) in windows.enumerated() { rank[number.intValue] = index }
-        let visible = pins.filter { $0.value.panel.isVisible }.sorted {
-            (rank[$0.value.panel.windowNumber] ?? .max) < (rank[$1.value.panel.windowNumber] ?? .max)
+        let visible = pins.filter { $0.value.isPresented }.sorted {
+            (rank[$0.value.presentedWindowNumber] ?? .max) < (rank[$1.value.presentedWindowNumber] ?? .max)
         }
         collapsePins(visible.map(\.key))
     }
 
+    // Sample the current anchor once per batch. Reversals keep their in-flight
+    // anchor, even if the user has since moved or hidden the assistant.
+    private func pinAnchor(for batch: [AssistantPin]) -> PinAnchor? {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              batch.contains(where: { pins[$0.id]?.flight == nil }) else { return nil }
+        if let point = assistantAnchor?() { return PinAnchor(point: point, menu: false) }
+        guard let point = statusItemAnchor?() else { return nil }
+        return PinAnchor(point: point, menu: true)
+    }
+
     private func collapsePins(_ tokens: [UUID]) {
         guard !tokens.isEmpty else { return }
-        let target = assistantAnchor?() ?? statusItemAnchor?()
         // Finish preparing thumbnails before starting the first animation.
         let batch = tokens.compactMap { token -> AssistantPin? in
             guard let pin = pins[token] else { return nil }
@@ -680,6 +689,7 @@ final class ImagePanels {
             return AssistantPin(id: token, position: position, image: pin.image)
         }
         collapsedPins.insert(contentsOf: batch, at: 0)
+        let target = pinAnchor(for: batch)
         for item in batch.reversed() { pins[item.id]?.collapse(toward: target) }
         onCollapsedPinsChanged?()
     }
@@ -698,9 +708,10 @@ final class ImagePanels {
 
     private func restorePins(_ batch: [AssistantPin]) {
         let screens = availableScreens()
+        let anchor = pinAnchor(for: batch)
         for item in batch.reversed() {
             let screen = screens.first { displayID($0) == item.position.display } ?? screens.first
-            pins[item.id]?.restore(item.position, in: screen?.visibleFrame)
+            pins[item.id]?.restore(item.position, in: screen?.visibleFrame, from: anchor)
         }
         onCollapsedPinsChanged?()
     }
@@ -1282,6 +1293,11 @@ private struct PreviewToolStyle: ButtonStyle {
     }
 }
 
+private struct PinAnchor {
+    let point: CGPoint
+    let menu: Bool
+}
+
 @MainActor
 private final class PinnedImage {
     let record: UUID?
@@ -1289,6 +1305,8 @@ private final class PinnedImage {
     private(set) var image: NSImage
     private var onCollapse: (() -> Void)?
     private(set) var flight: AssistantPinFlight?
+    var isPresented: Bool { panel.isVisible || flight?.restoring == true }
+    var presentedWindowNumber: Int { flight?.windowNumber ?? panel.windowNumber }
     private var zoom: CGFloat
     private let state = PinFocus()
 
@@ -1318,35 +1336,66 @@ private final class PinnedImage {
         panel.orderFrontRegardless()
     }
 
-    func collapse(toward point: CGPoint?) {
-        if let point, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let animation = AssistantPinFlight(image: image, from: panel.frame, to: point)
-            flight = animation
-            animation.start { [weak self, weak animation] in
-                guard let self, flight === animation else { return }
-                flight = nil
-            }
-        }
+    func collapse(toward anchor: PinAnchor?) {
+        let animation = nextFlight(anchor, restoring: false)
         panel.orderOut(nil)
+        stopFlight()
         state.inside = false
+        if let animation { start(animation) }
+    }
+
+    private func nextFlight(_ anchor: PinAnchor?, restoring: Bool) -> AssistantPinFlight? {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return nil }
+        let target = flight.map { PinAnchor(point: $0.destination, menu: $0.targetsMenu) } ?? anchor
+        guard let target else { return nil }
+        // Before the first frame, the opposite command only needs to cancel.
+        if let progress = flight?.progress, restoring ? progress <= 0.01 : progress >= 0.99 { return nil }
+        return AssistantPinFlight(image: image, from: panel.frame, to: target.point, restoring: restoring,
+                                  menu: target.menu, initialProgress: flight?.progress)
+    }
+
+    private func start(_ animation: AssistantPinFlight) {
+        flight = animation
+        animation.start { [weak self, weak animation] in
+            guard let self, let animation, flight === animation else { return }
+            finishFlight()
+        }
+    }
+
+    private func finishFlight() {
+        guard let finished = flight else { return }
+        flight = nil
+        if finished.restoring {
+            state.inside = panel.frame.contains(NSEvent.mouseLocation)
+            panel.ignoresMouseEvents = false
+            panel.alphaValue = 1
+        }
     }
 
     func stopFlight() {
         flight?.cancel()
-        flight = nil
+        finishFlight()
     }
 
     func hideControls(_ hidden: Bool) {
         state.capturing = hidden
     }
 
-    func restore(_ position: AssistantPinPosition, in visible: CGRect?) {
-        stopFlight()
+    func restore(_ position: AssistantPinPosition, in visible: CGRect?, from anchor: PinAnchor?) {
         let frame = visible.map(position.restored) ?? position.frame
         zoom *= min(frame.width / max(1, position.frame.width), frame.height / max(1, position.frame.height))
         panel.setFrame(frame, display: false)
+        let animation = nextFlight(anchor, restoring: true)
+        stopFlight()
         state.inside = frame.contains(NSEvent.mouseLocation)
+        // Reserve the pin's original stacking order now. Only the transient
+        // image is visible during travel, regardless of batch completion order.
+        if animation != nil {
+            panel.ignoresMouseEvents = true
+            panel.alphaValue = 0
+        }
         panel.orderFrontRegardless()
+        if let animation { start(animation) }
     }
 
     func dispose() {
@@ -1355,6 +1404,7 @@ private final class PinnedImage {
     }
 
     func replace(_ replacement: NSImage) {
+        stopFlight()
         // Recreate the host so the former image isn't retained by a SwiftUI transition.
         panel.contentView = nil
         image = replacement

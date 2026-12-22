@@ -4,6 +4,10 @@ import XCTest
 @testable import KitPetch
 
 final class AssistantPinTests: XCTestCase {
+    @MainActor private func flights() -> [AssistantPinFlight] {
+        NSApp.windows.compactMap { $0 as? AssistantPinFlight }.filter(\.isVisible)
+    }
+
     func testPinRestoresExactlyOrFitsTheRemainingDisplay() {
         let external = CGRect(x: -1920, y: -180, width: 1920, height: 1030)
         let primary = CGRect(x: 0, y: 50, width: 1024, height: 768)
@@ -161,26 +165,24 @@ final class AssistantPinTests: XCTestCase {
         defer { panels.closePins() }
         let assistant = CGPoint(x: 70, y: 190)
         let status = CGPoint(x: 450, y: 760)
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         var visible = true
         var statusLookups = 0
         panels.assistantAnchor = { visible ? assistant : nil }
         panels.statusItemAnchor = { statusLookups += 1; return status }
         let first = panels.pin(DesignFixture.note(), id: nil)
         panels.pin(DesignFixture.note(), id: nil)
-        func flights() -> [AssistantPinFlight] {
-            NSApp.windows.compactMap { $0 as? AssistantPinFlight }.filter(\.isVisible)
-        }
         panels.collapsePin(first)
         XCTAssertEqual(statusLookups, 0)
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if !reduced {
             XCTAssertEqual(flights().map(\.destination), [assistant])
         }
         panels.restoreAllPins()
         XCTAssertTrue(flights().isEmpty)
         visible = false
         panels.collapseAllPins()
-        XCTAssertEqual(statusLookups, 1)
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        XCTAssertEqual(statusLookups, reduced ? 0 : 1)
+        if !reduced {
             XCTAssertEqual(flights().map(\.destination), [status, status])
         }
         panels.restoreAllPins()
@@ -188,7 +190,7 @@ final class AssistantPinTests: XCTestCase {
         XCTAssertTrue(panels.hasVisiblePins && !panels.hasCollapsedPins)
         panels.suspendForCapture()
         panels.collapseAllPins()
-        XCTAssertEqual(statusLookups, 1)
+        XCTAssertEqual(statusLookups, reduced ? 0 : 1)
         XCTAssertFalse(panels.hasCollapsedPins)
         panels.finishCapture()
     }
@@ -206,5 +208,94 @@ final class AssistantPinTests: XCTestCase {
         XCTAssertTrue(panels.hasCollapsedPins)
         panels.collapsedPinMenu().performActionForItem(at: 0)
         XCTAssertFalse(panels.hasCollapsedPins)
+    }
+
+    @MainActor func testReversingEitherFlightKeepsProgressAndOriginalPin() throws {
+        _ = NSApplication.shared
+        let panels = ImagePanels(availableScreens: { [] })
+        defer { panels.closePins() }
+        let existing = Set(NSApp.windows)
+        let token = panels.pin(DesignFixture.note(), id: nil)
+        let original = try XCTUnwrap(NSApp.windows.first { !existing.contains($0) && $0.isVisible && $0 is NSPanel })
+        let frame = original.frame
+        let assistant = CGPoint(x: 80, y: 290)
+        panels.assistantAnchor = { assistant }
+        panels.collapsePin(token)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panels.restoreAllPins()
+            XCTAssertTrue(flights().isEmpty)
+            XCTAssertTrue(original.isVisible)
+            XCTAssertEqual(original.alphaValue, 1)
+            XCTAssertFalse(original.ignoresMouseEvents)
+            return
+        }
+        let outbound = try XCTUnwrap(flights().first)
+        outbound.advance(to: 0.5)
+        let progress = outbound.progress
+        XCTAssertTrue((0.01...0.99).contains(progress))
+        panels.assistantAnchor = { CGPoint(x: 730, y: 500) }
+        panels.restoreAllPins()
+        let inbound = try XCTUnwrap(flights().first)
+        XCTAssertTrue(inbound.restoring)
+        XCTAssertEqual(inbound.destination, assistant)
+        XCTAssertEqual(inbound.progress, progress, accuracy: 0.001)
+        XCTAssertFalse(outbound.isVisible)
+        XCTAssertEqual(original.alphaValue, 0)
+        XCTAssertTrue(original.ignoresMouseEvents)
+
+        panels.collapseAllPins()
+        let reversed = try XCTUnwrap(flights().first)
+        XCTAssertFalse(inbound.isVisible)
+        XCTAssertFalse(reversed.restoring)
+        XCTAssertEqual(reversed.progress, progress, accuracy: 0.001)
+        XCTAssertEqual(panels.collapsedPinMenu().numberOfItems, 1)
+        XCTAssertFalse(original.isVisible)
+        reversed.advance(to: 1)
+        XCTAssertTrue(flights().isEmpty)
+        panels.restoreAllPins()
+        let final = try XCTUnwrap(flights().first)
+        XCTAssertEqual(final.destination, CGPoint(x: 730, y: 500))
+        final.advance(to: 1)
+        XCTAssertTrue(flights().isEmpty)
+        XCTAssertTrue(original.isVisible)
+        XCTAssertEqual(original.alphaValue, 1)
+        XCTAssertFalse(original.ignoresMouseEvents)
+        XCTAssertEqual(original.frame, frame)
+    }
+
+    @MainActor func testCaptureDuringBatchRestoreShowsOriginalsAndExcludesFlights() throws {
+        _ = NSApplication.shared
+        let panels = ImagePanels(availableScreens: { [] })
+        defer { panels.closePins() }
+        let existing = Set(NSApp.windows)
+        panels.pin(DesignFixture.note(), id: nil)
+        panels.pin(DesignFixture.schedule(), id: nil)
+        let originals = NSApp.windows.filter { !existing.contains($0) && $0.isVisible && $0 is NSPanel }
+        let frames = originals.map(\.frame)
+        XCTAssertEqual(originals.count, 2)
+        panels.collapseAllPins()
+        let status = CGPoint(x: 700, y: 740)
+        var lookups = 0
+        panels.statusItemAnchor = { lookups += 1; return status }
+        panels.restoreAllPins()
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        XCTAssertEqual(lookups, reduced ? 0 : 1)
+        let restoring = flights()
+        if !reduced {
+            XCTAssertEqual(restoring.count, 2)
+            XCTAssertTrue(restoring.allSatisfy { $0.restoring && $0.targetsMenu && $0.destination == status })
+        }
+        let interrupted = CaptureWindowID.collect(restoring) { _ in true }
+        panels.suspendForCapture()
+        XCTAssertTrue(flights().isEmpty)
+        XCTAssertTrue(try panels.hiddenPreviews().isSuperset(of: interrupted))
+        XCTAssertTrue(originals.allSatisfy { $0.isVisible && $0.alphaValue == 1 && !$0.ignoresMouseEvents })
+        XCTAssertEqual(originals.map(\.frame), frames)
+        panels.finishCapture()
+        XCTAssertTrue(panels.hasVisiblePins && !panels.hasCollapsedPins)
+        panels.collapseAllPins()
+        panels.closePins()
+        XCTAssertTrue(flights().isEmpty)
+        XCTAssertFalse(originals.contains(where: \.isVisible))
     }
 }

@@ -44,16 +44,33 @@ struct AssistantPin: Identifiable {
     }
 }
 
-/// Keep the real window and its SwiftUI state intact. Animate just the image,
-/// never the hover controls. The flight can be cancelled on capture or restore.
+/// Only this non-interactive image overlay moves. The real pin retains
+/// its controls, window ordering, scale and history identity.
 final class AssistantPinFlight: NSPanel {
     let destination: CGPoint
+    let restoring: Bool
+    let targetsMenu: Bool
+    private(set) var progress: CGFloat
+    private let motion: PinLiquidMotion
+    private var renderer: PinLiquidRenderer?
+    private var link: CADisplayLink?
+    private var began: CFTimeInterval = 0
+    private var completion: (@MainActor () -> Void)?
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
-    init(image: NSImage, from frame: CGRect, to point: CGPoint) {
+    init(image: NSImage, from frame: CGRect, to point: CGPoint, restoring: Bool = false,
+         menu: Bool = false, initialProgress: CGFloat? = nil) {
         destination = point
-        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        self.restoring = restoring
+        targetsMenu = menu
+        let extent = frame.union(CGRect(origin: point, size: .zero))
+        let screen = NSScreen.screens.first { $0.frame.contains(extent) }
+        motion = PinLiquidMotion(frame: frame, destination: point, menu: menu, restoring: restoring,
+                                 initialProgress: initialProgress, screenBounds: screen?.frame)
+        progress = motion.sample(0).progress
+        let viewport = extent.insetBy(dx: -72, dy: -72).integral
+        super.init(contentRect: viewport, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         isRestorable = false
         isExcludedFromWindowsMenu = true
@@ -61,46 +78,63 @@ final class AssistantPinFlight: NSPanel {
         backgroundColor = .clear
         hidesOnDeactivate = false
         ignoresMouseEvents = true
+        hasShadow = false
         animationBehavior = .none
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        let view = NSImageView(frame: CGRect(origin: .zero, size: frame.size))
-        view.image = image
-        view.imageScaling = .scaleProportionallyUpOrDown
+        let picture = PinLiquidRenderer(image: image, frame: frame, viewport: self.frame,
+                                        horizontal: motion.horizontal, backingScale: backingScaleFactor)
+        let view = NSView(frame: CGRect(origin: .zero, size: self.frame.size))
+        view.layer = picture.layer
         view.wantsLayer = true
-        view.layer?.masksToBounds = true
-        view.layer?.cornerRadius = 10
         contentView = view
+        renderer = picture
     }
 
     func start(completion: @escaping @MainActor () -> Void) {
-        let scale = 20 / max(1, frame.width, frame.height)
-        let size = CGSize(width: max(1, frame.width * scale), height: max(1, frame.height * scale))
-        let target = CGRect(x: destination.x - size.width / 2, y: destination.y - size.height / 2,
-                            width: size.width, height: size.height)
+        self.completion = completion
+        guard motion.duration > 0 else { finish(); return }
+        advance(to: 0)
         orderFrontRegardless()
-        // The image stays legible during travel and fades only near the destination.
-        let duration = 0.24
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.35, 0, 0.32, 1)
-            animator().setFrame(target, display: true)
-        }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.8, 0, 0.9, 0)
-            animator().alphaValue = 0
-        } completionHandler: { [weak self] in
-            Task { @MainActor in
-                self?.cancel()
-                completion()
-            }
+        // Drive from the screen even when restoration begins fully transparent.
+        let link = screen?.displayLink(target: self, selector: #selector(tick(_:)))
+            ?? displayLink(target: self, selector: #selector(tick(_:)))
+        self.link = link
+        began = CACurrentMediaTime()
+        link.add(to: .main, forMode: .common)
+        // A display may disconnect or sleep while the real pin is hidden.
+        DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration + 0.08) { [weak self, weak link] in
+            if let link, self?.link === link { self?.finish() }
         }
     }
 
+    @objc private func tick(_ link: CADisplayLink) {
+        guard self.link === link else { return }
+        advance(to: (link.targetTimestamp - began) / motion.duration)
+    }
+
+    func advance(to fraction: CGFloat) {
+        guard let renderer else { return }
+        let sample = motion.sample(fraction)
+        progress = sample.progress
+        if fraction >= 1 { finish() }
+        else { renderer.display(sample) }
+    }
+
+    private func finish() {
+        let done = completion
+        progress = restoring ? 0 : 1
+        cancel()
+        done?()
+    }
+
     func cancel() {
+        link?.invalidate()
+        link = nil
+        completion = nil
         orderOut(nil)
         contentView = nil
+        renderer = nil
     }
 }
 

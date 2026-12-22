@@ -231,6 +231,9 @@ final class AssistantDesktopTests: XCTestCase {
         XCTAssertEqual(desktop.anchor, anchor)
         XCTAssertEqual(panels.collapsedPinMenu().numberOfItems, 2)
         XCTAssertNil(try strip().collapseAll)
+        // Complete the collapse so restore must resolve the anchor from the
+        // closing assistant menu instead of reversing the previous flight.
+        NSApp.windows.compactMap { $0 as? AssistantPinFlight }.forEach { $0.advance(to: 1) }
         desktop.open()
         settle()
         desktop.fan?.activate(5)
@@ -242,6 +245,12 @@ final class AssistantDesktopTests: XCTestCase {
         XCTAssertTrue(panels.hasVisiblePins)
         XCTAssertFalse(panels.hasCollapsedPins)
         XCTAssertEqual(app.prefs.assistant.pages, pages)
+        XCTAssertEqual(statusLookups, 0)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let returns = NSApp.windows.compactMap { $0 as? AssistantPinFlight }.filter(\.isVisible)
+            XCTAssertEqual(returns.count, 2)
+            XCTAssertTrue(returns.allSatisfy { $0.restoring && $0.destination == anchor })
+        }
     }
 
     @MainActor func testDisabledLauncherStillHasIndividualRestoreOnStatusMenu() async throws {
