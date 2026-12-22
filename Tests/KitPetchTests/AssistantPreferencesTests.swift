@@ -7,6 +7,7 @@ final class AssistantPreferencesTests: XCTestCase {
         let settings = Preferences().assistant
         XCTAssertTrue(settings.enabled)
         XCTAssertTrue(settings.remember)
+        XCTAssertEqual(settings.scale, 1)
         XCTAssertEqual(settings.pages, [[.area, .window, .palette, .clipboard]])
         XCTAssertEqual(settings.pages[0].map(\.title), ["区域截图", "窗口截图", "截图菜单", "呼出剪贴板"])
         XCTAssertEqual(settings.pages[0].compactMap(\.shortcut), [.area, .window, .allInOne, .history])
@@ -74,6 +75,7 @@ final class AssistantPreferencesTests: XCTestCase {
         prefs.save(defaults)
         XCTAssertEqual(Preferences.load(defaults).assistant, AssistantPreferences())
         prefs.assistant.remember = false
+        prefs.assistant.scale = 1.31
         prefs.assistant.add(.more, at: 0)
         prefs.assistant.add(.restore, at: 1)
         prefs.assistant.enabled = false
@@ -82,7 +84,32 @@ final class AssistantPreferencesTests: XCTestCase {
         XCTAssertEqual(saved, prefs)
         XCTAssertFalse(saved.assistant.enabled)
         XCTAssertFalse(saved.assistant.remember)
+        XCTAssertEqual(saved.assistant.scale, 1.31)
         XCTAssertEqual(saved.assistant.pages[1].last, .restore)
+    }
+
+    func testScaleValidatesAllWritesAndDecodesBetaTwoMenus() throws {
+        var menu = AssistantPreferences(scale: 2)
+        XCTAssertEqual(menu.scale, 1.5)
+        menu.scale = 0
+        XCTAssertEqual(menu.scale, 1 / 1.5)
+        menu.scale = .nan
+        XCTAssertEqual(menu.scale, 1)
+        for scale in [1 / 1.5, 0.92, 1, 1.5] {
+            menu.scale = scale
+            let encoded = try JSONEncoder().encode(menu)
+            XCTAssertEqual(try JSONDecoder().decode(AssistantPreferences.self, from: encoded).scale, scale)
+        }
+
+        let old: [String: Any] = ["enabled": false, "remember": false, "pages": [["more"], ["area"]]]
+        for (value, expected) in [(nil, 1.0), ("bad", 1.0), (-2, 1 / 1.5), (7, 1.5)] as [(Any?, Double)] {
+            var payload = old
+            payload["scale"] = value
+            let data = try JSONSerialization.data(withJSONObject: payload)
+            let decoded = try JSONDecoder().decode(AssistantPreferences.self, from: data)
+            XCTAssertEqual(decoded, AssistantPreferences(enabled: false, remember: false,
+                                                         pages: [[.more], [.area]], scale: expected))
+        }
     }
 
     func testUnknownAndInvalidAssistantDataLeavesOtherPreferencesAlone() throws {

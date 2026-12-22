@@ -683,9 +683,9 @@ final class ImagePanels {
         if let token = sender.representedObject as? UUID { restorePin(token) }
     }
 
-    func pinStrip(onRestore: @escaping () -> Void) -> NSView {
+    func pinStrip(scale: CGFloat = 1, onRestore: @escaping () -> Void) -> NSView {
         guard hasCollapsedPins else { return NSView(frame: .zero) }
-        let strip = AssistantPinStrip(pins: collapsedPins) { [weak self] token in
+        let strip = AssistantPinStrip(pins: collapsedPins, scale: scale) { [weak self] token in
             onRestore()
             self?.restorePin(token)
         }

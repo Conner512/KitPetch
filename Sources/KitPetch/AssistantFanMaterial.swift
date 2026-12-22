@@ -10,10 +10,15 @@ private struct LiquidGeometry {
     let opacity: CGFloat
     let feather: CGFloat
 
-    @MainActor init(_ state: FanFrame) {
-        path = FanArt.outline(state)
-        feather = FanArt.requiresSolid ? 0 : state.feather
-        radius = state.lensRadius
+    let scale: CGFloat
+
+    @MainActor init(_ state: FanFrame, scale: CGFloat = 1) {
+        self.scale = scale
+        let outline = FanArt.outline(state)
+        var transform = CGAffineTransform(scaleX: scale, y: scale)
+        path = scale == 1 ? outline : (outline.copy(using: &transform) ?? outline)
+        feather = FanArt.requiresSolid ? 0 : state.feather * scale
+        radius = state.lensRadius * scale
         opacity = state.reduced ? (state.amount.max() ?? 0) : 1
     }
 
@@ -68,7 +73,7 @@ private struct NativeLenses: View {
                     if geometry.opacity < 1 {
                         Circle()
                             .frame(width: geometry.radius * 2, height: geometry.radius * 2)
-                            .blur(radius: 1.5)
+                            .blur(radius: 1.5 * geometry.scale)
                     }
                 }
             }
@@ -83,6 +88,7 @@ private struct NativeLenses: View {
 @MainActor final class NativeLiquid: NSView {
     private let redraw: (LiquidGeometry) -> Void
     private var last = FanFrame()
+    private var lastScale: CGFloat = 1
     override init(frame: CGRect) {
         let local = CGRect(origin: .zero, size: frame.size)
         let start = LiquidGeometry(FanFrame())
@@ -110,14 +116,15 @@ private struct NativeLenses: View {
     required init?(coder: NSCoder) { nil }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func update(_ state: FanFrame) {
+    func update(_ state: FanFrame, scale: CGFloat) {
         guard
             last.layout != state.layout || last.amount != state.amount || last.focus != state.focus
                 || last.pressed != state.pressed || last.hub != state.hub || last.hubHover != state.hubHover
-                || last.reduced != state.reduced
+                || last.reduced != state.reduced || lastScale != scale
         else { return }
         last = state
-        redraw(LiquidGeometry(state))
+        lastScale = scale
+        redraw(LiquidGeometry(state, scale: scale))
     }
 }
 

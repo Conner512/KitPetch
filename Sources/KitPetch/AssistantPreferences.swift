@@ -31,17 +31,23 @@ enum AssistantAction: String, CaseIterable, Hashable, Codable {
 struct AssistantPreferences: Codable, Equatable {
     static let home: [AssistantAction] = [.area, .window, .palette, .clipboard]
     static let capacity = 6
+    static let scaleRange = (2.0 / 3.0)...1.5
     private static let submenu: [AssistantAction] = [.screen, .scroll, .recording, .text]
 
     var enabled: Bool
     var remember: Bool
+    var scale: Double {
+        didSet { scale = Self.validatedScale(scale) }
+    }
     var pages: [[AssistantAction]] {
         didSet { pages = Self.validated(pages) }
     }
 
-    init(enabled: Bool = true, remember: Bool = true, pages: [[AssistantAction]] = [Self.home]) {
+    init(enabled: Bool = true, remember: Bool = true, pages: [[AssistantAction]] = [Self.home],
+         scale: Double = 1) {
         self.enabled = enabled
         self.remember = remember
+        self.scale = Self.validatedScale(scale)
         self.pages = Self.validated(pages)
     }
 
@@ -52,7 +58,13 @@ struct AssistantPreferences: Codable, Equatable {
         let names = (try? values?.decode([[String]].self, forKey: .pages)) ?? []
         self.init(enabled: (try? values?.decode(Bool.self, forKey: .enabled)) ?? true,
                   remember: (try? values?.decode(Bool.self, forKey: .remember)) ?? true,
-                  pages: names.map { $0.compactMap(AssistantAction.init(rawValue:)) })
+                  pages: names.map { $0.compactMap(AssistantAction.init(rawValue:)) },
+                  scale: (try? values?.decode(Double.self, forKey: .scale)) ?? 1)
+    }
+
+    private static func validatedScale(_ value: Double) -> Double {
+        guard value.isFinite else { return 1 }
+        return min(scaleRange.upperBound, max(scaleRange.lowerBound, value))
     }
 
     // A single More item links to the following page. Adding one creates its

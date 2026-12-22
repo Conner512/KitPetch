@@ -30,6 +30,52 @@ final class AssistantDesktopTests: XCTestCase {
         }
     }
 
+    func testScaleChangesKeepDockingAndConstrainMenuAndThumbnails() throws {
+        let small = CGRect(x: 0, y: 0, width: 1024, height: 520)
+        for f in [primary, secondary, small] {
+            for x in [f.minX, f.midX, f.maxX] {
+                for y in [f.minY, f.midY, f.maxY] {
+                    let p = FanPlacement(drop: CGPoint(x: x, y: y), in: f, scale: 1.5)
+                    let saved = AssistantPosition(display: "test", placement: p, frame: f)
+                    for scale: CGFloat in [2.0 / 3, 1, 1.5] {
+                        let (_, _, current) = try XCTUnwrap(AssistantPosition.resolve(
+                            saved, displays: [("test", f)], scale: scale))
+                        XCTAssertEqual(p.dockedEdge, current.dockedEdge)
+                        XCTAssertTrue(f.contains(current.menuBounds))
+                        let size = CGSize(width: 322 * scale, height: 82 * scale)
+                        let tray = AssistantPosition.tray(size: size, beside: current.menuBounds, in: f, scale: scale)
+                        XCTAssertFalse(tray.isEmpty)
+                        XCTAssertTrue(f.contains(tray))
+                        XCTAssertFalse(current.menuBounds.intersects(tray))
+                        XCTAssertEqual(tray.width / tray.height, 322.0 / 82, accuracy: 0.001)
+                        if let edge = current.dockedEdge {
+                            let boundary = current.center - edge.normal * (FanPlacement.inset * scale)
+                            XCTAssertTrue([f.minX, f.maxX].contains(boundary.x) || [f.minY, f.maxY].contains(boundary.y))
+                        } else {
+                            XCTAssertEqual(current.center, f.center)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testVerySmallDisplayLimitsScaleWithoutChangingTheSavedPreference() throws {
+        let small = CGRect(x: 0, y: 0, width: 1024, height: 400)
+        let prefs = AssistantPreferences(scale: 1.5)
+        let (_, _, compact) = try XCTUnwrap(AssistantPosition.resolve(
+            nil, displays: [("display", small)], scale: prefs.scale))
+        XCTAssertEqual(compact.dockedEdge, .right)
+        XCTAssertLessThan(compact.scale, prefs.scale)
+        XCTAssertTrue(small.contains(compact.menuBounds))
+        let saved = AssistantPosition(display: "display", placement: compact, frame: small)
+        let (_, _, large) = try XCTUnwrap(AssistantPosition.resolve(
+            saved, displays: [("display", primary)], scale: prefs.scale))
+        XCTAssertEqual(large.scale, 1.5)
+        XCTAssertEqual(large.dockedEdge, .right)
+        XCTAssertTrue(primary.contains(large.menuBounds))
+    }
+
     func testTrayIsSeparateFromEveryHoverTargetIncludingCorners() {
         for f in [primary, secondary, CGRect(x: 0, y: 0, width: 1024, height: 520)] {
             for x in [f.minX, f.midX, f.maxX] {

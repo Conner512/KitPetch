@@ -28,6 +28,8 @@ struct AssistantSettings: View {
                     Toggle("显示助手", isOn: $preferences.enabled).toggleStyle(KPSettingSwitch())
                 }.frame(minHeight: SettingsStyle.detailHeight)
                 KPDivider()
+                scaleRow
+                KPDivider()
                 HStack {
                     Text("再次展开时").fontWeight(.medium)
                     Spacer()
@@ -62,6 +64,35 @@ struct AssistantSettings: View {
         } message: { _ in
             Text("下一层及后续所有层级的菜单配置都会删除。")
         }
+    }
+
+    private var scaleRow: some View {
+        let range = AssistantPreferences.scaleRange
+        let amount = Binding<Double>(get: { preferences.scale }, set: { value in
+            // Round in the binding to avoid dozens of native tick marks.
+            // The left stop is exactly 1 ÷ 1.5, displayed as 67%.
+            let percent = (value * 100).rounded()
+            let scale = percent == (range.lowerBound * 100).rounded() ? range.lowerBound : percent / 100
+            if scale != preferences.scale { preferences.scale = scale }
+        })
+        let label = preferences.scale.formatted(.percent.precision(.fractionLength(0)))
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("整体比例").fontWeight(.medium)
+                Text("同步调整圆点和菜单大小。")
+                    .font(SettingsStyle.note).foregroundStyle(KP.muted)
+            }
+            Spacer(minLength: 0)
+            Slider(value: amount, in: range)
+                .frame(width: 184)
+                .accessibilityLabel("助手整体比例").accessibilityValue(label)
+            Text(label).monospacedDigit().foregroundStyle(KP.muted)
+                .frame(width: 48, alignment: .trailing)
+            Button("恢复默认") { preferences.scale = 1 }
+                .controlSize(.small)
+                .accessibilityLabel("将助手比例恢复为 100%")
+                .disabled(preferences.scale == 1)
+        }.frame(minHeight: SettingsStyle.detailHeight)
     }
 
     private var menuHeader: some View {

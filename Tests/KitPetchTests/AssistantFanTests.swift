@@ -35,6 +35,79 @@ final class AssistantFanTests: XCTestCase {
         }
     }
 
+    func testReturningToCenterKeepsHomeArtworkButSubmenuShowsBackArrow() throws {
+        _ = NSApplication.shared
+        func glyph(_ view: FanView) throws -> Data {
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 26, pixelsHigh: 26,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 104, bitsPerPixel: 32))
+            let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = context
+            context.cgContext.translateBy(x: 13 - view.bounds.midX, y: 13 - view.bounds.midY)
+            view.draw(view.bounds)
+            context.flushGraphics()
+            return Data(bytes: try XCTUnwrap(bitmap.bitmapData), count: bitmap.bytesPerRow * bitmap.pixelsHigh)
+        }
+        for edge: FanEdge? in [nil, .right] {
+            let view = FanView(frame: CGRect(x: 0, y: 0, width: 424, height: 424))
+            view.fanLayout = FanLayout(edge: edge)
+            view.pages = [[.area, .more], [.window]]
+            let center = view.bounds.center
+            func settle() { view.tick(ProcessInfo.processInfo.systemUptime + 1) }
+            view.present()
+            settle()
+            view.pointerMoved(to: center + view.fanLayout.direction(0) * view.fanLayout.contentRadius)
+            settle()
+            let home = try glyph(view)
+            view.pointerMoved(to: center)
+            settle()
+            XCTAssertEqual(view.frameState.hubHover, 1)
+            XCTAssertEqual(try glyph(view), home)
+            view.activate(1)
+            settle()
+            XCTAssertNotEqual(try glyph(view), home)
+            view.activate(FanFrame.center)
+            settle()
+            XCTAssertEqual(try glyph(view), home)
+            view.activate(FanFrame.center)
+            settle()
+            XCTAssertFalse(view.open)
+        }
+    }
+
+    func testScaledPointerMatchesHubAndLiftedSectors() {
+        _ = NSApplication.shared
+        for scale: CGFloat in [2.0 / 3, 1, 1.17, 1.5] {
+            let side = ceil(212 * scale) * 2
+            for edge in [nil] + FanEdge.allCases.map(Optional.some) {
+                for count in 1...AssistantPreferences.capacity {
+                    let view = FanView(frame: CGRect(x: 0, y: 0, width: side, height: side))
+                    view.scale = scale
+                    view.fanLayout = FanLayout(edge: edge)
+                    view.pages = [Array(AssistantAction.allCases.prefix(count))]
+                    view.present()
+                    view.tick(ProcessInfo.processInfo.systemUptime + 1)
+                    let layout = view.fanLayout
+                    for i in 0..<count {
+                        let axis = layout.direction(i) * scale
+                        func point(_ radius: CGFloat) -> CGPoint { view.bounds.center + axis * radius }
+                        XCTAssertEqual(view.target(at: point(layout.inner - 2)), FanFrame.center)
+                        XCTAssertNil(view.target(at: point(layout.outer + 5)))
+                        XCTAssertEqual(view.target(at: point(layout.contentRadius)), i)
+                        view.pointerMoved(to: point(layout.contentRadius))
+                        view.tick(ProcessInfo.processInfo.systemUptime + 1)
+                        if !view.frameState.reduced { XCTAssertEqual(view.target(at: point(layout.outer + 5)), i) }
+                        XCTAssertNil(view.target(at: point(layout.outer + FanLogic.lift + 2)))
+                    }
+                    view.dismiss()
+                    view.tick(ProcessInfo.processInfo.systemUptime + 1)
+                }
+            }
+        }
+    }
+
     func testOneThroughSixSectorsShareDrawingAndPointerGeometry() {
         for edge in [nil] + FanEdge.allCases.map(Optional.some) {
             for count in 1...6 {

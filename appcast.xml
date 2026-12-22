@@ -5,22 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 2</title>
-      <sparkle:version>58</sparkle:version>
+      <title>KitPetch 0.7.5 Beta 3</title>
+      <sparkle:version>59</sparkle:version>
       <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 2（构建 58）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 3（构建 59）
 
-• 新增桌面助手，默认显示在主屏右侧靠下。单击圆点即可截图、打开截图菜单或呼出剪贴板。拖到屏幕边缘时，菜单以圆点为中心向内展开半圆。
-• 右键单击圆点或前往「设置 › 助手」，可关闭助手、自定义菜单和切换再次展开时的层级。每层支持 1–6 项，添加「更多」可继续配置下一层。
-• 贴图可以单张收起。点击助手旁的缩略图，或使用菜单栏的「已收起的贴图」，即可恢复。
-• 截图和录屏时自动隐藏助手。结束或取消后只恢复圆点。
+• 鼠标从扇区移回首页圆心时，助手图标保持不变。点圆心仍可收起菜单，子菜单中的箭头仍可返回上一级。
+• 「设置 › 助手」新增「整体比例」。以现有大小为 100%，可在约 67% 到 150% 之间调整，实时生效并自动保存。点「恢复默认」即可回到 100%。
+• 圆点、扇形菜单、文字、图标和点击范围同步缩放。小屏幕放不下时会临时缩小，保留已设置的比例。恢复贴图时保留原尺寸。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.2/KitPetch-0.7.5-beta.2.dmg" type="application/octet-stream" length="7413395" sparkle:edSignature="4v3LzmViH2UShctBd+T9L1tuTvTK5pa4hGF7mSz6UUZGWhiUAnMb3jMf6FIEWI2C8TT2tDWhjl0RXGvzR3NIDg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.3/KitPetch-0.7.5-beta.3.dmg" type="application/octet-stream" length="7421100" sparkle:edSignature="2wtGULnOOK8KGll1u595ucgr0U8mSLelc+/mddviD/0vAjsXjldyjMcoQHsHcKpckTs1aCUXlPI/d/jZyGrmCg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Q3MMgsb7ny9eNyVa7r8NAu210e/C12wO2rvJZgcDjFcu2kTlqBepMXb5LZEsEo4O/B5mRRnG1+7WOoj0kuh2AA==
-length: 1806
+edSignature: Po2KDfj1oyFecG0uk1Z2wO9+59cj/W6JaMsnkvbu+RLhc0rEdvRlmtNF2OFLhCpFI5xUZme1G8KuIGdBuHkaDg==
+length: 1716
 -->

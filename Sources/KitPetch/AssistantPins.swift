@@ -91,6 +91,7 @@ final class AssistantPinFlight: NSPanel {
 
 struct AssistantPinStrip: View {
     let pins: [AssistantPin]
+    var scale: CGFloat = 1
     let restore: (UUID) -> Void
     @ViewState private var leading: UUID?
     @ViewState private var hovered: UUID?
@@ -98,17 +99,22 @@ struct AssistantPinStrip: View {
     private var paged: Bool { pins.count > 4 }
     private var slots: Int { paged ? 3 : pins.count }
     private var first: Int { pins.firstIndex { $0.id == leading } ?? 0 }
-    private var rowWidth: CGFloat { CGFloat(slots * 78 - 8) }
+    private var spacing: CGFloat { 8 * scale }
+    private var tileWidth: CGFloat { 70 * scale }
+    private var stepWidth: CGFloat { 24 * scale }
+    private var rowWidth: CGFloat { CGFloat(slots) * (tileWidth + spacing) - spacing }
 
     var size: CGSize {
-        pins.isEmpty ? .zero : CGSize(width: rowWidth + 18 + (paged ? 64 : 0), height: 82)
+        guard !pins.isEmpty else { return .zero }
+        let buttons = paged ? 2 * (stepWidth + spacing) : 0
+        return CGSize(width: rowWidth + 18 * scale + buttons, height: 82 * scale)
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: spacing) {
             if paged { step(-1) }
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 8) {
+                LazyHStack(spacing: spacing) {
                     ForEach(pins) { pin in
                         tile(pin)
                     }
@@ -119,11 +125,11 @@ struct AssistantPinStrip: View {
             .scrollIndicators(.hidden)
             .scrollTargetBehavior(.viewAligned)
             .scrollBounceBehavior(.basedOnSize)
-            .frame(width: rowWidth, height: 62)
+            .frame(width: rowWidth, height: 62 * scale)
             if paged { step(1) }
         }
         .frame(width: size.width, height: size.height)
-        .background(KPGlass(radius: 20))
+        .background(KPGlass(radius: 20 * scale))
         .buttonStyle(.plain)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("已收起的贴图")
@@ -135,23 +141,23 @@ struct AssistantPinStrip: View {
             leading = pins[index].id
         } label: {
             Image(systemName: delta < 0 ? "chevron.left" : "chevron.right")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 24, height: 54).contentShape(Rectangle())
+                .font(.system(size: 13 * scale, weight: .semibold))
+                .frame(width: stepWidth, height: 54 * scale).contentShape(Rectangle())
         }
         .disabled(delta < 0 ? first == 0 : first + slots >= pins.count)
         .accessibilityLabel(delta < 0 ? "上一组贴图" : "下一组贴图")
     }
 
     private func tile(_ pin: AssistantPin) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
         let title = "恢复" + pin.title(1 + (pins.firstIndex { $0.id == pin.id } ?? 0))
         return Button { restore(pin.id) } label: {
             Image(nsImage: pin.thumbnail).resizable().interpolation(.high).scaledToFit()
-                .frame(width: 70, height: 60)
+                .frame(width: tileWidth, height: 60 * scale)
                 .background(KP.card, in: shape)
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(hovered == pin.id ? KP.accent : KP.line,
-                                            lineWidth: hovered == pin.id ? 2 : 1))
+                                            lineWidth: (hovered == pin.id ? 2 : 1) * scale))
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(title).help(title)

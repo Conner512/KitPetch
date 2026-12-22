@@ -143,9 +143,19 @@ struct FanPlacement {
     let center: CGPoint
     let layout: FanLayout
     let dockedEdge: FanEdge?
+    let scale: CGFloat
 
-    init(drop: CGPoint, in visible: CGRect) {
+    var menuBounds: CGRect {
+        layout.bounds.applying(CGAffineTransform(scaleX: scale, y: scale))
+            .offsetBy(dx: center.x, dy: center.y)
+    }
+
+    init(drop: CGPoint, in visible: CGRect, scale requested: CGFloat = 1) {
         let f = visible.standardized
+        // A scaled half-circle must fit along the shortest edge, even on
+        // compact displays. Keep the original preference for other screens.
+        let halfReach = FanLayout(edge: .right).outer + FanLogic.lift + 10
+        scale = f.isEmpty ? requested : min(requested, min(f.width, f.height) / (2 * halfReach))
         func clamp(_ value: CGFloat, lower: CGFloat, upper: CGFloat, margin: CGFloat = 0) -> CGFloat {
             let padding = min(margin, (upper - lower) / 2)
             return min(upper - padding, max(lower + padding, value))
@@ -156,20 +166,20 @@ struct FanPlacement {
         let nearest = FanEdge.closest(to: p, in: f)
         let gap = nearest.vertical ? min(p.x - f.minX, f.maxX - p.x) : min(p.y - f.minY, f.maxY - p.y)
         // Leave room for the lifted sector and the short entrance overshoot.
-        if gap >= FanLayout.circle.outer + FanLogic.lift + 10 {
+        if gap >= (FanLayout.circle.outer + FanLogic.lift + 10) * scale {
             center = p
             layout = .circle
             dockedEdge = nil
             return
         }
         let inward = FanLayout(edge: nearest)
-        let reach = inward.outer + FanLogic.lift + 10
-        let snap = gap <= Self.snapDistance
+        let reach = halfReach * scale
+        let snap = gap <= Self.snapDistance * scale
         layout = inward
         dockedEdge = snap ? nearest : nil
         // Just outside the snap zone the dot is still free. Only correct
         // the coordinate parallel to the edge if the fan would hit a corner.
-        let anchor = snap ? p + nearest.normal * (Self.inset - gap) : p
+        let anchor = snap ? p + nearest.normal * (Self.inset * scale - gap) : p
         if nearest.vertical {
             center = CGPoint(x: anchor.x, y: clamp(anchor.y, lower: f.minY, upper: f.maxY, margin: reach))
         } else {

@@ -44,6 +44,17 @@ extension NSColor {
 
 @MainActor enum FanArt {
     private static var ctx: CGContext { NSGraphicsContext.current!.cgContext }
+    // Keep artwork in the original design coordinates, including during animation.
+    static func draw(in bounds: CGRect, scale: CGFloat, content: () -> Void) {
+        guard let c = NSGraphicsContext.current?.cgContext else { return }
+        c.saveGState()
+        defer { c.restoreGState() }
+        c.clear(bounds)
+        c.translateBy(x: bounds.midX, y: bounds.midY)
+        c.scaleBy(x: scale, y: scale)
+        content()
+    }
+
     static func mix(_ a: NSColor, _ b: NSColor, _ t: CGFloat) -> NSColor {
         a.blended(withFraction: Motion.clamp(t), of: b) ?? a
     }
@@ -340,11 +351,8 @@ extension NSColor {
         opacity(Motion.clamp(1 - shown / 0.47)) { pearl(at: .zero, radius: r, hover: s.hubHover) }
         let logo = Motion.clamp((shown - 0.47) / 0.53)
         let home = logo * (1 - s.hubBack)
-        opacity(home * (1 - s.hubHover)) {
-            drawBrand(size: r * (s.layout.isHalf ? 0.81 : 0.63), dark: dark)
-        }
-        opacity(home * s.hubHover) {
-            symbol("xmark", at: .zero, size: s.layout.isHalf ? 14 : 16, color: ink(dark))
+        opacity(home) {
+            drawBrand(size: s.hubRadius * (s.layout.isHalf ? 0.81 : 0.63), dark: dark)
         }
         opacity(logo * s.hubBack) {
             symbol("chevron.left", at: CGPoint(x: -1, y: 0), size: 18, color: ink(dark))

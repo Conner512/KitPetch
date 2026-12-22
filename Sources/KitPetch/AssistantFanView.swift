@@ -20,6 +20,7 @@ struct FanPageChange {
     var onVisibility: ((CGFloat) -> Void)?
     weak var surface: NativeLiquid?
     weak var elevation: FanShadow?
+    var scale: CGFloat = 1
     var pages = [AssistantPreferences.home]
     private(set) var open = false
     private(set) var level = 0
@@ -142,8 +143,7 @@ struct FanPageChange {
         frameState.pressed = nil
         spin = Run(from: frameState, begin: now,
                    duration: FanLogic.duration(actions.count, closing: true, reduced: frameState.reduced))
-        // Keep the close glyph until the lens fades so the brand cannot flash back.
-        if hot != FanFrame.center { focus(nil) }
+        focus(nil)
         schedule()
     }
 
@@ -168,7 +168,7 @@ struct FanPageChange {
         if let slot {
             let point = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
             let approximate = old.layout.direction(slot) * old.layout.contentRadius
-            let offset = point.map { $0 - bounds.center } ?? approximate
+            let offset = point.map(designOffset) ?? approximate
             if let next = layout.hit(offset) ?? layout.hit(approximate) {
                 repeatGuard = (next, now + max(0.32, min(0.55, NSEvent.doubleClickInterval)))
             }
@@ -204,9 +204,13 @@ struct FanPageChange {
         schedule()
     }
 
+    private func designOffset(_ point: CGPoint) -> CGPoint {
+        (point - bounds.center) * (1 / scale)
+    }
+
     func target(at p: CGPoint) -> Int? {
         guard open else { return nil }
-        let delta = p - bounds.center
+        let delta = designOffset(p)
         if delta.distance(.zero) < fanLayout.inner { return FanFrame.center }
         guard let i = fanLayout.hit(delta, expanded: hot), frameState.amount[i] > 0.8 else { return nil }
         // A rounded end leaves a little of the nominal angle outside the glass.
@@ -254,21 +258,17 @@ struct FanPageChange {
 
     func refreshMaterial() {
         needsDisplay = true
-        surface?.update(frameState)
+        surface?.update(frameState, scale: scale)
         elevation?.needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let c = NSGraphicsContext.current?.cgContext else { return }
-        c.saveGState()
-        c.clear(bounds)
-        c.translateBy(x: bounds.midX, y: bounds.midY)
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         // AppKit may draw the launcher during orderFront, before present(level:)
         // selects the first page and resolves its actual slot count.
-        if pages.indices.contains(level), actions.count == fanLayout.count {
+        FanArt.draw(in: bounds, scale: scale) {
+            guard pages.indices.contains(level), actions.count == fanLayout.count else { return }
             FanArt.draw(frameState, actions: actions, transition: change, dark: dark)
         }
-        c.restoreGState()
     }
 }

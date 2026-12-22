@@ -5,7 +5,10 @@ import Combine
     override var canBecomeKey: Bool { contentView is FanStage }
     override var canBecomeMain: Bool { false }
 
+    private let baseSide: CGFloat
+
     init(side: CGFloat, systemShadow: Bool) {
+        baseSide = side
         super.init(contentRect: CGRect(x: 0, y: 0, width: side, height: side), styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: false)
         isOpaque = false
@@ -28,8 +31,11 @@ import Combine
         frameRect
     }
 
-    func place(_ p: CGPoint) {
-        setFrameOrigin(CGPoint(x: (p.x - frame.width / 2).rounded(), y: (p.y - frame.height / 2).rounded()))
+    func place(_ p: CGPoint, scale: CGFloat? = nil) {
+        // Even panel dimensions keep the dot and both menu windows concentric.
+        let side = scale.map { ceil(baseSide * $0 / 2) * 2 } ?? frame.width
+        let center = CGPoint(x: p.x.rounded(), y: p.y.rounded())
+        setFrame(center.box(side), display: false)
     }
 }
 
@@ -38,16 +44,18 @@ import Combine
 @MainActor final class FanShadow: NSView {
     weak var fan: FanView?
     override func draw(_ dirtyRect: NSRect) {
-        NSGraphicsContext.current?.cgContext.clear(bounds)
         guard let fan else { return }
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        FanArt.drawElevation(fan.frameState, at: bounds.center, dark: dark)
+        FanArt.draw(in: bounds, scale: fan.scale) {
+            FanArt.drawElevation(fan.frameState, at: .zero, dark: dark)
+        }
     }
 }
 
 @MainActor private final class FanLauncher: NSView {
     weak var desktop: AssistantDesktop?
     weak var surface: NativeLiquid?
+    var scale: CGFloat = 1 { didSet { updateGlass() } }
     private var start: CGPoint? { didSet { updateGlass() } }
     private var origin = CGPoint.zero
     private var dragging = false
@@ -56,7 +64,7 @@ import Combine
         var frame = FanFrame()
         frame.hubHover = hover ? 1 : 0
         frame.pressed = start == nil ? nil : FanFrame.center
-        surface?.update(frame)
+        surface?.update(frame, scale: scale)
         needsDisplay = true
     }
 
@@ -102,8 +110,10 @@ import Combine
         hover = false
     }
     override func draw(_ dirtyRect: NSRect) {
-        FanArt.launcher(at: bounds.center, radius: 21, hover: hover ? 1 : 0, pressed: start != nil,
-                        dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        FanArt.draw(in: bounds, scale: scale) {
+            FanArt.launcher(at: .zero, radius: FanLogic.resting, hover: hover ? 1 : 0, pressed: start != nil,
+                            dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        }
     }
 }
 
@@ -117,35 +127,43 @@ struct AssistantPosition: Codable {
     init(display: String, placement: FanPlacement, frame: CGRect) {
         self.display = display
         var point = placement.center
-        if let edge = placement.dockedEdge { point = point - edge.normal * FanPlacement.inset }
+        if let edge = placement.dockedEdge { point = point - edge.normal * (FanPlacement.inset * placement.scale) }
         fraction = CGPoint(x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height)
     }
 
-    static func resolve(_ position: Self?, displays: [(id: String, frame: CGRect)]) -> (String, CGRect, FanPlacement)? {
+    static func resolve(_ position: Self?, displays: [(id: String, frame: CGRect)],
+                        scale: CGFloat = 1) -> (String, CGRect, FanPlacement)? {
         guard let screen = displays.first(where: { $0.id == position?.display }) ?? displays.first,
               !screen.frame.isEmpty else { return nil }
         let f = screen.frame
         let p = position?.fraction ?? CGPoint(x: 1, y: 0.28)
         let drop = CGPoint(x: f.minX + p.x * f.width, y: f.minY + p.y * f.height)
-        return (screen.id, f, FanPlacement(drop: drop, in: f))
+        return (screen.id, f, FanPlacement(drop: drop, in: f, scale: scale))
     }
 
-    static func tray(size: CGSize, beside menu: CGRect, in screen: CGRect) -> CGRect {
-        let frame = screen.insetBy(dx: 6, dy: 6)
-        let size = CGSize(width: min(size.width, frame.width), height: min(size.height, frame.height))
-        let x = min(max(frame.minX, menu.midX - size.width / 2), frame.maxX - size.width)
-        let y = min(max(frame.minY, menu.midY - size.height / 2), frame.maxY - size.height)
-        let origins = [CGPoint(x: x, y: menu.minY - size.height - 12),
-                       CGPoint(x: x, y: menu.maxY + 12),
-                       CGPoint(x: menu.minX - size.width - 12, y: y),
-                       CGPoint(x: menu.maxX + 12, y: y)]
-        let choices = origins.map { CGRect(origin: $0, size: size) }
-        if let fit = choices.first(where: { frame.contains($0) }) { return fit }
-        // Small displays may only have enough space for a narrower scrolling strip.
-        let left = menu.minX - frame.minX
-        let right = frame.maxX - menu.maxX
-        let width = min(size.width, max(0, max(left, right) - 12))
-        return CGRect(x: left > right ? frame.minX : frame.maxX - width, y: y, width: width, height: size.height)
+    static func tray(size: CGSize, beside menu: CGRect, in screen: CGRect, scale: CGFloat = 1) -> CGRect {
+        let frame = screen.insetBy(dx: 6 * scale, dy: 6 * scale)
+        let gap = 12 * scale
+        // Prefer below, then above the menu. On a small screen choose the
+        // side with the most room and shrink the entire strip to fit.
+        let spaces = [
+            CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: menu.minY - gap - frame.minY),
+            CGRect(x: frame.minX, y: menu.maxY + gap, width: frame.width, height: frame.maxY - menu.maxY - gap),
+            CGRect(x: frame.minX, y: frame.minY, width: menu.minX - gap - frame.minX, height: frame.height),
+            CGRect(x: menu.maxX + gap, y: frame.minY, width: frame.maxX - menu.maxX - gap, height: frame.height)
+        ]
+        guard size.width > 0, size.height > 0 else { return .zero }
+        var result = CGRect.zero
+        for space in spaces where space.size.width > 0 && space.size.height > 0 {
+            let ratio = min(1, space.width / size.width, space.height / size.height)
+            let w = size.width * ratio, h = size.height * ratio
+            guard w > result.width else { continue }
+            result = CGRect(x: min(max(space.minX, menu.midX - w / 2), space.maxX - w),
+                            y: min(max(space.minY, menu.midY - h / 2), space.maxY - h),
+                            width: w, height: h)
+            if ratio == 1 { break }
+        }
+        return result
     }
 }
 
@@ -182,6 +200,8 @@ struct AssistantPosition: Codable {
         launcher.desktop = self
         let container = NSView(frame: launcher.bounds)
         let surface = NativeLiquid(frame: container.bounds)
+        launcher.autoresizingMask = [.width, .height]
+        surface.autoresizingMask = [.width, .height]
         launcher.surface = surface
         container.addSubview(surface)
         container.addSubview(launcher)
@@ -197,14 +217,14 @@ struct AssistantPosition: Codable {
     }
 
     func configure(_ prefs: AssistantPreferences, capturing: Bool) {
-        let changed = preferences != prefs
-        if changed || capturing { hide() }
+        let resizing = preferences.scale != prefs.scale
+        if capturing || !prefs.enabled || (preferences != prefs && !canDrag) { hide() }
         preferences = prefs
         suppressed = capturing
         if !prefs.pages.indices.contains(defaults.integer(forKey: Self.lastLevelKey)) {
             defaults.removeObject(forKey: Self.lastLevelKey)
         }
-        if shouldShow && anchor == nil { reposition() }
+        if shouldShow && (resizing || anchor == nil) { reposition() }
     }
 
     private func id(_ screen: NSScreen) -> String {
@@ -216,15 +236,19 @@ struct AssistantPosition: Codable {
     }
 
     func reposition(on displays: [(id: String, frame: CGRect)]) {
-        hide()
-        guard shouldShow else { return }
+        guard shouldShow else { hide(); return }
+        // Keep the visible launcher on screen while the settings slider moves.
+        if !canDrag { hide() }
         let last = defaults.data(forKey: AssistantPosition.key).flatMap { try? JSONDecoder().decode(AssistantPosition.self, from: $0) }
-        guard let (display, frame, resolved) = AssistantPosition.resolve(last, displays: displays) else { return }
+        guard let (display, frame, resolved) = AssistantPosition.resolve(
+            last, displays: displays, scale: preferences.scale
+        ) else { hide(); return }
         visibleFrame = frame
         placement = resolved
         if let last, display != last.display { savePosition(display, resolved) }
-        dot.place(resolved.center)
-        dot.orderFrontRegardless()
+        dot.place(resolved.center, scale: resolved.scale)
+        launcher.scale = resolved.scale
+        if !dot.isVisible { dot.orderFrontRegardless() }
     }
 
     private func savePosition(_ display: String, _ placement: FanPlacement) {
@@ -255,9 +279,13 @@ struct AssistantPosition: Codable {
         guard canDrag, let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) })
             ?? NSScreen.screens.first(where: { $0.frame.contains(p) }) ?? dot.screen ?? NSScreen.screens.first else { return }
         visibleFrame = screen.visibleFrame
-        let resolved = FanPlacement(drop: p, in: visibleFrame)
+        let resolved = FanPlacement(drop: p, in: visibleFrame, scale: preferences.scale)
         placement = resolved
         savePosition(id(screen), resolved)
+        if launcher.scale != resolved.scale {
+            dot.place(dot.frame.center, scale: resolved.scale)
+            launcher.scale = resolved.scale
+        }
         settle(at: resolved.center)
     }
 
@@ -284,7 +312,10 @@ struct AssistantPosition: Codable {
 
     func open() {
         guard canDrag, let placement else { return }
+        menu.place(dot.frame.center, scale: placement.scale)
+        shadow.place(dot.frame.center, scale: placement.scale)
         let view = FanView(frame: CGRect(origin: .zero, size: menu.frame.size))
+        view.scale = placement.scale
         view.pages = preferences.pages
         view.fanLayout = placement.layout
         view.onClose = { [weak self] action in self?.finish(action) }
@@ -292,11 +323,9 @@ struct AssistantPosition: Codable {
         view.onVisibility = { [weak self] opacity in self?.tray.alphaValue = opacity }
         watch()
         menu.contentView = FanStage(view)
-        menu.place(dot.frame.center)
         if let elevation = shadow.contentView as? FanShadow {
             elevation.fan = view
             view.elevation = elevation
-            shadow.place(dot.frame.center)
             shadow.orderFrontRegardless()
         }
         menu.orderFrontRegardless()
@@ -312,10 +341,15 @@ struct AssistantPosition: Codable {
         tray.orderOut(nil)
         tray.contentView = nil
         guard menu.isVisible, panels.hasCollapsedPins, let placement else { return }
-        let strip = panels.pinStrip { [weak self] in self?.fan?.dismiss() }
-        let bounds = placement.layout.bounds.offsetBy(dx: menu.frame.midX, dy: menu.frame.midY)
-        let frame = AssistantPosition.tray(size: strip.frame.size, beside: bounds, in: visibleFrame)
+        let dismiss: () -> Void = { [weak self] in self?.fan?.dismiss() }
+        let scale = placement.scale
+        var strip = panels.pinStrip(scale: scale, onRestore: dismiss)
+        let frame = AssistantPosition.tray(size: strip.frame.size, beside: placement.menuBounds,
+                                           in: visibleFrame, scale: scale)
         guard frame.width > 0 else { return }
+        if frame.width < strip.frame.width {
+            strip = panels.pinStrip(scale: scale * frame.width / strip.frame.width, onRestore: dismiss)
+        }
         tray.setFrame(frame, display: false)
         tray.contentView = strip
         tray.orderFrontRegardless()

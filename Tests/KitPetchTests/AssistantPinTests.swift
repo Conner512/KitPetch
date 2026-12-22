@@ -67,6 +67,30 @@ final class AssistantPinTests: XCTestCase {
         XCTAssertEqual(panels.pinStrip(onRestore: {}).frame.size, .zero)
     }
 
+    @MainActor func testStripScalesWithAssistantWithoutResizingRestoredPins() throws {
+        _ = NSApplication.shared
+        let panels = ImagePanels(availableScreens: { [] })
+        defer { panels.closePins() }
+        let existing = Set(NSApp.windows)
+        let first = panels.pin(DesignFixture.note(), id: nil)
+        let window = try XCTUnwrap(NSApp.windows.first { !existing.contains($0) && $0.isVisible && $0 is NSPanel })
+        let original = window.frame
+        panels.collapsePin(first)
+        for width: CGFloat in [88, 166, 244, 322, 308] {
+            if width != 88 { panels.collapsePin(panels.pin(DesignFixture.note(), id: nil)) }
+            for scale: CGFloat in [2.0 / 3, 1, 1.5] {
+                let strip = try XCTUnwrap(panels.pinStrip(scale: scale) {} as? NSHostingView<AssistantPinStrip>)
+                XCTAssertEqual(strip.frame.width, width * scale, accuracy: 0.001)
+                XCTAssertEqual(strip.frame.height, 82 * scale, accuracy: 0.001)
+                XCTAssertEqual(strip.frame.size, strip.rootView.size)
+            }
+        }
+        let enlarged = try XCTUnwrap(panels.pinStrip(scale: 1.5) {} as? NSHostingView<AssistantPinStrip>)
+        enlarged.rootView.restore(first)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(window.frame, original)
+    }
+
     @MainActor func testImageUpdateAndCloseAllInvalidateHiddenPins() throws {
         _ = NSApplication.shared
         let panels = ImagePanels(availableScreens: { [] })
