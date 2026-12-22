@@ -5,21 +5,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 1</title>
-      <sparkle:version>57</sparkle:version>
+      <title>KitPetch 0.7.5 Beta 2</title>
+      <sparkle:version>58</sparkle:version>
       <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 1（构建 57）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 2（构建 58）
 
-• 菜单栏只保留一行更新入口。发现新版后，「检查更新…」会在原位置显示为「更新到 vX.Y.Z…」。
-• 点击版本号即可开始下载。取消下载或稍后安装时，可以从原位置重试。
-• 保留签名校验、安装确认和重启前的保护。安装成功且没有更高版本时，入口恢复为「检查更新…」。
+• 新增桌面助手，默认显示在主屏右侧靠下。单击圆点即可截图、打开截图菜单或呼出剪贴板。拖到屏幕边缘时，菜单以圆点为中心向内展开半圆。
+• 右键单击圆点或前往「设置 › 助手」，可关闭助手、自定义菜单和切换再次展开时的层级。每层支持 1–6 项，添加「更多」可继续配置下一层。
+• 贴图可以单张收起。点击助手旁的缩略图，或使用菜单栏的「已收起的贴图」，即可恢复。
+• 截图和录屏时自动隐藏助手。结束或取消后只恢复圆点。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.1/KitPetch-0.7.5-beta.1.dmg" type="application/octet-stream" length="7251069" sparkle:edSignature="qfhJj31DYDCKpnAqd/EUxZiUoiKWL/4tPyx7+8/MV6uOho10AqNYy4pQY2WPxldGoh/s3gE2K8ZfS2RCnQKqDA=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.2/KitPetch-0.7.5-beta.2.dmg" type="application/octet-stream" length="7413395" sparkle:edSignature="4v3LzmViH2UShctBd+T9L1tuTvTK5pa4hGF7mSz6UUZGWhiUAnMb3jMf6FIEWI2C8TT2tDWhjl0RXGvzR3NIDg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 8B4Xcr1sTqj7ultbeytrxqKYa8feCj6s96K8EFA5Fi3B3SUvAnIlmGEQFon6QhXhJEqrbb7Gcj8UwT5C4E4DDQ==
-length: 1583
+edSignature: Q3MMgsb7ny9eNyVa7r8NAu210e/C12wO2rvJZgcDjFcu2kTlqBepMXb5LZEsEo4O/B5mRRnG1+7WOoj0kuh2AA==
+length: 1806
 -->

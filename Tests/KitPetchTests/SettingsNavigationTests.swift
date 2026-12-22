@@ -155,8 +155,8 @@ extension SettingsNavigationTests {
         XCTAssertEqual(toolbar.displayMode, .iconAndLabel)
         let items = toolbar.items.filter { $0.itemIdentifier != .space }
         XCTAssertEqual(items.map(\.label), SettingsSection.allCases.map(\.title))
-        XCTAssertEqual(Set(items.map(\.itemIdentifier)).count, 7)
-        XCTAssertEqual(toolbar.visibleItems?.filter { $0.itemIdentifier != .space }.count, 7)
+        XCTAssertEqual(Set(items.map(\.itemIdentifier)).count, 8)
+        XCTAssertEqual(toolbar.visibleItems?.filter { $0.itemIdentifier != .space }.count, 8)
         XCTAssertEqual(window.title, "通用")
         let accessory = try XCTUnwrap(window.titlebarAccessoryViewControllers.compactMap { $0 as? SettingsTitlebar }.first)
         let search = try XCTUnwrap(accessory.view.subviews.compactMap { $0 as? NSSearchField }.first)
@@ -194,6 +194,11 @@ extension SettingsNavigationTests {
         XCTAssertEqual(app.section, .island)
         XCTAssertEqual(window.title, "灵动岛")
         XCTAssertEqual(toolbar.selectedItemIdentifier, island.itemIdentifier)
+        let assistant = try XCTUnwrap(items.first { $0.itemIdentifier == SettingsSection.assistant.toolbarID })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(assistant.action), to: assistant.target, from: assistant))
+        XCTAssertEqual(app.section, .assistant)
+        XCTAssertEqual(window.title, "助手")
+        XCTAssertEqual(toolbar.selectedItemIdentifier, assistant.itemIdentifier)
         app.section = .general
         app.settingsSearch = "文件托盘"
         XCTAssertTrue(accessory.control(search, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))

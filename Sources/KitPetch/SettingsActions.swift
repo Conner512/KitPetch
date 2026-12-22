@@ -17,7 +17,7 @@ enum PermissionLabels {
 
 enum SettingsSection: String, CaseIterable {
     case general = "通用", screenshot = "截图", clipboard = "剪贴板", island = "灵动岛"
-    case hotkeys = "快捷键", privacy = "隐私与权限", updates = "版本与更新"
+    case assistant = "助手", hotkeys = "快捷键", privacy = "隐私与权限", updates = "版本与更新"
     var title: String { self == .screenshot ? "截图与录制" : rawValue }
 
     var icon: String {
@@ -26,6 +26,7 @@ enum SettingsSection: String, CaseIterable {
         case .screenshot: "viewfinder"
         case .clipboard: "doc.on.clipboard"
         case .island: "menubar.rectangle"
+        case .assistant: "circle.circle"
         case .hotkeys: "keyboard"
         case .privacy: "hand.raised"
         case .updates: "arrow.triangle.2.circlepath"
@@ -37,6 +38,7 @@ enum SettingsSection: String, CaseIterable {
         case .screenshot: "设置截图预览、图片格式和录屏保存位置"
         case .clipboard: "管理历史记录、粘贴方式和本地存储"
         case .island: "管理文件托盘和播放控制，选择跟随系统或仅显示 Apple Music"
+        case .assistant: "显示桌面圆点，设置快捷菜单、顺序和再次展开时的层级"
         case .hotkeys: "自定义截图、录屏、历史面板和纯文本粘贴的组合键"
         case .privacy: "检查系统权限，选择不记录复制内容的应用"
         case .updates: "设置自动检查时间，选择是否接收 Beta 版本"

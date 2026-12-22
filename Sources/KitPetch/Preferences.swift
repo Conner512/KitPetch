@@ -92,6 +92,11 @@ struct Preferences: Codable, Equatable {
         }
     }
     var autoCopy = true
+    private var storedAssistant: AssistantPreferences?
+    var assistant: AssistantPreferences {
+        get { storedAssistant ?? AssistantPreferences() }
+        set { storedAssistant = newValue }
+    }
     private var storedComparison: ComparisonPolicy?
     var comparison: ComparisonPolicy {
         get { storedComparison ?? ComparisonPolicy() }

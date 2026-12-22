@@ -25,6 +25,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @Published var prefs: Preferences {
         didSet {
             prefs.save(defaults)
+            if prefs.assistant != oldValue.assistant { refreshAssistant() }
             if prefs.previewOnLeft != oldValue.previewOnLeft { panels.previewOnLeft = prefs.previewOnLeft }
             if prefs.previewSeconds != oldValue.previewSeconds {
                 panels.changeDuration(to: prefs.previewSeconds)
@@ -73,6 +74,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let shelf: TopShelfController
     private var servicesStarted = false
     let panels: ImagePanels
+    private(set) var assistant: AssistantDesktop?
     let comparisons: ComparisonService
     var comparisonWindow: NSWindow?
     lazy var store = HistoryStore(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -103,6 +105,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var welcome: NSWindow?
     @Published var isCapturing = false {
         didSet {
+            refreshAssistant()
             if servicesStarted && isCapturing && screenText.active {
                 keys.setScreenTextCancel(nil)
                 screenText.cancel()
@@ -168,9 +171,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if prefs.onboarded { start() } else { showWelcome() }
     }
 
+    func startAssistant() {
+        guard assistant == nil else { return }
+        let desktop = AssistantDesktop(defaults: defaults, panels: panels)
+        assistant = desktop
+        desktop.onShortcut = { [weak self] action in self?.handle(action) }
+        desktop.onSettings = { [weak self] in
+            self?.showingSettingsHelp = false
+            self?.showSettings(.assistant)
+        }
+        refreshAssistant()
+    }
+
+    private func refreshAssistant() {
+        assistant?.configure(prefs.assistant, capturing: isCapturing || capturePalette.isVisible)
+    }
+
     func start() {
         guard !servicesStarted else { return }
         servicesStarted = true
+        startAssistant()
         comparisons.closeWindow = { [weak self] in self?.comparisonWindow?.close() }
         comparisons.onFailure = { [weak self] message in self?.toast(message, warning: true) }
         comparisons.configure(prefs)
@@ -191,6 +211,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
+                self?.assistant?.reposition()
                 self?.shelf.reposition()
                 self?.panels.arrange()
                 self?.closeHistory(animated: false)
@@ -264,6 +285,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func applicationWillTerminate(_ notification: Notification) {
         pendingShortcut = nil
         closeHistory(animated: false)
+        assistant?.hide()
+        assistant = nil
         capturePalette.close()
         panels.closeAllPreviews()
         statusMenuSession?.dismiss()
@@ -426,6 +449,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             } else {
                 add("开启历史记录", "play.circle", #selector(enableHistory))
             }
+            if panels.hasCollapsedPins {
+                add("已收起的贴图", "pin", nil).submenu = panels.collapsedPinMenu()
+            }
             add("关闭全部贴图", "pin.slash", #selector(closePins)).isEnabled = panels.hasPins
             menu.addItem(.separator())
             let update = updates.menuUpdate
@@ -550,6 +576,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case .invoke: break
         }
         let isOpen = capturePalette.isVisible
+        // A tool chosen in the palette takes over its suppression through
+        // isCapturing. If it cannot start (e.g. permission denied), restore here.
+        defer { refreshAssistant() }
         capturePalette.close()
         switch action {
         case .allInOne:
@@ -558,7 +587,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             toastPanel?.orderOut(nil)
             capturePalette.present(on: screen, select: { [weak self] tool in
                 if let selected = ShortcutAction(rawValue: tool.rawValue) { self?.requestShortcut(selected) }
-            }, dismiss: {})
+            }, dismiss: { [weak self] in self?.refreshAssistant() })
         case .screenText: captureScreenText()
         case .restorePreview: showRecentPreviews()
         case .history: togglePanel()

@@ -59,7 +59,8 @@ struct CaptureWindowExceptions {
 
 extension AppController {
     var captureVisibility: CaptureVisibility {
-        CaptureVisibility(panels: panels, showDesktopIcons: prefs.showDesktopIconsDuringCapture)
+        CaptureVisibility(panels: panels, showDesktopIcons: prefs.showDesktopIconsDuringCapture,
+                          assistantWindows: assistant?.windowIDs ?? [])
     }
 }
 
@@ -82,9 +83,13 @@ struct CaptureVisibility {
 
     let panels: ImagePanels
     let showDesktopIcons: Bool
+    // The launcher is already ordered out. Exclude its windows from the
+    // captured frame too, even if ScreenCaptureKit reports a stale snapshot.
+    var assistantWindows: Set<CGWindowID> = []
 
     /// A single-window filter never contains the desktop or its icons.
     func checkWindow(_ id: CGWindowID) throws {
+        guard !assistantWindows.contains(id) else { throw Failure.controls }
         guard try !panels.hiddenPreviews().contains(id) else { throw Failure.previews }
     }
 
@@ -96,7 +101,7 @@ struct CaptureVisibility {
     }
 
     func mask(display: SCDisplay, content: SCShareableContent, excludeControls: Bool) throws -> Mask {
-        let previews = try panels.hiddenPreviews()
+        let hidden = try panels.hiddenPreviews().union(assistantWindows)
         let desktop: DesktopIconMask?
         if showDesktopIcons {
             desktop = nil
@@ -122,7 +127,7 @@ struct CaptureVisibility {
             excluded.append(app)
             visible = CaptureWindowID.collect(NSApp.windows) { $0.isVisible && !($0 is RegionPanel) }
         }
-        let windows = CaptureWindowExceptions(previews: previews, desktop: desktop, keptAppWindows: visible)
+        let windows = CaptureWindowExceptions(previews: hidden, desktop: desktop, keptAppWindows: visible)
         let exceptions = content.windows.filter {
             windows.contains($0.windowID, ownWindow: $0.owningApplication?.processID == pid)
         }
