@@ -40,6 +40,7 @@ struct AssistantPreferences: Codable, Equatable {
 
     var enabled: Bool
     var remember: Bool
+    var dotAppearance: Appearance
     var scale: Double {
         didSet { scale = Self.validatedScale(scale) }
     }
@@ -48,9 +49,10 @@ struct AssistantPreferences: Codable, Equatable {
     }
 
     init(enabled: Bool = true, remember: Bool = true, pages: [[AssistantAction]] = [Self.home],
-         scale: Double = 1) {
+         scale: Double = 1, dotAppearance: Appearance = .system) {
         self.enabled = enabled
         self.remember = remember
+        self.dotAppearance = dotAppearance
         self.scale = Self.validatedScale(scale)
         self.pages = Self.validated(pages)
     }
@@ -63,7 +65,8 @@ struct AssistantPreferences: Codable, Equatable {
         self.init(enabled: (try? values?.decode(Bool.self, forKey: .enabled)) ?? true,
                   remember: (try? values?.decode(Bool.self, forKey: .remember)) ?? true,
                   pages: names.map { $0.compactMap(AssistantAction.init(rawValue:)) },
-                  scale: (try? values?.decode(Double.self, forKey: .scale)) ?? 1)
+                  scale: (try? values?.decode(Double.self, forKey: .scale)) ?? 1,
+                  dotAppearance: (try? values?.decode(Appearance.self, forKey: .dotAppearance)) ?? .system)
     }
 
     private static func validatedScale(_ value: Double) -> Double {

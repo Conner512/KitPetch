@@ -61,6 +61,18 @@ struct AssistantSettings: View {
                     Toggle("显示助手", isOn: $preferences.enabled).toggleStyle(KPSettingSwitch())
                 }.frame(minHeight: SettingsStyle.detailHeight)
                 KPDivider()
+                HStack {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("圆点颜色").fontWeight(.medium)
+                        Text("仅影响收起时的圆点。")
+                            .font(SettingsStyle.note).foregroundStyle(KP.muted)
+                    }
+                    Spacer()
+                    Picker("圆点颜色", selection: $preferences.dotAppearance) {
+                        ForEach(Appearance.allCases, id: \.self) { style in Text(style.rawValue).tag(style) }
+                    }.pickerStyle(.segmented).settingsPicker(width: 284)
+                }.frame(minHeight: SettingsStyle.detailHeight)
+                KPDivider()
                 scaleRow
                 KPDivider()
                 HStack {

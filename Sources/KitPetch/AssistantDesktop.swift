@@ -182,6 +182,7 @@ struct AssistantPosition: Codable {
     private var visibleFrame = CGRect.zero
     private var slide: Timer?
     private var monitors = [AnyCancellable]()
+    private var themeObserver: AnyCancellable?
     var fan: FanView? { (menu.contentView as? FanStage)?.fan }
     private var preferences = AssistantPreferences()
     private var suppressed = false
@@ -194,7 +195,8 @@ struct AssistantPosition: Codable {
     var anchor: CGPoint? { dot.isVisible ? dot.frame.center : menu.isVisible ? menu.frame.center : nil }
     var windowIDs: Set<CGWindowID> { CaptureWindowID.collect([dot, menu, shadow, tray]) { _ in true } }
 
-    init(defaults: UserDefaults, panels: ImagePanels) {
+    init(defaults: UserDefaults, panels: ImagePanels,
+         themeNotifications: NotificationCenter = DistributedNotificationCenter.default()) {
         self.defaults = defaults
         self.panels = panels
         launcher.wantsLayer = true
@@ -215,12 +217,29 @@ struct AssistantPosition: Codable {
         tray.title = "已收起的贴图"
         panels.assistantAnchor = { [weak self] in self?.anchor }
         panels.onCollapsedPinsChanged = { [weak self] in self?.refreshTray() }
+        themeObserver = themeNotifications
+            .publisher(for: .init("AppleInterfaceThemeChangedNotification"))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshDotAppearance() }
+    }
+
+    private func refreshDotAppearance() {
+        // A nil NSWindow appearance inherits KitPetch's own override, which
+        // may differ from macOS. Only the collapsed panel follows this choice.
+        let mode = preferences.dotAppearance
+        let system: Appearance = defaults.string(forKey: "AppleInterfaceStyle") == "Dark" ? .dark : .light
+        let appearance = (mode == .system ? system : mode).value
+        guard dot.appearance?.name != appearance?.name else { return }
+        dot.appearance = appearance
+        launcher.needsDisplay = true
     }
 
     func configure(_ prefs: AssistantPreferences, capturing: Bool) {
         let resizing = preferences.scale != prefs.scale
-        if capturing || !prefs.enabled || (preferences != prefs && !canDrag) { hide() }
+        let menuChanged = resizing || preferences.pages != prefs.pages || preferences.remember != prefs.remember
+        if capturing || !prefs.enabled || (menuChanged && !canDrag) { hide() }
         preferences = prefs
+        refreshDotAppearance()
         suppressed = capturing
         if !prefs.pages.indices.contains(defaults.integer(forKey: Self.lastLevelKey)) {
             defaults.removeObject(forKey: Self.lastLevelKey)

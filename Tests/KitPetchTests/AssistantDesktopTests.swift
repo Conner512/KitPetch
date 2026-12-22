@@ -112,6 +112,76 @@ final class AssistantDesktopTests: XCTestCase {
         XCTAssertEqual(app.panels.assistantAnchor?(), anchor)
     }
 
+    @MainActor func testDotAppearanceIsIndependentOfMenuAndApp() async throws {
+        _ = NSApplication.shared
+        let suite = "KitPetch.AssistantTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let previous = NSApp.appearance
+        defer {
+            NSApp.appearance = previous
+            defaults.removePersistentDomain(forName: suite)
+        }
+        // Simulate a light system with a dark KitPetch without changing macOS.
+        NSApp.appearance = Appearance.dark.value
+        defaults.set("Light", forKey: "AppleInterfaceStyle")
+        let notifications = NotificationCenter()
+        let desk = AssistantDesktop(defaults: defaults, panels: ImagePanels(availableScreens: { [] }),
+                                    themeNotifications: notifications)
+        defer { desk.hide() }
+        var prefs = AssistantPreferences(scale: 0.8)
+        desk.configure(prefs, capturing: false)
+        desk.reposition(on: [("primary", primary)])
+        let dot = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title == "KitPetch 助手圆点" })
+        let frame = dot.frame
+        func check(_ name: NSAppearance.Name) {
+            XCTAssertEqual(dot.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), name)
+            let layers = dot.contentView?.subviews ?? []
+            XCTAssertTrue(layers.contains { $0 is NativeLiquid })
+            XCTAssertTrue(layers.allSatisfy { $0.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == name })
+            XCTAssertEqual(dot.frame, frame)
+            XCTAssertEqual(NSApp.appearance?.name, .darkAqua)
+        }
+        check(.aqua)
+        prefs.dotAppearance = .dark
+        desk.configure(prefs, capturing: false)
+        check(.darkAqua)
+        desk.open()
+        let fan = try XCTUnwrap(desk.fan)
+        prefs.dotAppearance = .light
+        desk.configure(prefs, capturing: false)
+        XCTAssertTrue(desk.fan === fan)
+        XCTAssertEqual(fan.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), .darkAqua)
+        fan.dismiss()
+        fan.tick(ProcessInfo.processInfo.systemUptime + 1)
+        XCTAssertTrue(dot.isVisible)
+        check(.aqua)
+        defaults.set("Dark", forKey: "AppleInterfaceStyle")
+        func notifyChange() async {
+            notifications.post(name: .init("AppleInterfaceThemeChangedNotification"), object: nil)
+            // Drain the scheduled delivery on the same run loop as the observer.
+            await withCheckedContinuation { continuation in
+                RunLoop.main.perform { continuation.resume() }
+            }
+        }
+        await notifyChange()
+        check(.aqua)
+        prefs.dotAppearance = .system
+        desk.configure(prefs, capturing: false)
+        check(.darkAqua)
+        defaults.set("Light", forKey: "AppleInterfaceStyle")
+        await notifyChange()
+        check(.aqua)
+        desk.configure(prefs, capturing: true)
+        prefs.dotAppearance = .dark
+        desk.configure(prefs, capturing: true)
+        XCTAssertNil(desk.anchor)
+        XCTAssertFalse(dot.isVisible)
+        desk.configure(prefs, capturing: false)
+        desk.reposition(on: [("primary", primary)])
+        XCTAssertTrue(dot.isVisible)
+        check(.darkAqua)
+    }
+
     @MainActor func testWindowServerHitsScaledDotAndRestoresPinAfterReversal() async throws {
         _ = NSApplication.shared
         guard let screen = NSScreen.screens.first(where: { !$0.visibleFrame.isEmpty }) else {

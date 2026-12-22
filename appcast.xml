@@ -5,20 +5,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 6 · 长截图与助手定位修复</title>
-      <sparkle:version>62</sparkle:version>
+      <title>KitPetch 0.7.5 Beta 7 · 助手圆点颜色</title>
+      <sparkle:version>63</sparkle:version>
       <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 6（构建 62）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 7（构建 63）
 
-• 修复长截图右侧可能出现多段滚动条残影的问题。自动和手动滚动都会保留原选区宽度。
-• 修复外接屏幕临时不可用时助手圆点可能消失的问题。重新连接后，圆点会回到原屏幕的相对位置。如果已手动拖动圆点，则以新位置为准。
+• 在「设置 › 助手 › 圆点颜色」中，可以选择「跟随系统」「浅色」或「深色」。默认跟随 macOS 外观。
+• 切换后立即生效并自动保存。只改变收起时的圆点，展开菜单仍沿用 KitPetch 的外观。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.6/KitPetch-0.7.5-beta.6.dmg" type="application/octet-stream" length="7470423" sparkle:edSignature="D3badI+KUK155pGb5N1ahJgLcqT4c465gF3UvTGG51zv+/GoQPtEuXBMiyx+aFplgXv4Uc4bDA1PEGk8oho+Bg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.7/KitPetch-0.7.5-beta.7.dmg" type="application/octet-stream" length="7476174" sparkle:edSignature="u7vJoKo+N2pn6udaKLLDMrfPLRqx6B5/GMZspza4IM8hCJUzKe7u5oXs1LUC7LLvNqzvuLI0aB1snniBhNxxAw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 9ZxX9zvtSAw4/kpJcABDnqix6zVIu89cdQ13EQGP/mDGffLXYSLRhEnUpkabli2EZkZUkLsNwxMC6RyAL6Q1Bg==
-length: 1554
+edSignature: YuSLTNUTYZj3tJnt4JicjWW2rIFUDrz2Y73g/8keuz6PDKWnPTbFyaqEfIIoXZdaXFuDYb0ov+8hV32zfNJ0AA==
+length: 1488
 -->

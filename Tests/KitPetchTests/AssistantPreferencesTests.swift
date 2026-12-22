@@ -8,13 +8,37 @@ final class AssistantPreferencesTests: XCTestCase {
         XCTAssertTrue(settings.enabled)
         XCTAssertTrue(settings.remember)
         XCTAssertEqual(settings.scale, 1)
+        XCTAssertEqual(settings.dotAppearance, .system)
         XCTAssertEqual(settings.pages, [[.area, .window, .palette, .clipboard]])
         XCTAssertEqual(settings.pages[0].map(\.title), ["区域截图", "窗口截图", "截图菜单", "呼出剪贴板"])
         XCTAssertEqual(settings.pages[0].compactMap(\.shortcut), [.area, .window, .allInOne, .history])
         XCTAssertEqual(Set(AssistantAction.allCases.compactMap(\.shortcut)), Set(ShortcutAction.allCases))
         XCTAssertNil(AssistantAction.more.shortcut)
-        for term in ["显示助手", "悬浮球", "扇形菜单", "再次展开时", "编辑 下一层", "回到首页"] {
+        for term in ["显示助手", "圆点颜色", "助手 深色", "浅色", "跟随系统", "悬浮球", "扇形菜单", "再次展开时", "编辑 下一层", "回到首页"] {
             XCTAssertTrue(SettingsSection.results(for: term).contains(.assistant), term)
+        }
+    }
+
+    func testDotAppearanceHasIndependentPersistenceAndSafeFallback() throws {
+        let suite = "AssistantPreferences.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var prefs = Preferences()
+        prefs.appearance = .dark
+        prefs.assistant = AssistantPreferences(enabled: false, remember: false, pages: [[.area]], scale: 0.8)
+        let original = prefs.assistant
+        for mode in Appearance.allCases {
+            prefs.assistant.dotAppearance = mode
+            prefs.save(defaults)
+            let saved = Preferences.load(defaults)
+            XCTAssertEqual(saved.assistant, prefs.assistant)
+            XCTAssertEqual(saved.appearance, .dark)
+        }
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+        for value in [nil, "future", 42] as [Any?] {
+            json["dotAppearance"] = value
+            let data = try JSONSerialization.data(withJSONObject: json)
+            XCTAssertEqual(try JSONDecoder().decode(AssistantPreferences.self, from: data), original)
         }
     }
 
