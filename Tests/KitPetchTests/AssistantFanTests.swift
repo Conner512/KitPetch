@@ -4,6 +4,30 @@ import XCTest
 
 @MainActor
 final class AssistantFanTests: XCTestCase {
+    func testRestingDotHasSoftEdgeAndClickableInteriorInBothAppearances() throws {
+        _ = NSApplication.shared
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 52, pixelsHigh: 52,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0))
+        let context = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        for dark in [false, true] {
+            context.cgContext.clear(CGRect(x: 0, y: 0, width: 52, height: 52))
+            FanArt.launcher(at: CGPoint(x: 26, y: 26), radius: FanLogic.resting, hover: 0, pressed: false, dark: dark)
+            context.flushGraphics()
+            func alpha(_ dx: Int) -> CGFloat { bitmap.colorAt(x: 26 + dx, y: 26)?.alphaComponent ?? -1 }
+            XCTAssertGreaterThan(alpha(0), 0.7)
+            for dx in -19...19 { XCTAssertGreaterThan(alpha(dx), 0) }
+            if !FanArt.requiresSolid {
+                XCTAssertLessThan(alpha(20), 0.2)
+                XCTAssertLessThan(alpha(22), alpha(19))
+            }
+            XCTAssertEqual(alpha(25), 0)
+        }
+    }
+
     func testWindowBackingCoversGlassBetweenIconsButNotTheShadow() throws {
         _ = NSApplication.shared
         let pixels = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 424, pixelsHigh: 424,
@@ -165,7 +189,7 @@ final class AssistantFanTests: XCTestCase {
         for count in 1...6 {
             let layout = FanLayout(edge: .left, count: count)
             let resting = FanFrame(layout: layout)
-            XCTAssertEqual(resting.feather, 1.5)
+            XCTAssertEqual(resting.feather, 2.2)
             let expanded = FanFrame(layout: layout, expanded: true)
             for closing in [false, true] {
                 let duration = FanLogic.duration(count, closing: closing)

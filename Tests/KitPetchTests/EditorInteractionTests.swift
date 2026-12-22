@@ -31,6 +31,39 @@ final class EditorInteractionTests: XCTestCase {
         view.mouseUp(with: try mouse(.leftMouseUp, b))
     }
 
+    func testFirstDragInNewScreenshotEditorDrawsAnOutlineRectangle() async throws {
+        _ = NSApplication.shared
+        let frame = CGRect(x: 0, y: 0, width: 1060, height: 720)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let editor = ImageEditorView(image: DesignFixture.note(), output: { _, _ in false }, cancel: {})
+        let host = NSHostingView(rootView: editor)
+        host.sizingOptions = []
+        window.contentView = host
+        window.setContentSize(frame.size)
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        host.layoutSubtreeIfNeeded()
+        func findSurface(_ node: NSView) -> EditorSurface? {
+            if let surface = node as? EditorSurface { return surface }
+            for child in node.subviews { if let surface = findSurface(child) { return surface } }
+            return nil
+        }
+        let canvas = try XCTUnwrap(findSurface(host))
+        let stage = try XCTUnwrap(canvas.stage)
+        XCTAssertEqual(stage.brush.tool, .rect)
+        let crop = stage.document.state.crop
+        let box = canvas.contentFrame.insetBy(dx: canvas.contentFrame.width / 4, dy: canvas.contentFrame.height / 4)
+        try drag(canvas, canvas.convert(box.origin, to: nil),
+                 canvas.convert(CGPoint(x: box.maxX, y: box.maxY), to: nil))
+        let mark = try XCTUnwrap(stage.document.state.marks.first)
+        XCTAssertEqual(mark.kind, .rect)
+        XCTAssertFalse(mark.contains(CGPoint(x: mark.bounds.midX, y: mark.bounds.midY), tolerance: 0))
+        XCTAssertEqual(stage.document.state.crop, crop)
+        XCTAssertEqual(stage.selected, mark.id)
+    }
+
     func testDragBottomEdgeWithRectangleToolAndKeepDrawingInside() throws {
         let view = surface(.rect)
         let stage = try XCTUnwrap(view.stage)

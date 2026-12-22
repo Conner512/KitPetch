@@ -1,10 +1,43 @@
 import SwiftUI
 
+/// Both controls use whole percentages. The 67% stop is exactly 1 ÷ 1.5.
+struct AssistantScaleInput {
+    var draft: String?
+
+    static func scale(forPercent percent: Double) -> Double {
+        let range = AssistantPreferences.scaleRange
+        let rounded = percent.rounded()
+        if rounded <= (range.lowerBound * 100).rounded() { return range.lowerBound }
+        return min(rounded / 100, range.upperBound)
+    }
+
+    func text(for scale: Double) -> String {
+        draft ?? "\(Int((scale * 100).rounded()))%"
+    }
+
+    // Keep incomplete input local until Return or focus loss. Clearing the
+    // draft also restores the current percentage when the input is invalid.
+    mutating func commit() -> Double? {
+        defer { draft = nil }
+        guard var value = draft?.folding(options: .widthInsensitive, locale: nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        if value.last == "%" {
+            value.removeLast()
+            value = value.trimmingCharacters(in: .whitespaces)
+        }
+        guard value.allSatisfy({ ($0.isASCII && $0.isNumber) || $0 == "." }),
+              let percent = Double(value), percent.isFinite else { return nil }
+        return Self.scale(forPercent: percent)
+    }
+}
+
 @MainActor
 struct AssistantSettings: View {
     @Binding var preferences: AssistantPreferences
     @ViewState private var editing = 0
     @ViewState private var pending: PendingChange?
+    @ViewState private var scaleInput = AssistantScaleInput()
+    @FocusState private var scaleFocused: Bool
 
     private struct PendingChange {
         let level: Int
@@ -66,16 +99,22 @@ struct AssistantSettings: View {
         }
     }
 
+    private func applyScale(_ scale: Double?) {
+        scaleInput.draft = nil
+        scaleFocused = false
+        if let scale, scale != preferences.scale { preferences.scale = scale }
+    }
+
+    private func commitScale() {
+        applyScale(scaleInput.commit())
+    }
+
     private var scaleRow: some View {
-        let range = AssistantPreferences.scaleRange
         let amount = Binding<Double>(get: { preferences.scale }, set: { value in
-            // Round in the binding to avoid dozens of native tick marks.
-            // The left stop is exactly 1 ÷ 1.5, displayed as 67%.
-            let percent = (value * 100).rounded()
-            let scale = percent == (range.lowerBound * 100).rounded() ? range.lowerBound : percent / 100
-            if scale != preferences.scale { preferences.scale = scale }
+            applyScale(AssistantScaleInput.scale(forPercent: value * 100))
         })
-        let label = preferences.scale.formatted(.percent.precision(.fractionLength(0)))
+        let text = Binding<String>(get: { scaleInput.text(for: preferences.scale) },
+                                   set: { scaleInput.draft = $0 })
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("整体比例").fontWeight(.medium)
@@ -83,15 +122,25 @@ struct AssistantSettings: View {
                     .font(SettingsStyle.note).foregroundStyle(KP.muted)
             }
             Spacer(minLength: 0)
-            Slider(value: amount, in: range)
-                .frame(width: 184)
-                .accessibilityLabel("助手整体比例").accessibilityValue(label)
-            Text(label).monospacedDigit().foregroundStyle(KP.muted)
-                .frame(width: 48, alignment: .trailing)
-            Button("恢复默认") { preferences.scale = 1 }
+            Slider(value: amount, in: AssistantPreferences.scaleRange)
+                .frame(width: 168)
+                .accessibilityLabel("助手整体比例")
+                .accessibilityValue(preferences.scale.formatted(.percent.precision(.fractionLength(0))))
+            TextField("100%", text: text)
+                .textFieldStyle(.roundedBorder).monospacedDigit().multilineTextAlignment(.center)
+                .frame(width: 68).focused($scaleFocused)
+                .accessibilityLabel("助手比例百分比")
+                .help("输入 67 到 150 的百分比，按回车应用，按 Esc 取消。")
+                .onSubmit(commitScale)
+                .onExitCommand { applyScale(nil) }
+                .onChange(of: scaleFocused) { _, focused in
+                    if !focused { commitScale() }
+                }
+                .onDisappear(perform: commitScale)
+            Button("恢复默认") { applyScale(1) }
                 .controlSize(.small)
                 .accessibilityLabel("将助手比例恢复为 100%")
-                .disabled(preferences.scale == 1)
+                .disabled(preferences.scale == 1 && scaleInput.draft == nil)
         }.frame(minHeight: SettingsStyle.detailHeight)
     }
 

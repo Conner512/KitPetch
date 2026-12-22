@@ -5,21 +5,23 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 3</title>
-      <sparkle:version>59</sparkle:version>
+      <title>KitPetch 0.7.5 Beta 4</title>
+      <sparkle:version>60</sparkle:version>
       <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 3（构建 59）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 4（构建 60）
 
-• 鼠标从扇区移回首页圆心时，助手图标保持不变。点圆心仍可收起菜单，子菜单中的箭头仍可返回上一级。
-• 「设置 › 助手」新增「整体比例」。以现有大小为 100%，可在约 67% 到 150% 之间调整，实时生效并自动保存。点「恢复默认」即可回到 100%。
-• 圆点、扇形菜单、文字、图标和点击范围同步缩放。小屏幕放不下时会临时缩小，保留已设置的比例。恢复贴图时保留原尺寸。
+• 桌面贴图右上角新增常驻收起按钮。点击后，贴图会缩向助手圆点。关闭助手时，贴图会缩向菜单栏的 KitPetch 图标。
+• 菜单栏和助手都支持收起全部、恢复全部贴图。助手会在扇形菜单旁显示可用操作，保留原有菜单布局。也可在「设置 › 助手」中把操作加入扇区。
+• 在「设置 › 快捷键 › 贴图」中可分别绑定两项操作，默认均未设置。仍可从助手缩略图和菜单栏逐张恢复。
+• 助手圆点静置时边缘更柔和。「设置 › 助手 › 整体比例」支持直接输入百分比，按回车应用，按 Esc 取消。
+• 打开截图编辑器时默认选择空心矩形，拖动即可框出重点。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.3/KitPetch-0.7.5-beta.3.dmg" type="application/octet-stream" length="7421100" sparkle:edSignature="2wtGULnOOK8KGll1u595ucgr0U8mSLelc+/mddviD/0vAjsXjldyjMcoQHsHcKpckTs1aCUXlPI/d/jZyGrmCg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.4/KitPetch-0.7.5-beta.4.dmg" type="application/octet-stream" length="7458301" sparkle:edSignature="hsX2MhbKsYnRivMyKbUC6cb5y7BECbMS7rZQ3CIhOhyzh7ng4SlC+LZVgpeKOdaGaBK17M5FhidFmvb+kzBEAg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Po2KDfj1oyFecG0uk1Z2wO9+59cj/W6JaMsnkvbu+RLhc0rEdvRlmtNF2OFLhCpFI5xUZme1G8KuIGdBuHkaDg==
-length: 1716
+edSignature: OgKvHYRLwr60JQa/F4DWXkhqj7ZOTvD4zzP+J8qdFGQ4gsSlQSL6+hrmlvTTB91PcA+pOvezNMvw9STGAohiCw==
+length: 1950
 -->

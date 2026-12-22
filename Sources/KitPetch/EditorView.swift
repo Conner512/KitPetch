@@ -61,7 +61,7 @@ struct ImageEditorView: View {
     @EditorState private var colorMessage: String?
 
     @EditorState private var document: EditorDocument
-    @EditorState private var brush = EditorBrush(tool: .select)
+    @EditorState private var brush = EditorBrush()
     @EditorState private var selected: UUID?
     @Environment(\.displayScale) private var displayScale
     @EditorState private var zoom: CGFloat?

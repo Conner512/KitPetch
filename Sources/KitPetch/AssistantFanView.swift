@@ -197,6 +197,13 @@ struct FanPageChange {
         else { selected = action; dismiss() }
     }
 
+    // Commands in the pin strip follow the same close-then-invoke path as sectors.
+    func selectPinCommand(_ action: AssistantAction) {
+        guard open, action == .collapsePins || action == .restorePins else { return }
+        selected = action
+        dismiss()
+    }
+
     private func focus(_ target: Int?) {
         guard target != hot else { return }
         hot = target

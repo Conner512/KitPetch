@@ -153,7 +153,7 @@ extension FanFrame {
     // panel and widen the fringe as the glass grows out of the hub.
     var feather: CGFloat {
         let spread = amount.indices.map(visibleRadius).max() ?? lensRadius
-        let resting: CGFloat = 1.5
+        let resting: CGFloat = 2.2
         let expanded: CGFloat = 4.5
         return resting + (expanded - resting) * Motion.clamp((spread - lensRadius) / 65)
     }

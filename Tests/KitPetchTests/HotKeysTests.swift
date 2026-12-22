@@ -33,6 +33,47 @@ private final class TestHotKeys: HotKeyRegistry {
 
 final class HotKeysTests: XCTestCase {
     @MainActor
+    func testPinShortcutsStartEmptyAndSaveClearAndResetIndependently() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = TestHotKeys()
+        let keys = HotKeys(defaults: defaults, registry: registry)
+        keys.start()
+        let initial = registry.installed
+        for action in ShortcutAction.pinCommands {
+            XCTAssertNil(action.standard)
+            XCTAssertFalse(keys.isAssigned(action))
+            XCTAssertEqual(keys.label(action), "未设置")
+            XCTAssertNil(initial[action])
+            XCTAssertTrue(SettingsSection.results(for: action.title).contains(.hotkeys))
+        }
+        let down = KeyChord(keyCode: 2, flags: [.control, .option])
+        let up = KeyChord(keyCode: 32, flags: [.control, .option])
+        keys.assign(down, to: .collapsePins)
+        keys.assign(down, to: .restorePins)
+        XCTAssertFalse(keys.isAssigned(.restorePins))
+        keys.assign(up, to: .restorePins)
+        keys.stop()
+        let reloaded = HotKeys(defaults: defaults, registry: registry)
+        var commands = [ShortcutAction]()
+        reloaded.onAction = { commands.append($0) }
+        reloaded.start()
+        defer { reloaded.stop() }
+        XCTAssertEqual(registry.installed[.collapsePins], down)
+        XCTAssertEqual(registry.installed[.restorePins], up)
+        registry.fire?(.collapsePins)
+        registry.fire?(.restorePins)
+        XCTAssertEqual(commands, [.collapsePins, .restorePins])
+        reloaded.clearOptionalShortcut(.collapsePins)
+        XCTAssertNil(registry.installed[.collapsePins])
+        XCTAssertEqual(registry.installed[.restorePins], up)
+        reloaded.reset()
+        XCTAssertEqual(registry.installed, initial)
+    }
+
+    @MainActor
     func testRestorePreviewShortcutIsOptInPersistsAndCanBeCleared() throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
@@ -426,7 +467,7 @@ final class ForegroundShortcutTests: XCTestCase {
     func testCaptureStateDoesNotDropShortcutsOrInterruptVideoForStill() async {
         for action in ShortcutAction.allCases {
             XCTAssertEqual(ShortcutRoute.resolve(action, stillActive: false, session: nil), .invoke)
-            if action == .restorePreview {
+            if action == .restorePreview || action == .collapsePins || action == .restorePins {
                 XCTAssertEqual(ShortcutRoute.resolve(action, stillActive: true, session: nil), .wait)
                 for tool in [CaptureTool.scroll, .video] {
                     for phase in [CapturePhase.selecting, .starting, .running, .paused, .saving] {

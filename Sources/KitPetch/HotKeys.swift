@@ -3,8 +3,11 @@ import Carbon.HIToolbox
 
 enum ShortcutAction: String, CaseIterable, Codable {
     case area, window, screen, history, plainText, allInOne, screenText, scroll, video, restorePreview
+    case collapsePins, restorePins
 
     static let captureCommands: [Self] = [.allInOne, .area, .window, .screen, .scroll, .screenText, .video, .restorePreview]
+
+    static let pinCommands: [Self] = [.collapsePins, .restorePins]
 
     var title: String {
         switch self {
@@ -17,6 +20,8 @@ enum ShortcutAction: String, CaseIterable, Codable {
         case .screenText: return "屏幕取字"
         case .history: return "打开剪贴板"
         case .restorePreview: return "恢复预览"
+        case .collapsePins: return "收起全部贴图"
+        case .restorePins: return "恢复全部贴图"
         case .plainText: return "纯文本粘贴"
         }
     }
@@ -24,7 +29,7 @@ enum ShortcutAction: String, CaseIterable, Codable {
     var standard: KeyChord? {
         let key: Int
         switch self {
-        case .restorePreview: return nil
+        case .restorePreview, .collapsePins, .restorePins: return nil
         case .allInOne: key = kVK_ANSI_S
         case .area: key = kVK_ANSI_A
         case .window: key = kVK_ANSI_W

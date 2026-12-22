@@ -153,15 +153,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         updates.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &events)
         updates.start(for: self)
         installMainMenu()
-        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        self.status = status
-        if let button = status.button { updateBadge.attach(to: button) }
-        updates.$offer.map { $0 != nil }.removeDuplicates().sink { [weak self] available in
-            self?.refreshStatusIcon(updateAvailable: available)
-        }.store(in: &events)
-        let menu = NSMenu()
-        menu.delegate = self
-        status.menu = menu
+        installStatusItem(NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength))
         keys.onAction = { [weak self] action in self?.requestShortcut(action) }
         clipboard.onNew = { [weak self] clip, source in
             guard let self, self.prefs.recording else { return }
@@ -169,6 +161,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         clipboard.onError = { [weak self] in self?.toast($0, warning: true) }
         if prefs.onboarded { start() } else { showWelcome() }
+    }
+
+    func installStatusItem(_ status: NSStatusItem) {
+        self.status = status
+        if let button = status.button { updateBadge.attach(to: button) }
+        // Resolve the button at click time. macOS can move it between displays
+        // or change its position as other menu bar items appear.
+        panels.statusItemAnchor = { [weak status] in
+            guard let button = status?.button, let window = button.window,
+                  !button.bounds.isEmpty else { return nil }
+            return window.convertToScreen(button.convert(button.bounds, to: nil)).center
+        }
+        updates.$offer.map { $0 != nil }.removeDuplicates().sink { [weak self] available in
+            self?.refreshStatusIcon(updateAvailable: available)
+        }.store(in: &events)
+        let menu = NSMenu()
+        menu.delegate = self
+        status.menu = menu
     }
 
     func startAssistant() {
@@ -406,8 +416,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             menu.addItem(item)
             return item
         }
-        func shortcut(_ action: ShortcutAction) {
+        func shortcut(_ action: ShortcutAction, enabled: Bool = true) {
             let item = add(action.title, action.icon, #selector(menuShortcut(_:)))
+            item.isEnabled = enabled
             item.representedObject = action.rawValue
             keys.configureMenuShortcut(item, for: action)
         }
@@ -449,6 +460,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             } else {
                 add("开启历史记录", "play.circle", #selector(enableHistory))
             }
+            menu.addItem(.separator())
+            shortcut(.collapsePins, enabled: panels.hasVisiblePins)
+            shortcut(.restorePins, enabled: panels.hasCollapsedPins)
             if panels.hasCollapsedPins {
                 add("已收起的贴图", "pin", nil).submenu = panels.collapsedPinMenu()
             }
@@ -590,6 +604,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             }, dismiss: { [weak self] in self?.refreshAssistant() })
         case .screenText: captureScreenText()
         case .restorePreview: showRecentPreviews()
+        case .collapsePins:
+            refreshAssistant()
+            panels.collapseAllPins()
+        case .restorePins: panels.restoreAllPins()
         case .history: togglePanel()
         case .plainText: pasteAsPlainText()
         case .area: capture(.area)

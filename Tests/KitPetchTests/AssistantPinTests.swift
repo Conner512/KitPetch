@@ -110,6 +110,89 @@ final class AssistantPinTests: XCTestCase {
         XCTAssertTrue(panels.collapsedPinMenu().items.isEmpty)
     }
 
+    @MainActor func testBatchCollapsePreservesPreviouslyHiddenPinsAndRestoresOriginalFrames() throws {
+        _ = NSApplication.shared
+        let panels = ImagePanels(availableScreens: { [] })
+        defer { panels.closePins() }
+        var changes = 0
+        panels.onCollapsedPinsChanged = { changes += 1 }
+        let record = UUID()
+        let existing = Set(NSApp.windows)
+        let first = panels.pin(DesignFixture.note(), id: record)
+        let second = panels.pin(DesignFixture.note(), id: record)
+        let third = panels.pin(DesignFixture.note(), id: nil)
+        let originals = NSApp.windows.filter { !existing.contains($0) && $0.isVisible && $0 is NSPanel }
+        XCTAssertEqual(originals.count, 3)
+        let frames = originals.map(\.frame)
+        XCTAssertEqual(changes, 3)
+        XCTAssertTrue(panels.hasVisiblePins)
+        XCTAssertFalse(panels.hasCollapsedPins)
+        panels.collapsePin(second)
+        XCTAssertTrue(panels.hasVisiblePins && panels.hasCollapsedPins)
+        panels.collapseAllPins()
+        panels.collapseAllPins()
+        XCTAssertFalse(panels.hasVisiblePins)
+        XCTAssertTrue(originals.allSatisfy { !$0.isVisible })
+        let menu = panels.collapsedPinMenu()
+        let tokens = menu.items.compactMap { $0.representedObject as? UUID }
+        XCTAssertEqual(Set(tokens), Set([first, second, third]))
+        XCTAssertEqual(tokens.last, second)
+        XCTAssertEqual(changes, 5)
+        panels.suspendForCapture()
+        panels.restoreAllPins()
+        XCTAssertFalse(panels.hasVisiblePins)
+        XCTAssertNoThrow(try panels.hiddenPreviews())
+        panels.finishCapture()
+        panels.restoreAllPins()
+        panels.restoreAllPins()
+        XCTAssertEqual(changes, 6)
+        XCTAssertTrue(panels.hasVisiblePins)
+        XCTAssertFalse(panels.hasCollapsedPins)
+        XCTAssertTrue(originals.allSatisfy(\.isVisible))
+        XCTAssertEqual(originals.map(\.frame), frames)
+        panels.closePins()
+        XCTAssertEqual(changes, 7)
+        XCTAssertFalse(panels.hasPins || panels.hasVisiblePins || panels.hasCollapsedPins)
+    }
+
+    @MainActor func testCollapseUsesVisibleAssistantOrStatusItemAndQuickRestoreCancelsFlights() {
+        _ = NSApplication.shared
+        let panels = ImagePanels(availableScreens: { [] })
+        defer { panels.closePins() }
+        let assistant = CGPoint(x: 70, y: 190)
+        let status = CGPoint(x: 450, y: 760)
+        var visible = true
+        var statusLookups = 0
+        panels.assistantAnchor = { visible ? assistant : nil }
+        panels.statusItemAnchor = { statusLookups += 1; return status }
+        let first = panels.pin(DesignFixture.note(), id: nil)
+        panels.pin(DesignFixture.note(), id: nil)
+        func flights() -> [AssistantPinFlight] {
+            NSApp.windows.compactMap { $0 as? AssistantPinFlight }.filter(\.isVisible)
+        }
+        panels.collapsePin(first)
+        XCTAssertEqual(statusLookups, 0)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertEqual(flights().map(\.destination), [assistant])
+        }
+        panels.restoreAllPins()
+        XCTAssertTrue(flights().isEmpty)
+        visible = false
+        panels.collapseAllPins()
+        XCTAssertEqual(statusLookups, 1)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            XCTAssertEqual(flights().map(\.destination), [status, status])
+        }
+        panels.restoreAllPins()
+        XCTAssertTrue(flights().isEmpty)
+        XCTAssertTrue(panels.hasVisiblePins && !panels.hasCollapsedPins)
+        panels.suspendForCapture()
+        panels.collapseAllPins()
+        XCTAssertEqual(statusLookups, 1)
+        XCTAssertFalse(panels.hasCollapsedPins)
+        panels.finishCapture()
+    }
+
     @MainActor func testCaptureInterruptsCollapseAndDoesNotRestorePin() {
         _ = NSApplication.shared
         let panels = ImagePanels(availableScreens: { [] })

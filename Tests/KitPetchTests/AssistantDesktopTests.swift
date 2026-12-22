@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import KitPetch
 
@@ -187,6 +188,60 @@ final class AssistantDesktopTests: XCTestCase {
         prefs.add(.more, at: 0)
         desktop.configure(prefs, capturing: false)
         XCTAssertEqual(desktop.openingLevel, 0)
+    }
+
+    @MainActor func testPinCommandsKeepFullCustomMenuAndFlyToLauncherAfterClosing() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var prefs = Preferences()
+        prefs.completeOnboarding(history: false)
+        let pages: [[AssistantAction]] = [[.area, .window, .palette, .clipboard, .screen, .more],
+                                         [.collapsePins, .restorePins]]
+        prefs.assistant.pages = pages
+        prefs.save(defaults)
+        let panels = ImagePanels(availableScreens: { [] })
+        let app = AppController(defaults: defaults, panels: panels)
+        app.startAssistant()
+        let desktop = try XCTUnwrap(app.assistant)
+        defer { desktop.hide(); panels.closePins() }
+        desktop.reposition(on: [("main", primary)])
+        let anchor = try XCTUnwrap(desktop.anchor)
+        var statusLookups = 0
+        panels.statusItemAnchor = { statusLookups += 1; return nil }
+        let first = panels.pin(DesignFixture.note(), id: nil)
+        panels.pin(DesignFixture.note(), id: nil)
+        func settle() { desktop.fan?.tick(ProcessInfo.processInfo.systemUptime + 1) }
+        func strip() throws -> AssistantPinStrip {
+            let view = panels.pinStrip(onCommand: { desktop.fan?.selectPinCommand($0) }, onRestore: {})
+            return try XCTUnwrap((view as? NSHostingView<AssistantPinStrip>)?.rootView)
+        }
+        desktop.open()
+        settle()
+        XCTAssertEqual(desktop.fan?.pages, pages)
+        XCTAssertEqual(try strip().size.height, 42)
+        panels.collapsePin(first)
+        let mixed = try strip()
+        XCTAssertNotNil(mixed.restoreAll)
+        try XCTUnwrap(mixed.collapseAll)()
+        settle()
+        XCTAssertEqual(statusLookups, 0)
+        XCTAssertFalse(panels.hasVisiblePins)
+        XCTAssertEqual(desktop.anchor, anchor)
+        XCTAssertEqual(panels.collapsedPinMenu().numberOfItems, 2)
+        XCTAssertNil(try strip().collapseAll)
+        desktop.open()
+        settle()
+        desktop.fan?.activate(5)
+        settle()
+        XCTAssertEqual(desktop.fan?.level, 1)
+        desktop.fan?.pointerMoved(to: desktop.fan?.bounds.center ?? .zero)
+        desktop.fan?.activate(1)
+        settle()
+        XCTAssertTrue(panels.hasVisiblePins)
+        XCTAssertFalse(panels.hasCollapsedPins)
+        XCTAssertEqual(app.prefs.assistant.pages, pages)
     }
 
     @MainActor func testDisabledLauncherStillHasIndividualRestoreOnStatusMenu() async throws {

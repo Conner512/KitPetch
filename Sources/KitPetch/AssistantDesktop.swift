@@ -64,6 +64,7 @@ import Combine
         var frame = FanFrame()
         frame.hubHover = hover ? 1 : 0
         frame.pressed = start == nil ? nil : FanFrame.center
+        surface?.alphaValue = hover || start != nil || FanArt.requiresSolid ? 1 : 0.72
         surface?.update(frame, scale: scale)
         needsDisplay = true
     }
@@ -170,7 +171,7 @@ struct AssistantPosition: Codable {
 /// One shared launcher, with nonactivating windows so the target of a paste
 /// or window capture is still the user's application after the menu closes.
 @MainActor final class AssistantDesktop {
-    private let dot = FanPanel(side: 52, systemShadow: true)
+    private let dot = FanPanel(side: 52, systemShadow: false)
     private let menu = FanPanel(side: 424, systemShadow: false)
     private let shadow = FanPanel(side: 424, systemShadow: false)
     private let tray = FanPanel(side: 1, systemShadow: true)
@@ -340,15 +341,19 @@ struct AssistantPosition: Codable {
     private func refreshTray() {
         tray.orderOut(nil)
         tray.contentView = nil
-        guard menu.isVisible, panels.hasCollapsedPins, let placement else { return }
-        let dismiss: () -> Void = { [weak self] in self?.fan?.dismiss() }
+        guard menu.isVisible, panels.hasPins, let placement else { return }
+        func makeStrip(_ scale: CGFloat) -> NSView {
+            panels.pinStrip(scale: scale, onCommand: { [weak self] action in
+                self?.fan?.selectPinCommand(action)
+            }, onRestore: { [weak self] in self?.fan?.dismiss() })
+        }
         let scale = placement.scale
-        var strip = panels.pinStrip(scale: scale, onRestore: dismiss)
+        var strip = makeStrip(scale)
         let frame = AssistantPosition.tray(size: strip.frame.size, beside: placement.menuBounds,
                                            in: visibleFrame, scale: scale)
         guard frame.width > 0 else { return }
         if frame.width < strip.frame.width {
-            strip = panels.pinStrip(scale: scale * frame.width / strip.frame.width, onRestore: dismiss)
+            strip = makeStrip(scale * frame.width / strip.frame.width)
         }
         tray.setFrame(frame, display: false)
         tray.contentView = strip
@@ -358,6 +363,8 @@ struct AssistantPosition: Codable {
     private func finish(_ action: AssistantAction?) {
         guard fan != nil else { return }
         hide()
+        // Collapse animation needs the same center that just held the menu.
+        if action == .collapsePins && shouldShow { dot.orderFrontRegardless() }
         // The callback synchronously enters the normal shortcut route, which
         // can suppress the launcher before its next frame is drawn.
         if let shortcut = action?.shortcut { onShortcut?(shortcut) }

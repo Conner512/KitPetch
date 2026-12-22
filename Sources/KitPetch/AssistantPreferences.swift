@@ -1,5 +1,5 @@
 enum AssistantAction: String, CaseIterable, Hashable, Codable {
-    case area, window, palette, clipboard, screen, scroll, recording, text, restore, plain, more
+    case area, window, palette, clipboard, screen, scroll, recording, text, restore, plain, collapsePins, restorePins, more
 
     var shortcut: ShortcutAction? {
         switch self {
@@ -13,6 +13,8 @@ enum AssistantAction: String, CaseIterable, Hashable, Codable {
         case .text: .screenText
         case .restore: .restorePreview
         case .plain: .plainText
+        case .collapsePins: .collapsePins
+        case .restorePins: .restorePins
         case .more: nil
         }
     }
@@ -21,6 +23,8 @@ enum AssistantAction: String, CaseIterable, Hashable, Codable {
         switch self {
         case .palette: "截图菜单"
         case .clipboard: "呼出剪贴板"
+        case .collapsePins: "收起贴图"
+        case .restorePins: "恢复贴图"
         default: shortcut?.title ?? "更多"
         }
     }

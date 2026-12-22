@@ -47,12 +47,16 @@ struct AssistantPin: Identifiable {
 /// Keep the real window and its SwiftUI state intact. Animate just the image,
 /// never the hover controls. The flight can be cancelled on capture or restore.
 final class AssistantPinFlight: NSPanel {
+    let destination: CGPoint
+
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
     init(image: NSImage, from frame: CGRect, to point: CGPoint) {
+        destination = point
         super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         isRestorable = false
+        isExcludedFromWindowsMenu = true
         isOpaque = false
         backgroundColor = .clear
         hidesOnDeactivate = false
@@ -67,31 +71,44 @@ final class AssistantPinFlight: NSPanel {
         view.layer?.masksToBounds = true
         view.layer?.cornerRadius = 10
         contentView = view
-        orderFrontRegardless()
+    }
 
-        let scale = 22 / max(frame.width, frame.height)
+    func start(completion: @escaping @MainActor () -> Void) {
+        let scale = 20 / max(1, frame.width, frame.height)
         let size = CGSize(width: max(1, frame.width * scale), height: max(1, frame.height * scale))
-        let target = NSRect(x: point.x - size.width / 2, y: point.y - size.height / 2,
+        let target = CGRect(x: destination.x - size.width / 2, y: destination.y - size.height / 2,
                             width: size.width, height: size.height)
+        orderFrontRegardless()
+        // The image stays legible during travel and fades only near the destination.
+        let duration = 0.24
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.22
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.35, 0, 0.32, 1)
             animator().setFrame(target, display: true)
         }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.22
+            context.duration = duration
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.8, 0, 0.9, 0)
             animator().alphaValue = 0
         } completionHandler: { [weak self] in
-            self?.orderOut(nil)
-            self?.contentView = nil
+            Task { @MainActor in
+                self?.cancel()
+                completion()
+            }
         }
+    }
+
+    func cancel() {
+        orderOut(nil)
+        contentView = nil
     }
 }
 
 struct AssistantPinStrip: View {
     let pins: [AssistantPin]
     var scale: CGFloat = 1
+    var collapseAll: (() -> Void)?
+    var restoreAll: (() -> Void)?
     let restore: (UUID) -> Void
     @ViewState private var leading: UUID?
     @ViewState private var hovered: UUID?
@@ -104,35 +121,62 @@ struct AssistantPinStrip: View {
     private var stepWidth: CGFloat { 24 * scale }
     private var rowWidth: CGFloat { CGFloat(slots) * (tileWidth + spacing) - spacing }
 
+    private var hasCommands: Bool { collapseAll != nil || restoreAll != nil }
+    private var commandWidth: CGFloat { (pins.isEmpty ? 114 : 90) * scale }
     var size: CGSize {
-        guard !pins.isEmpty else { return .zero }
+        if pins.isEmpty {
+            return hasCommands ? CGSize(width: commandWidth + 12 * scale, height: 42 * scale) : .zero
+        }
         let buttons = paged ? 2 * (stepWidth + spacing) : 0
-        return CGSize(width: rowWidth + 18 * scale + buttons, height: 82 * scale)
+        let commands = hasCommands ? commandWidth + spacing : 0
+        return CGSize(width: rowWidth + 18 * scale + buttons + commands, height: 82 * scale)
     }
 
     var body: some View {
         HStack(spacing: spacing) {
-            if paged { step(-1) }
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: spacing) {
-                    ForEach(pins) { pin in
-                        tile(pin)
+            if !pins.isEmpty {
+                if paged { step(-1) }
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: spacing) {
+                        ForEach(pins) { pin in tile(pin) }
                     }
+                    .scrollTargetLayout()
                 }
-                .scrollTargetLayout()
+                .scrollPosition(id: $leading, anchor: .leading)
+                .scrollIndicators(.hidden)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(width: rowWidth, height: 62 * scale)
+                if paged { step(1) }
             }
-            .scrollPosition(id: $leading, anchor: .leading)
-            .scrollIndicators(.hidden)
-            .scrollTargetBehavior(.viewAligned)
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(width: rowWidth, height: 62 * scale)
-            if paged { step(1) }
+            if hasCommands {
+                VStack(spacing: 4 * scale) {
+                    if let collapseAll {
+                        command(.collapsePins, title: pins.isEmpty ? "收起全部贴图" : "收起全部", action: collapseAll)
+                    }
+                    if let restoreAll { command(.restorePins, title: "恢复全部", action: restoreAll) }
+                }
+            }
         }
         .frame(width: size.width, height: size.height)
         .background(KPGlass(radius: 20 * scale))
         .buttonStyle(.plain)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("已收起的贴图")
+        .accessibilityLabel("桌面贴图")
+    }
+
+    private func command(_ action: ShortcutAction, title: String, action run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            HStack(spacing: 5 * scale) {
+                Image(systemName: action.icon)
+                Text(title)
+            }
+            .font(.system(size: 12 * scale, weight: .medium))
+            .frame(width: commandWidth, height: 30 * scale)
+            .background(Color.primary.opacity(0.065), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .accessibilityLabel(action.title).help(action.title)
     }
 
     private func step(_ delta: Int) -> some View {

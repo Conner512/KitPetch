@@ -229,14 +229,28 @@ extension NSColor {
         c.restoreGState()
     }
 
-    static func pearl(at p: CGPoint, radius: CGFloat, hover: CGFloat) {
-        let d = radius * (1.015 + hover * 0.04)
-        let disk = NSBezierPath(ovalIn: p.box(d))
-        NSColor(rgb: 0xFFFFFF, 0.25).setFill()
-        NSBezierPath(ovalIn: p.box(d * 1.31)).fill()
-        Glass.shadow(0.23, 3, -1) {
-            Glass.gradient(disk, .white, NSColor(rgb: 0xECF0F8))
-            Glass.hairline(disk, NSColor.white.withAlphaComponent(0.86), 0.6)
+    private static func pearl(at p: CGPoint, radius: CGFloat, hover: CGFloat, dark: Bool) {
+        // Use a broad tonal falloff instead of an opaque outer stroke. The
+        // same pearl remains visible during the first frames of expansion.
+        let c = ctx
+        let shade = dark ? 0x070F1F : 0x273751
+        let strength: CGFloat = dark ? 0.19 : 0.115
+        let colors = [
+            NSColor(rgb: shade, 0), NSColor(rgb: shade, strength * 0.44),
+            NSColor(rgb: shade, strength + 0.025 * hover), NSColor(rgb: shade, 0),
+        ]
+        if let halo = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                 colors: colors.map { $0.cgColor } as CFArray,
+                                 locations: [0, 0.42, 0.65, 1]) {
+            let center = p + CGPoint(x: 0, y: -radius * 0.045)
+            c.drawRadialGradient(halo, startCenter: center, startRadius: radius * 0.4,
+                                 endCenter: center, endRadius: radius * 1.14, options: [])
+        }
+        let disk = NSBezierPath(ovalIn: p.box(radius * (0.93 + hover * 0.07)))
+        let bright = dark ? NSColor(rgb: 0xF2F6FF, 0.88) : NSColor.white
+        let base = NSColor(rgb: dark ? 0xBCC7D8 : 0xE4EBF5, 0.80 + 0.15 * hover)
+        Glass.shadow(0.13 + hover * 0.04, 3.5, -1) {
+            Glass.gradient(disk, bright, base)
         }
     }
 
@@ -256,7 +270,7 @@ extension NSColor {
         let r = radius * (pressed ? 0.95 : 1 + hover * 0.022)
         cover(CGPath(ellipseIn: p.box(r * 2), transform: nil))
         if requiresSolid { accessiblePlate(NSBezierPath(ovalIn: p.box(r * 2)), dark: dark) }
-        pearl(at: p, radius: r, hover: hover)
+        pearl(at: p, radius: r, hover: hover, dark: dark)
     }
     private static func symbol(_ name: String, at p: CGPoint, size: CGFloat, color: NSColor) {
         let weight: NSFont.Weight =
@@ -348,7 +362,7 @@ extension NSColor {
 
         let r = s.lensRadius
         let shown = Motion.clamp(s.hub)
-        opacity(Motion.clamp(1 - shown / 0.47)) { pearl(at: .zero, radius: r, hover: s.hubHover) }
+        opacity(Motion.clamp(1 - shown / 0.47)) { pearl(at: .zero, radius: r, hover: s.hubHover, dark: dark) }
         let logo = Motion.clamp((shown - 0.47) / 0.53)
         let home = logo * (1 - s.hubBack)
         opacity(home) {
