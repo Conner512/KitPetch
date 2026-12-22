@@ -5,20 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.4 Beta 8</title>
-      <sparkle:version>56</sparkle:version>
-      <sparkle:shortVersionString>0.7.4</sparkle:shortVersionString>
+      <title>KitPetch 0.7.5 Beta 1</title>
+      <sparkle:version>57</sparkle:version>
+      <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.4 Beta 8（构建 56）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 1（构建 57）
 
-• 修复点击截图工具栏时，工具栏收起、点击却落到后方窗口的问题。
-• 区域截图、窗口截图、全屏截图、滚动截图和屏幕录制均可直接点击图标、文字或按钮内的留白。数字键 1–5 和 Esc 的操作保持不变。
+• 菜单栏只保留一行更新入口。发现新版后，「检查更新…」会在原位置显示为「更新到 vX.Y.Z…」。
+• 点击版本号即可开始下载。取消下载或稍后安装时，可以从原位置重试。
+• 保留签名校验、安装确认和重启前的保护。安装成功且没有更高版本时，入口恢复为「检查更新…」。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4-beta.8/KitPetch-0.7.4-beta.8.dmg" type="application/octet-stream" length="7247426" sparkle:edSignature="E2vxUvYNfxcuOWCaTd8jhE5PofNxHK3cOxc9yfz0Ty0McxtWDhm7C0nfkDrOTCSnFf2lnHXTIM0jAJIXpYFlCw=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.1/KitPetch-0.7.5-beta.1.dmg" type="application/octet-stream" length="7251069" sparkle:edSignature="qfhJj31DYDCKpnAqd/EUxZiUoiKWL/4tPyx7+8/MV6uOho10AqNYy4pQY2WPxldGoh/s3gE2K8ZfS2RCnQKqDA=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: JISy7PWVxfpn0bj0OonWzyKa4oKPIg0Tozr1x9/APKYEzz5mIUGABGHjM1MAgY8D0KhEhsZrX7kKhn/wPDU4AA==
-length: 1484
+edSignature: 8B4Xcr1sTqj7ultbeytrxqKYa8feCj6s96K8EFA5Fi3B3SUvAnIlmGEQFon6QhXhJEqrbb7Gcj8UwT5C4E4DDQ==
+length: 1583
 -->
