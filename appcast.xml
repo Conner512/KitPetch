@@ -5,21 +5,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 5 · 贴图液态吸附动效</title>
-      <sparkle:version>61</sparkle:version>
+      <title>KitPetch 0.7.5 Beta 6 · 长截图与助手定位修复</title>
+      <sparkle:version>62</sparkle:version>
       <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 5（构建 61）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 6（构建 62）
 
-• 贴图收起时，靠近助手圆点的一侧先收进去。关闭助手后，贴图会收向菜单栏的 KitPetch 图标。
-• 恢复时，贴图从圆点或菜单栏图标展开，轻轻回弹到原来的位置和大小。
-• 贴图离目标越近，拉伸越轻。收放途中改变方向，动画会从当前位置继续。开启系统「减弱动态效果」时直接切换。
+• 修复长截图右侧可能出现多段滚动条残影的问题。自动和手动滚动都会保留原选区宽度。
+• 修复外接屏幕临时不可用时助手圆点可能消失的问题。重新连接后，圆点会回到原屏幕的相对位置。如果已手动拖动圆点，则以新位置为准。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.5/KitPetch-0.7.5-beta.5.dmg" type="application/octet-stream" length="7466786" sparkle:edSignature="6yRUkn0iVFmRwXavdv5P+5q3nTwP1aJEM3e6bJ/5q3Jlrcire2s+i3bRMjaQ+jbXzY6TjdUNn17yJk1ocLR6Dg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.6/KitPetch-0.7.5-beta.6.dmg" type="application/octet-stream" length="7470423" sparkle:edSignature="D3badI+KUK155pGb5N1ahJgLcqT4c465gF3UvTGG51zv+/GoQPtEuXBMiyx+aFplgXv4Uc4bDA1PEGk8oho+Bg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: TBIRO+06ip33Ri1HcIJA8wGfSwPvEm8chgm+OxnGrWD79J+jhV5qPXDaMhq8fAyBxa0NjJc/0wIkAFuOJZLbAg==
-length: 1623
+edSignature: 9ZxX9zvtSAw4/kpJcABDnqix6zVIu89cdQ13EQGP/mDGffLXYSLRhEnUpkabli2EZkZUkLsNwxMC6RyAL6Q1Bg==
+length: 1554
 -->

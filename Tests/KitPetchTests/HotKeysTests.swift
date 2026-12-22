@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import XCTest
 @testable import KitPetch
 
@@ -371,6 +372,78 @@ final class ForegroundShortcutTests: XCTestCase {
                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
                                       context: nil, characters: "文", charactersIgnoringModifiers: "文",
                                       isARepeat: repeatKey, keyCode: UInt16(chord.code)))
+    }
+
+    func testLongTextAndPasteDoNotAccumulateScrollModifiers() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = HotKeys(defaults: defaults, registry: TestHotKeys())
+        var calls: [ShortcutAction] = []
+        keys.onAction = { calls.append($0) }
+        keys.start()
+        defer { keys.stop() }
+        keys.appActivationChanged(true)
+
+        // Feed AppKit events directly. No system keystrokes, pasteboard access
+        // or assumptions about the modifiers emitted by an input tool.
+        func key(_ code: Int, _ flags: NSEvent.ModifierFlags, _ text: String) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                          timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                                          charactersIgnoringModifiers: text.lowercased(), isARepeat: false,
+                                          keyCode: UInt16(code)))
+        }
+        for row in 1...31 {
+            let sequence = [
+                try key(kVK_ANSI_L, [.shift], "L"), try key(kVK_ANSI_L, [], "l"),
+                try key(kVK_ANSI_L, [.option], "¬"), try key(kVK_ANSI_L, [.shift], "L"),
+                try key(0, [], "第\(row)行 Line label"), try key(kVK_Return, [], "\r")
+            ]
+            for stroke in sequence { XCTAssertFalse(keys.consumeLocal(stroke)) }
+        }
+        XCTAssertFalse(keys.consumeLocal(try key(kVK_ANSI_V, [.command], "v")))
+        XCTAssertFalse(keys.consumeLocal(try key(kVK_ANSI_L, [.option, .shift, .command], "L")))
+        XCTAssertFalse(keys.consumeLocal(try key(kVK_ANSI_K, [.option, .shift], "L")))
+        XCTAssertTrue(calls.isEmpty)
+
+        let chord = try XCTUnwrap(ShortcutAction.scroll.standard)
+        XCTAssertEqual(chord, KeyChord(keyCode: UInt16(kVK_ANSI_L), flags: [.option, .shift]))
+        XCTAssertTrue(keys.consumeLocal(try event(chord)))
+        XCTAssertTrue(keys.consumeLocal(try event(chord, repeatKey: true)))
+        XCTAssertFalse(keys.consumeLocal(try key(kVK_ANSI_L, [.shift], "L")))
+        XCTAssertEqual(calls, [.scroll])
+    }
+
+    func testScrollRebindingMovesRegistrationAcrossFocusAndMenuChanges() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = TestHotKeys()
+        let keys = HotKeys(defaults: defaults, registry: registry)
+        var calls: [ShortcutAction] = []
+        keys.onAction = { calls.append($0) }
+        keys.start()
+        defer { keys.stop() }
+        let original = try XCTUnwrap(ShortcutAction.scroll.standard)
+        let custom = KeyChord(keyCode: UInt16(kVK_ANSI_L), flags: [.control, .command])
+        XCTAssertEqual(registry.installed[.scroll], original)
+        let background = try XCTUnwrap(registry.fire)
+        keys.appActivationChanged(true)
+        keys.assign(custom, to: .scroll)
+        keys.menuTrackingChanged(true)
+        keys.appActivationChanged(false)
+        XCTAssertTrue(registry.installed.isEmpty)
+        background(.scroll) // A late global delivery during menu tracking is ignored.
+        XCTAssertFalse(keys.consumeLocal(try event(original)))
+        XCTAssertTrue(keys.consumeLocal(try event(custom)))
+        XCTAssertEqual(calls, [.scroll])
+        keys.menuTrackingChanged(false)
+        XCTAssertEqual(registry.installed[.scroll], custom)
+        XCTAssertFalse(registry.installed.values.contains(original))
+        registry.fire?(.scroll)
+        XCTAssertEqual(calls, [.scroll, .scroll])
     }
 
     func testAppKitDispatchBeforeFrontWindowConsumesTheCommand() async throws {

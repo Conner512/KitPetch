@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import XCTest
 @testable import KitPetch
 
@@ -156,5 +157,76 @@ extension NativeScrollTests {
         XCTAssertEqual(expected.append(full), .appended)
         XCTAssertEqual(try XCTUnwrap(actual.dataProvider?.data) as Data,
                        try XCTUnwrap(expected.output()?.dataProvider?.data) as Data)
+    }
+}
+
+extension NativeScrollTests {
+    /// Exercise the system overlay, including its antialiased ends. Capture
+    /// only this test's own window, even if the desktop is shared or covered.
+    @MainActor func testClippedAppKitScrollerOnRetinaDesktop() async throws {
+        _ = NSApplication.shared
+        guard #available(macOS 14.4, *), let screen = NSScreen.screens.first(where: {
+            $0.backingScaleFactor == 2 && $0.visibleFrame.width >= 586 && $0.visibleFrame.height >= 390
+        }) else { throw XCTSkip("需要 macOS 14.4 及以上的 2× 桌面会话。") }
+
+        let rect = CGRect(x: 0, y: 0, width: 586, height: 390)
+        let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false, screen: screen)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.appearance = NSAppearance(named: .aqua)
+        window.hasShadow = false
+        let scroll = NSScrollView(frame: rect)
+        scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
+        scroll.scrollerKnobStyle = .dark
+        let page = Page(frame: CGRect(x: 0, y: 0, width: rect.width, height: 31 * 32))
+        scroll.documentView = page
+        window.contentView = scroll
+        window.center()
+        window.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(200))
+
+        let own = try await SCShareableContent.currentProcess
+        let target = try XCTUnwrap(own.windows.first { $0.windowID == window.windowNumber })
+        let filter = SCContentFilter(desktopIndependentWindow: target)
+        let config = SCStreamConfiguration()
+        config.width = 1172
+        config.height = 780
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        config.captureResolution = .best
+
+        func bytes(_ stitch: ScrollStitcher) throws -> Data {
+            try XCTUnwrap(stitch.output()?.dataProvider?.data) as Data
+        }
+        let clipped = ScrollStitcher(), control = ScrollStitcher()
+        var visibleFrames = 0
+        for y in [0, 97, 238, 352, 480, 602] {
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            if y > 0 { scroll.flashScrollers() }
+            try await Task.sleep(for: .milliseconds(125))
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let frame = try XCTUnwrap(image.cropping(to: CGRect(x: 4, y: 0, width: 1154, height: 780)))
+            let narrow = try XCTUnwrap(image.cropping(to: CGRect(x: 4, y: 0, width: 1128, height: 780)))
+            let source = ScrollStitcher()
+            XCTAssertEqual(source.append(frame), .appended)
+            let input = try bytes(source)
+            if (0..<780).contains(where: { input[(($0 + 1) * 1154 - 1) * 4] < 220 }) { visibleFrames += 1 }
+            XCTAssertEqual(clipped.append(frame, automaticStep: true), .appended)
+            XCTAssertEqual(control.append(narrow, automaticStep: true), .appended)
+        }
+        // Do not pass a GUI regression on a system that hid the thumb.
+        try XCTSkipUnless(visibleFrames >= 2, "系统未显示可供验证的覆盖式滚动条。")
+        let actual = try bytes(clipped), reference = try bytes(control)
+        let rows = Int(page.frame.height) * 2
+        guard clipped.height == rows, control.height == rows else { return XCTFail("拼接高度与原文不符") }
+        var expected = Data()
+        let margin = Data(repeating: 255, count: (1154 - 1128) * 4)
+        for y in 0..<rows {
+            expected.append(reference[(y * 1128 * 4)..<((y + 1) * 1128 * 4)])
+            expected.append(margin)
+        }
+        XCTAssertEqual(actual, expected)
     }
 }

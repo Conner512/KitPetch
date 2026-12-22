@@ -31,6 +31,157 @@ final class AssistantDesktopTests: XCTestCase {
         }
     }
 
+    @MainActor func testUnavailableDisplayTemporarilyFallsBackWithoutLosingSavedDrop() throws {
+        _ = NSApplication.shared
+        let suite = "KitPetch.AssistantTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let desktop = AssistantDesktop(defaults: defaults, panels: ImagePanels(availableScreens: { [] }))
+        defer { desktop.hide() }
+        desktop.configure(AssistantPreferences(scale: 0.8), capturing: false)
+        let placement = FanPlacement(drop: CGPoint(x: -480, y: 701), in: secondary, scale: 0.8)
+        let saved = AssistantPosition(display: "left", placement: placement, frame: secondary)
+        let data = try JSONEncoder().encode(saved)
+        defaults.set(data, forKey: AssistantPosition.key)
+        desktop.reposition(on: [("primary", primary), ("left", secondary)])
+        XCTAssertEqual(desktop.anchor, placement.center)
+
+        // A screen may remain in the list without a usable frame. Do not
+        // hide the launcher or replace the user's saved external display.
+        desktop.reposition(on: [("primary", primary), ("left", .zero)])
+        XCTAssertEqual(desktop.anchor, CGPoint(x: 1080, y: 746))
+        XCTAssertEqual(defaults.data(forKey: AssistantPosition.key), data)
+        desktop.reposition(on: [])
+        XCTAssertNil(desktop.anchor)
+        desktop.reposition(on: [("primary", primary)])
+        XCTAssertEqual(desktop.anchor, CGPoint(x: 1080, y: 746))
+        XCTAssertEqual(defaults.data(forKey: AssistantPosition.key), data)
+
+        // Restore on the same monitor at a new logical resolution and origin.
+        let moved = CGRect(x: 1440, y: 24, width: 2560, height: 1360)
+        desktop.reposition(on: [("primary", primary), ("left", moved)])
+        XCTAssertEqual(desktop.anchor, CGPoint(x: 3360, y: 1180))
+        XCTAssertEqual(defaults.data(forKey: AssistantPosition.key), data)
+        let fallback = AssistantPosition.resolve(nil, displays: [("empty", .zero), ("primary", primary)])
+        XCTAssertEqual(fallback?.0, "primary")
+        XCTAssertNil(AssistantPosition.resolve(saved, displays: [("empty", .zero), ("left", .zero)]))
+    }
+
+    @MainActor func testScaledLauncherAcrossSettingsCaptureAndSpaceNotifications() throws {
+        _ = NSApplication.shared
+        let suite = "KitPetch.AssistantTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = AppController(defaults: defaults, panels: ImagePanels(availableScreens: { [] }))
+        app.prefs.assistant.scale = 0.8
+        app.startAssistant()
+        let desktop = try XCTUnwrap(app.assistant)
+        defer { desktop.hide() }
+        let screens = [("primary", primary), ("left", secondary)]
+        let notifications = NSWorkspace.shared.notificationCenter
+        desktop.reposition(on: screens)
+        let anchor = try XCTUnwrap(desktop.anchor)
+        XCTAssertEqual(anchor.x, primary.maxX - 24)
+        desktop.open()
+        let menu = try XCTUnwrap(desktop.fan)
+        XCTAssertEqual(menu.scale, 0.8)
+        XCTAssertTrue(menu.window?.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]) == true)
+        notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        XCTAssertNil(desktop.fan)
+        XCTAssertEqual(desktop.anchor, anchor)
+
+        app.prefs.assistant.enabled = false
+        desktop.reposition(on: screens)
+        XCTAssertNil(desktop.anchor)
+        app.prefs.assistant.enabled = true
+        desktop.reposition(on: screens)
+        XCTAssertEqual(desktop.anchor, anchor)
+        desktop.open()
+        app.beginStillCapture()
+        notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        app.prefs.assistant.scale = 1.5
+        desktop.reposition(on: screens)
+        XCTAssertNil(desktop.fan)
+        XCTAssertNil(desktop.anchor)
+        app.finishStillCapture()
+        desktop.reposition(on: screens)
+        XCTAssertEqual(desktop.anchor?.x, primary.maxX - 45)
+        app.prefs.assistant.scale = 0.8
+        desktop.reposition(on: screens)
+        XCTAssertEqual(desktop.anchor, anchor)
+        XCTAssertEqual(app.panels.assistantAnchor?(), anchor)
+    }
+
+    @MainActor func testWindowServerHitsScaledDotAndRestoresPinAfterReversal() async throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.screens.first(where: { !$0.visibleFrame.isEmpty }) else {
+            throw XCTSkip("需要连接显示器的桌面会话。")
+        }
+        let suite = "KitPetch.AssistantTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let panels = ImagePanels(availableScreens: { [screen] })
+        let desktop = AssistantDesktop(defaults: defaults, panels: panels)
+        defer { desktop.hide(); panels.closePins() }
+        desktop.configure(AssistantPreferences(scale: 0.8), capturing: false)
+        let dot = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.title == "KitPetch 助手圆点" })
+        try XCTSkipUnless(dot.windowNumber > 0, "需要 WindowServer 窗口编号。")
+        let center = try XCTUnwrap(desktop.anchor)
+        dot.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(dot.frame.width, 42)
+        XCTAssertTrue(dot.isOnActiveSpace)
+        XCTAssertEqual(NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0), dot.windowNumber)
+
+        // Supply the menu position without installing an item in the user's menu bar.
+        let menu = CGPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.maxY)
+        panels.statusItemAnchor = { menu }
+        let existing = Set(NSApp.windows)
+        let token = panels.pin(DesignFixture.note(), id: nil)
+        let pin = try XCTUnwrap(NSApp.windows.first { !existing.contains($0) && $0.isVisible && $0 is NSPanel })
+        let original = pin.frame
+        let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        func flight() -> AssistantPinFlight? {
+            NSApp.windows.compactMap { $0 as? AssistantPinFlight }.first(where: \.isVisible)
+        }
+        func waitFor(_ condition: () -> Bool) async throws {
+            for _ in 0..<100 {
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertTrue(condition())
+        }
+        for enabled in [true, false] {
+            if !enabled { desktop.configure(AssistantPreferences(enabled: false), capturing: false) }
+            panels.collapsePin(token)
+            XCTAssertFalse(pin.isVisible)
+            let target = enabled ? center : menu
+            var progress: CGFloat = 1
+            if !reduced {
+                let outbound = try XCTUnwrap(flight())
+                XCTAssertEqual(outbound.destination, target)
+                XCTAssertEqual(outbound.targetsMenu, !enabled)
+                // Interrupt a real display-link frame en route to the dot.
+                // Let the menu flight finish before restoring from the icon.
+                try await waitFor { enabled ? outbound.progress > 0.25 : !outbound.isVisible }
+                progress = outbound.progress
+                if enabled { XCTAssertLessThan(progress, 0.99) }
+            }
+            panels.restoreAllPins()
+            if !reduced {
+                let inbound = try XCTUnwrap(flight())
+                XCTAssertTrue(inbound.restoring)
+                XCTAssertEqual(inbound.destination, target)
+                XCTAssertEqual(inbound.progress, progress, accuracy: 0.001)
+                try await waitFor { flight() == nil }
+            }
+            XCTAssertNil(flight())
+            XCTAssertEqual(pin.frame, original)
+            XCTAssertTrue(pin.isVisible && !pin.ignoresMouseEvents)
+            XCTAssertEqual(pin.alphaValue, 1)
+        }
+    }
+
     func testScaleChangesKeepDockingAndConstrainMenuAndThumbnails() throws {
         let small = CGRect(x: 0, y: 0, width: 1024, height: 520)
         for f in [primary, secondary, small] {

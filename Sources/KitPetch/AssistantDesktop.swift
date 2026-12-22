@@ -134,8 +134,8 @@ struct AssistantPosition: Codable {
 
     static func resolve(_ position: Self?, displays: [(id: String, frame: CGRect)],
                         scale: CGFloat = 1) -> (String, CGRect, FanPlacement)? {
-        guard let screen = displays.first(where: { $0.id == position?.display }) ?? displays.first,
-              !screen.frame.isEmpty else { return nil }
+        let usable = displays.filter { !$0.frame.isEmpty }
+        guard let screen = usable.first(where: { $0.id == position?.display }) ?? usable.first else { return nil }
         let f = screen.frame
         let p = position?.fraction ?? CGPoint(x: 1, y: 0.28)
         let drop = CGPoint(x: f.minX + p.x * f.width, y: f.minY + p.y * f.height)
@@ -241,12 +241,13 @@ struct AssistantPosition: Codable {
         // Keep the visible launcher on screen while the settings slider moves.
         if !canDrag { hide() }
         let last = defaults.data(forKey: AssistantPosition.key).flatMap { try? JSONDecoder().decode(AssistantPosition.self, from: $0) }
-        guard let (display, frame, resolved) = AssistantPosition.resolve(
+        guard let (_, frame, resolved) = AssistantPosition.resolve(
             last, displays: displays, scale: preferences.scale
         ) else { hide(); return }
         visibleFrame = frame
         placement = resolved
-        if let last, display != last.display { savePosition(display, resolved) }
+        // A display can disappear briefly during a mode switch. Only a drag
+        // should replace the saved display and drop point, never a fallback.
         dot.place(resolved.center, scale: resolved.scale)
         launcher.scale = resolved.scale
         if !dot.isVisible { dot.orderFrontRegardless() }
