@@ -2,8 +2,8 @@ import AppKit
 import Carbon.HIToolbox
 import Combine
 
-/// Erasing hides a whole object. Every stroke touched in one drag gets the
-/// same edit number, so a single Undo restores all of them in their z-order.
+/// A drag cuts every intersected annotation. The shared edit number makes
+/// one Undo restore the entire drag without resetting any expiry times.
 struct RecordingInkHistory {
     let bounds: CGRect
     private(set) var marks: [RecordingInkMark] = []
@@ -13,7 +13,7 @@ struct RecordingInkHistory {
     var cues: [RecordingInkDrawing.Cue] = []
 
     var canUndo: Bool { marks.contains { !$0.tool.transient } }
-    var canClear: Bool { marks.contains { $0.erasedBy == nil && !$0.tool.transient } }
+    var canClear: Bool { marks.contains { !$0.isErased && !$0.tool.transient } }
 
     mutating func begin(_ tool: RecordingInkTool, at point: CGPoint, color: CGColor, weight: CGFloat,
                         lifetime: TimeInterval, now: TimeInterval, label: String = "") {
@@ -25,27 +25,20 @@ struct RecordingInkHistory {
             current?.label = String(nextStep)
             nextStep += 1
         }
-        if tool == .eraser { erase(at: point, now: now) }
+        if tool == .eraser { erase(from: point, to: point, now: now) }
     }
 
     mutating func move(to point: CGPoint, now: TimeInterval) {
-        guard let mark = current else { return }
-        if mark.tool == .eraser {
-            let delta = CGPoint(x: point.x - mark.end.x, y: point.y - mark.end.y)
-            let steps = Int(ceil(hypot(delta.x, delta.y) / 6))
-            for i in 0..<steps {
-                let progress = CGFloat(i + 1) / CGFloat(steps)
-                erase(at: CGPoint(x: mark.end.x + delta.x * progress, y: mark.end.y + delta.y * progress), now: now)
-            }
+        if let mark = current, mark.tool == .eraser, mark.end != point {
+            erase(from: mark.end, to: point, now: now)
         }
         current?.append(point, at: now)
     }
 
-    private mutating func erase(at point: CGPoint, now: TimeInterval) {
-        if let index = marks.lastIndex(where: {
-            $0.erasedBy == nil && !$0.tool.transient && $0.expires > now && $0.hit(point, in: bounds)
-        }) {
-            marks[index].erasedBy = sequence
+    private mutating func erase(from start: CGPoint, to end: CGPoint, now: TimeInterval) {
+        let sweep = RecordingInkMark.eraserSweep(from: start, to: end)
+        for i in marks.indices where !marks[i].tool.transient && !marks[i].isErased && marks[i].expires > now {
+            marks[i].erase(sweep, in: bounds, gesture: sequence)
         }
     }
 
@@ -58,20 +51,20 @@ struct RecordingInkHistory {
     }
 
     mutating func undo() {
-        guard let action = marks.compactMap({ $0.tool.transient ? nil : $0.erasedBy ?? $0.sequence }).max()
+        guard let action = marks.compactMap({ $0.tool.transient ? nil : $0.cuts.last?.sequence ?? $0.sequence }).max()
         else { return }
         if let i = marks.lastIndex(where: { $0.sequence == action }) {
             if marks[i].tool == .step { nextStep = Int(marks[i].label) ?? nextStep }
             marks.remove(at: i)
         } else {
-            for i in marks.indices where marks[i].erasedBy == action { marks[i].erasedBy = nil }
+            for i in marks.indices where marks[i].cuts.last?.sequence == action { marks[i].cuts.removeLast() }
         }
     }
 
     mutating func drawing(at time: TimeInterval) -> RecordingInkDrawing {
         marks.removeAll { $0.expires <= time }
         cues.removeAll { $0.time + $0.duration <= time }
-        var result = RecordingInkDrawing(bounds: bounds, marks: marks.filter { $0.erasedBy == nil }, cues: cues, time: time)
+        var result = RecordingInkDrawing(bounds: bounds, marks: marks.filter { !$0.isErased }, cues: cues, time: time)
         if let current, current.tool != .eraser { result.marks.append(current) }
         return result
     }
@@ -83,6 +76,21 @@ private final class RecordingInkPanel: CaptureOverlayPanel {
 }
 
 private final class RecordingInkCanvas: NSView {
+    private static let eraserCursor: NSCursor = {
+        let r = RecordingInkMark.eraserRadius
+        let side = 2 * (r + 2)
+        let image = NSImage(size: CGSize(width: side, height: side), flipped: false) { rect in
+            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
+            NSColor.black.setStroke()
+            ring.lineWidth = 2.5
+            ring.stroke()
+            NSColor.white.setStroke()
+            ring.lineWidth = 1.25
+            ring.stroke()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: CGPoint(x: side / 2, y: side / 2))
+    }()
     weak var owner: RecordingInkController?
     var drawing: RecordingInkDrawing?
     override var acceptsFirstResponder: Bool { true }
@@ -104,7 +112,12 @@ private final class RecordingInkCanvas: NSView {
 
     override func resetCursorRects() {
         if let owner, owner.enabled {
-            addCursorRect(bounds, cursor: owner.tool == .text ? .iBeam : .crosshair)
+            let cursor: NSCursor = switch owner.tool {
+            case .text: .iBeam
+            case .eraser: Self.eraserCursor
+            default: .crosshair
+            }
+            addCursorRect(bounds, cursor: cursor)
         }
     }
 
@@ -154,7 +167,15 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
         }
     }
     var color = NSColor(srgbRed: 237.0/255, green: 65.0/255, blue: 57.0/255, alpha: 1)
-    var weight: CGFloat = 3.5
+    private var penWeight: CGFloat = 3.5
+    private var markerWeight: CGFloat = 3.5
+    var weight: CGFloat {
+        get { tool == .marker ? markerWeight : penWeight }
+        set {
+            if tool == .marker { markerWeight = newValue }
+            else { penWeight = newValue }
+        }
+    }
     var lifetime: TimeInterval = 5
     var showClicks = false {
         didSet {

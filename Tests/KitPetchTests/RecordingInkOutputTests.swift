@@ -48,11 +48,82 @@ final class RecordingInkOutputTests: XCTestCase {
     }
 
     private func redChannel(_ image: CGImage, x: Int, y: Int) throws -> UInt8 {
+        try rgb(image, x: x, y: y)[0]
+    }
+
+    private func rgb(_ image: CGImage, x: Int, y: Int) throws -> [UInt8] {
         let pixel = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
         let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
-            bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            bytesPerRow: 4, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return try XCTUnwrap(context.data).load(as: UInt8.self)
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return withExtendedLifetime(context) { [bytes[0], bytes[1], bytes[2]] }
+    }
+
+    private func verifyPartialErase(_ format: RecordingFormat) async throws {
+        let ink = RecordingInkOutput()
+        let (writer, file) = try output(format, ink: ink)
+        let blue = try frame(0xff0000ff, at: 10)
+        let cyan = try frame(0xff00ffff, at: 11)
+        writer.queue.sync {
+            var history = RecordingInkHistory(bounds: CGRect(origin: .zero, size: points))
+            // The real ink controller converts NSColor to sRGB before publishing.
+            let red = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+            let green = CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)
+            func publish(at time: Double, background: CMSampleBuffer? = nil) {
+                let scene = history.drawing(at: time)
+                ink.publish(size: points, needsSource: scene.needsSource) { context, source in
+                    scene.draw(in: context, source: source)
+                }
+                if let background { writer.consume(background) }
+                else { writer.refreshInk(at: time) }
+            }
+
+            writer.consume(blue)
+            history.begin(.pen, at: CGPoint(x: 8, y: 45), color: red, weight: 6, lifetime: 0, now: 10.1)
+            history.move(to: CGPoint(x: 152, y: 45), now: 10.3)
+            history.finish(at: 10.4)
+            publish(at: 10.5)
+
+            // Both eraser endpoints miss the line. Its swept path must cut
+            // the middle and reveal the new source, not a frozen blue patch.
+            history.begin(.eraser, at: CGPoint(x: 80, y: 12), color: red, weight: 6, lifetime: 0, now: 10.6)
+            history.move(to: CGPoint(x: 80, y: 78), now: 10.8)
+            history.finish(at: 10.9)
+            publish(at: 11, background: cyan)
+
+            history.begin(.pen, at: CGPoint(x: 80, y: 20), color: green, weight: 6, lifetime: 0, now: 11.1)
+            history.move(to: CGPoint(x: 80, y: 70), now: 11.3)
+            history.finish(at: 11.4)
+            publish(at: 11.5)
+            history.undo()
+            publish(at: 12)
+            history.undo()
+            publish(at: 12.5)
+        }
+        try await writer.finish(end: 13)
+        let clip = try await RecordingClip.load(url: file, format: format)
+        let red = [255, 0, 0], cyanRGB = [0, 255, 255], green = [0, 255, 0]
+        for (step, center) in [red, cyanRGB, green, cyanRGB, red].enumerated() {
+            let time = Double(step + 1) / 2
+            let image = try await clip.frame(at: time)
+            for (x, expected) in [(48, red), (160, center), (272, red)] {
+                let actual = try rgb(image, x: x, y: 90)
+                for channel in 0..<3 {
+                    XCTAssertEqual(Int(actual[channel]), expected[channel], accuracy: format == .gif ? 1 : 40,
+                                   "\(format) at \(time)s, x=\(x), RGB=\(actual)")
+                }
+            }
+        }
+    }
+
+    func testGIFPartialEraseRevealsCurrentBackgroundAndPreservesLaterInk() async throws {
+        try await verifyPartialErase(.gif)
+    }
+
+    func testMOVPartialEraseRevealsCurrentBackgroundAndPreservesLaterInk() async throws {
+        try await verifyPartialErase(.mov)
     }
 
     func testGIFStaticDesktopPaintEraseAndPause() async throws {
@@ -159,5 +230,6 @@ final class RecordingInkOutputTests: XCTestCase {
             throw XCTSkip("H.264 unavailable (VideoToolbox \(status))")
         }
         try await verifyMovie(.mp4)
+        try await verifyPartialErase(.mp4)
     }
 }

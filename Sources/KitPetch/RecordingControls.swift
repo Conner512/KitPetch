@@ -60,6 +60,7 @@ final class RecordingControls: NSObject {
     private var toolButtons = [RecordingInkTool: RecordingButton]()
     private var colors = [RecordingButton]()
     private var weights = [RecordingButton]()
+    private var markerWeights = [RecordingButton]()
 
     private static let basic: [RecordingInkTool] = [.pen, .marker, .arrow, .rectangle]
     private static let extra: [RecordingInkTool] = [.laser, .spotlight, .magnifier, .mosaic, .step, .ellipse, .text, .eraser]
@@ -240,6 +241,12 @@ final class RecordingControls: NSObject {
         color.addSubview(colorDot)
         color.addSubview(colorChevron)
         tools.addSubview(color)
+        for i in Self.sizes.indices {
+            let button = weightButton(at: i, marker: true)
+            button.frame = CGRect(x: 256 + i * 22, y: 11, width: 22, height: 26)
+            markerWeights.append(button)
+            tools.addSubview(button)
+        }
         lifetime.handler = { [weak self] in self?.showLifetimeMenu() }
         lifetime.frame = CGRect(x: 278, y: 7, width: 80, height: 34)
         durationChevron.contentTintColor = .white
@@ -309,15 +316,23 @@ final class RecordingControls: NSObject {
             colors.append(button)
             style.addSubview(button)
         }
-        for (i, item) in Self.sizes.enumerated() {
-            let button = RecordingButton(frame: CGRect(x: 14 + i * 72, y: 10, width: 64, height: 34))
-            button.configure(item.0, icon: nil, label: "笔迹粗细 · \(item.0)", size: 12) { [weak self] in
-                self?.ink.weight = item.1
-                self?.onChange?()
-            }
+        for i in Self.sizes.indices {
+            let button = weightButton(at: i, marker: false)
+            button.frame = CGRect(x: 14 + i * 72, y: 10, width: 64, height: 34)
             weights.append(button)
             style.addSubview(button)
         }
+    }
+
+    private func weightButton(at index: Int, marker: Bool) -> RecordingButton {
+        let button = RecordingButton()
+        let (title, weight) = Self.sizes[index]
+        let label = marker ? "荧光笔粗细" : "笔迹粗细"
+        button.configure(title, icon: nil, label: "\(label) · \(title)", size: 12) { [weak self] in
+            self?.ink.weight = weight
+            self?.onChange?()
+        }
+        return button
     }
 
     private func toggle(_ item: Detail) {
@@ -363,10 +378,21 @@ final class RecordingControls: NSObject {
             button.layer?.borderWidth = selected ? 1.5 : 0
             button.setAccessibilityValue(selected)
         }
-        for (i, button) in weights.enumerated() { button.picked = ink.weight == Self.sizes[i].1 }
+        // Keep the tool and undo hit targets in place. Only the swatch and
+        // lifetime selector compact to make all three marker widths visible.
+        let marker = ink.enabled && tool == .marker
+        color.frame = CGRect(x: marker ? 228 : 230, y: 7, width: marker ? 28 : 46, height: 34)
+        colorDot.frame.origin.x = marker ? 4 : 5
+        colorChevron.isHidden = marker
+        for i in Self.sizes.indices {
+            let selected = ink.weight == Self.sizes[i].1
+            weights[i].picked = selected
+            markerWeights[i].isHidden = !marker
+            markerWeights[i].picked = marker && selected
+        }
         let transient: String?
         switch tool {
-        case .eraser: transient = "擦除整笔"
+        case .eraser: transient = "局部擦除"
         case .mosaic: transient = "框选常驻"
         case .magnifier: transient = "按住 2×"
         case .laser, .spotlight: transient = "按住拖动"
@@ -376,8 +402,17 @@ final class RecordingControls: NSObject {
         hint.isHidden = transient == nil
         lifetime.isHidden = transient != nil
         let text = Self.durationText(Int(ink.lifetime))
+        lifetime.frame = CGRect(x: marker ? 322 : 278, y: 7, width: marker ? 38 : 80, height: 34)
+        durationChevron.isHidden = marker
         durationChevron.image = colorChevron.image
-        lifetime.caption(text, icon: "timer", label: "新笔迹保留时间 · \(text)", size: 12)
+        let label = "新笔迹保留时间 · \(text)"
+        if marker {
+            lifetime.caption(text.replacingOccurrences(of: " ", with: ""), icon: nil, label: label, size: 11)
+            lifetime.image = symbol(opensAbove ? "chevron.up" : "chevron.down", size: 8)
+            lifetime.imagePosition = .imageTrailing
+        } else {
+            lifetime.caption(text, icon: "timer", label: label, size: 12)
+        }
         undo.isEnabled = ink.canUndo
         clear.isEnabled = ink.canClear
         clickSwitch.state = ink.showClicks ? .on : .off

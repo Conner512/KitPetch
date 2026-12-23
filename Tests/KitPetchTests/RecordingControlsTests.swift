@@ -120,6 +120,79 @@ final class RecordingControlsTests: XCTestCase {
         XCTAssertFalse(try button("清空笔迹", in: tools).isEnabled)
     }
 
+    @MainActor func testMarkerWidthsAreDirectlyClickableAndAffectOnlyNewStrokes() throws {
+        _ = NSApplication.shared
+        let progress = CaptureProgress(tool: .video, video: .mp4)
+        progress.phase = .running
+        let strip = CaptureStrip(state: progress, togglePause: {}, end: {}, discard: {})
+        let bounds = CGRect(x: 0, y: 0, width: 120, height: 120)
+        let ink = RecordingInkController(frame: bounds, output: RecordingInkOutput())
+        defer { ink.close() }
+        let controls = RecordingControls(strip: strip, ink: ink)
+        let tools = controls.tools
+        let panel = NSPanel(contentRect: tools.bounds, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = tools
+        defer { panel.close() }
+        controls.onChange = { [weak controls] in
+            controls?.refresh(menu: false, expanded: true, above: true, toolsOpen: true)
+        }
+        let original = tools.frame
+        let direct = try ["细", "中", "粗"].map { try button("荧光笔粗细 · \($0)", in: tools) }
+        XCTAssertTrue(direct.allSatisfy(\.isHidden))
+        click(try button("荧光笔", in: tools))
+        tools.layoutSubtreeIfNeeded()
+        XCTAssertEqual(tools.frame, original)
+        XCTAssertNil(controls.detail)
+        let buttons = tools.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+        for (i, item) in buttons.enumerated() {
+            XCTAssertTrue(tools.bounds.contains(item.frame))
+            XCTAssertTrue(buttons.dropFirst(i + 1).allSatisfy { !$0.frame.intersects(item.frame) })
+            XCTAssertTrue(tools.hitTest(item.frame.centerPointForRecording) === item)
+        }
+        var history = RecordingInkHistory(bounds: bounds)
+        let widths: [CGFloat] = [9.6, 16.8, 28.8]
+        for (index, item) in direct.enumerated() {
+            click(item)
+            XCTAssertTrue(ink.enabled)
+            XCTAssertEqual(ink.tool, .marker)
+            XCTAssertNil(controls.detail)
+            let y = 20 + index * 40
+            history.begin(ink.tool, at: CGPoint(x: 10, y: y), color: ink.color.cgColor,
+                          weight: ink.weight, lifetime: ink.lifetime, now: 0)
+            history.move(to: CGPoint(x: 100, y: y), now: 0.1)
+            history.finish(at: 0.2)
+        }
+        click(try button("颜色与粗细", in: tools))
+        XCTAssertEqual(controls.detail, .style)
+        click(try button("蓝色", in: controls.style))
+        click(try button("笔迹粗细 · 细", in: controls.style))
+        XCTAssertEqual(ink.weight, 2)
+        XCTAssertEqual(try XCTUnwrap(ink.color.usingColorSpace(.sRGB)).blueComponent, 1, accuracy: 0.001)
+        XCTAssertFalse(try button("新笔迹保留时间 · 5 秒", in: tools).isHidden)
+        click(try button("画笔", in: tools))
+        XCTAssertTrue(direct.allSatisfy(\.isHidden))
+        XCTAssertEqual(ink.weight, 3.5)
+        click(try button("荧光笔", in: tools))
+        XCTAssertEqual(ink.weight, 2)
+
+        // The three earlier strokes must retain distinct widths even after
+        // another palette change. Measure a cross-section in the rendered image.
+        let scene = history.drawing(at: 0.3)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8,
+            bytesPerRow: 480, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        scene.draw(in: context, source: nil)
+        context.flush()
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        for (i, expected) in widths.enumerated() {
+            let band = (i * 40)..<(i * 40 + 40)
+            let height = band.filter { pixels[(119 - $0) * 480 + 60 * 4 + 3] > 48 }.count
+            XCTAssertEqual(CGFloat(height), expected, accuracy: 1)
+        }
+    }
+
     @MainActor func testNonactivatingBarsDeliverClicksToButtonsAcrossDecorations() throws {
         _ = NSApplication.shared
         let progress = CaptureProgress(tool: .video, video: .mov)

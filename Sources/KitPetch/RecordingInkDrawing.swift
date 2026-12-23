@@ -23,8 +23,27 @@ struct RecordingInkMark: Sendable {
     var points: [Point]
     var label = ""
     var ended: TimeInterval?
-    var erasedBy: Int?
     var sequence = 0
+
+    // Each gesture saves one vector result per affected mark. Snapshots already
+    // queued for the movie keep their old paths, and later marks start uncut.
+    // Only immutable copies cross the queue boundary. Cache the bounds as well
+    // so a drag past long strokes needn't reconstruct or walk them on each move.
+    struct Cut: @unchecked Sendable {
+        let sequence: Int
+        let remaining: CGPath
+        let bounds: CGRect
+
+        init(sequence: Int, remaining: CGPath) {
+            self.sequence = sequence
+            self.remaining = remaining
+            bounds = remaining.boundingBoxOfPath
+        }
+    }
+    private(set) var original: Cut?
+    var cuts: [Cut] = []
+    var isErased: Bool { cuts.last?.remaining.isEmpty == true }
+    static let eraserRadius: CGFloat = 7
 
     var start: CGPoint { points[0].position }
     var end: CGPoint { points.last!.position }
@@ -79,16 +98,35 @@ struct RecordingInkMark: Sendable {
         return path
     }
 
-    func hit(_ point: CGPoint, in bounds: CGRect) -> Bool {
+    static func eraserSweep(from start: CGPoint, to end: CGPoint) -> CGPath {
+        if start == end {
+            return CGPath(ellipseIn: CGRect(origin: start, size: .zero)
+                .insetBy(dx: -eraserRadius, dy: -eraserRadius), transform: nil)
+        }
+        let line = CGMutablePath()
+        line.move(to: start)
+        line.addLine(to: end)
+        return line.copy(strokingWithWidth: eraserRadius * 2, lineCap: .round, lineJoin: .round, miterLimit: 2)
+    }
+
+    private func outline(in bounds: CGRect) -> CGPath {
         switch tool {
         case .step, .text:
-            return badge(in: bounds).rect.insetBy(dx: -3, dy: -3).contains(point)
-        case .mosaic: return box.contains(point)
+            return badge(in: bounds).outline(round: tool == .step)
+        case .mosaic:
+            return CGPath(rect: box.intersection(bounds), transform: nil)
         default:
-            let shape = path
-            guard shape.boundingBoxOfPath.insetBy(dx: -width - 7, dy: -width - 7).contains(point) else { return false }
-            return shape.copy(strokingWithWidth: width + 14, lineCap: .round, lineJoin: .round, miterLimit: 2).contains(point)
+            return path.copy(strokingWithWidth: width, lineCap: .round, lineJoin: .round, miterLimit: 2)
         }
+    }
+
+    mutating func erase(_ sweep: CGPath, in bounds: CGRect, gesture: Int) {
+        if original == nil { original = Cut(sequence: sequence, remaining: outline(in: bounds)) }
+        guard let visible = cuts.last ?? original, visible.bounds.intersects(sweep.boundingBoxOfPath),
+              !visible.remaining.intersection(sweep).isEmpty else { return }
+        let remaining = visible.remaining.subtracting(sweep)
+        if cuts.last?.sequence == gesture { cuts.removeLast() }
+        cuts.append(Cut(sequence: gesture, remaining: remaining))
     }
 
     private func badge(in bounds: CGRect) -> InkBadge {
@@ -109,6 +147,18 @@ struct RecordingInkMark: Sendable {
         context.setLineJoin(.round)
         context.setStrokeColor(color)
         context.setFillColor(color)
+        if let remaining = cuts.last?.remaining {
+            guard !remaining.isEmpty else { return }
+            // Cut only the annotation. Clearing pixels on the shared context
+            // would punch black holes in the video instead of showing the desktop.
+            context.addPath(remaining)
+            switch tool {
+            case .text, .step, .mosaic: context.clip()
+            default:
+                context.fillPath()
+                return
+            }
+        }
         switch tool {
         case .text, .step: badge(in: bounds).draw(in: context, fill: color, round: tool == .step)
         case .mosaic:
@@ -219,9 +269,13 @@ private struct InkBadge {
                       y: max(0, min(bounds.height - h, anchor.y - h / 2)), width: w, height: h)
     }
 
-    func draw(in context: CGContext, fill: CGColor, round: Bool) {
+    func outline(round: Bool) -> CGPath {
         let corner = round ? rect.height / 2 : 7
-        let path = CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        return CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+    }
+
+    func draw(in context: CGContext, fill: CGColor, round: Bool) {
+        let path = outline(round: round)
         context.setFillColor(fill)
         context.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: CGColor(gray: 0, alpha: 0.3))
         context.addPath(path)

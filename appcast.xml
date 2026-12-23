@@ -5,21 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 8 · 录屏实时批注与智能控件</title>
-      <sparkle:version>64</sparkle:version>
+      <title>KitPetch 0.7.5 Beta 9 · 荧光笔粗细与局部擦除</title>
+      <sparkle:version>65</sparkle:version>
       <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 8（构建 64）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 9（构建 65）
 
-• 录制视频和 GIF 时可直接批注，用画笔、箭头、文字、步骤编号和马赛克标记画面，还可开启激光笔、聚光灯、放大镜、点击高亮和快捷键显示。
-• 录屏控件默认优先固定在选区外。全屏或空间不足时，点顶部计时胶囊展开。鼠标离开控件 5 秒后自动收起，画笔仍可使用。
-• 详细菜单紧邻批注工具栏，随空间一起向上或向下展开。在「设置 › 截图与录制 › 屏幕录制」可改为固定显示或菜单栏显示。
+• 选中荧光笔后，可在工具栏直接切换细、中、粗三档。画笔和荧光笔在本次录制中分别记住粗细。
+• 橡皮擦只擦除圆形光标经过的部分，两侧笔迹保留。一次拖动可以擦过多条笔迹，点一次撤销即可恢复。
+• 擦除马赛克会露出对应位置的实时画面。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.8/KitPetch-0.7.5-beta.8.dmg" type="application/octet-stream" length="7582329" sparkle:edSignature="QfvEQQBV4rwtI1MuRnTlogwgF5iOWxZkZhHL+wjoXseKdo4wOKd8LlN+c8z66nrkiABbHr7700qBuQNyhuTRBQ=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.9/KitPetch-0.7.5-beta.9.dmg" type="application/octet-stream" length="7583830" sparkle:edSignature="x4xS6uwbvDwujUPVrBK5++8GtDYCfaYzY5VVq4TRnHYa4QWhrCdHVpUAxSOcbmpchEE9t6MYtwsQrhtlBKaxDw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: KI9Q6oq+3bIwHSCXrpDJbDkx5OoOiiMDx5FoFwk/KH/NYEYf7RXXyqdfcmlyGhcaGVgdyBYsEFyc5f0aM7/lDA==
-length: 1784
+edSignature: YOHKckO6NQiRVGBIEK8trptcmRVPhA4JITCUs0d9VI0k9lw50dtQCLTDxX0Jjx8p3DNVDe9B9uplycp0OF2EAg==
+length: 1577
 -->
