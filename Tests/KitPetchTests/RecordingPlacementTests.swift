@@ -4,10 +4,10 @@ import AppKit
 
 final class RecordingPlacementTests: XCTestCase {
     private let screen = CGRect(x: -1440, y: -240, width: 1440, height: 900)
-    private let fixed = CGSize(width: 390, height: 58)
-    private let menu = CGSize(width: 454, height: 58)
+    private let fixed = RecordingControls.mainSize(menu: false)
+    private let menu = RecordingControls.mainSize(menu: true)
     private let tools = CGSize(width: 442, height: 48)
-    private let more = CGSize(width: 384, height: 172)
+    private let more = RecordingControls.detailsSize
     private let style = CGSize(width: 236, height: 96)
 
     private func geometry(_ capture: CGRect) -> RecordingLayout {
@@ -84,7 +84,7 @@ final class RecordingPlacementTests: XCTestCase {
         let target = CGRect(x: -1200, y: 140, width: 940, height: 420)
         let g = geometry(target)
         func up(_ y: CGFloat) -> Bool {
-            g.stack(at: CGRect(x: -820, y: y, width: 390, height: 58), tools: tools, detail: more,
+            g.stack(at: CGRect(x: -820, y: y, width: fixed.width, height: fixed.height), tools: tools, detail: more,
                     reserve: more, annotating: true, previous: nil).above
         }
         XCTAssertTrue(up(-55))   // enough below for pens, but not for More
@@ -96,7 +96,7 @@ final class RecordingPlacementTests: XCTestCase {
         let small = CGRect(x: 0, y: 0, width: 860, height: 500)
         let g = RecordingLayout(display: ShelfGeometry(screen: small), visible: small, selection: small)
         func stack(_ y: CGFloat, previous: Bool) -> RecordingLayout.Stack {
-            g.stack(at: CGRect(x: 220, y: g.safe.midY - 29 + y, width: 390, height: 58),
+            g.stack(at: CGRect(x: 220, y: g.safe.midY - 29 + y, width: fixed.width, height: fixed.height),
                     tools: tools, detail: more, reserve: more, annotating: true, previous: previous)
         }
         XCTAssertFalse(stack(-3, previous: false).above)

@@ -176,7 +176,7 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
             else { penWeight = newValue }
         }
     }
-    var lifetime: TimeInterval = 5
+    var lifetime: TimeInterval = 0 // New annotations stay until explicitly cleared.
     var showClicks = false {
         didSet {
             if !showClicks { history.cues.removeAll { $0.shortcut == nil } }
@@ -336,7 +336,7 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
         let field = NSTextField(frame: CGRect(x: max(0, min(frame.width - width, point.x - 5)),
                                                y: max(0, min(frame.height - height, point.y - height / 2)),
                                                width: width, height: height))
-        field.placeholderString = "输入文字，回车确认"
+        field.placeholderString = RecordingStrings.text("placeholder")
         field.font = .systemFont(ofSize: 15)
         field.focusRingType = .none
         field.usesSingleLineMode = true

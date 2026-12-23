@@ -41,6 +41,31 @@ final class RecordingInkDrawingTests: XCTestCase {
         }
     }
 
+    @MainActor func testPermanentDefaultAndDurationChangesApplyOnlyToNewStrokes() {
+        _ = NSApplication.shared
+        let ink = RecordingInkController(frame: bounds, output: RecordingInkOutput())
+        defer { ink.close() }
+        var history = RecordingInkHistory(bounds: bounds)
+        func add(_ tool: RecordingInkTool, at time: TimeInterval) {
+            history.begin(tool, at: center, color: red, weight: ink.weight, lifetime: ink.lifetime, now: time)
+            history.finish(at: time)
+        }
+
+        XCTAssertEqual(ink.lifetime, 0)
+        add(.pen, at: 0)
+        add(.laser, at: 1)
+        XCTAssertEqual(history.drawing(at: 20).marks.map(\.tool), [.pen])
+
+        ink.lifetime = 3
+        add(.marker, at: 21)
+        add(.mosaic, at: 22)
+        ink.lifetime = 0
+        XCTAssertEqual(history.drawing(at: 23).marks.map(\.tool), [.pen, .marker, .mosaic])
+        XCTAssertEqual(history.drawing(at: 24).marks.map(\.tool), [.pen, .mosaic])
+        history.undo()
+        XCTAssertEqual(history.drawing(at: 3600).marks.map(\.tool), [.pen])
+    }
+
     func testExpiryStartsAfterStrokeAndOldSnapshotIsStable() throws {
         var state = RecordingInkHistory(bounds: bounds)
         state.begin(.pen, at: center, color: red, weight: 6, lifetime: 3, now: 0)

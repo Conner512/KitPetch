@@ -3,6 +3,8 @@ import XCTest
 @testable import KitPetch
 
 final class RecordingHUDTests: XCTestCase {
+    private func label(_ key: String) -> String { RecordingStrings.text(key) }
+
     @MainActor private func press(_ title: String, in row: NSView) throws {
         let button = try XCTUnwrap(([row] + row.subviews).compactMap { $0 as? NSButton }
             .first { $0.accessibilityLabel() == title }, title)
@@ -32,9 +34,9 @@ final class RecordingHUDTests: XCTestCase {
         XCTAssertEqual(windows.filter(\.isVisible), [capsule])
         progress.phase = .running
         hud.changePhase(.running)
-        try press("展开录制控制", in: bars.capsule)
-        try press("切换批注", in: bars.main)
-        try press("更多批注工具", in: bars.tools)
+        try press(label("expand"), in: bars.capsule)
+        try press(label("annotate"), in: bars.main)
+        try press(label("more"), in: bars.tools)
         XCTAssertTrue(hud.ink.enabled)
         XCTAssertTrue(details.isVisible)
         XCTAssertLessThan(main.frame.maxY, capsule.frame.minY)
@@ -42,18 +44,18 @@ final class RecordingHUDTests: XCTestCase {
         XCTAssertLessThan(details.frame.maxY, tools.frame.minY)
         XCTAssertLessThan(tools.frame.maxY, main.frame.minY)
         let original = tools.frame
-        try press("颜色与粗细", in: bars.tools)
+        try press(label("style"), in: bars.tools)
         XCTAssertFalse(details.isVisible)
         XCTAssertTrue(color.isVisible)
         XCTAssertEqual(tools.frame, original)
         XCTAssertLessThan(color.frame.maxY, tools.frame.minY)
         let paletteFrame = color.frame
-        for (tool, thickness, weight) in [("荧光笔", "粗", CGFloat(6)), ("画笔", "细", CGFloat(2))] {
-            try press(tool, in: bars.tools)
+        for (tool, thickness, weight) in [("marker", "thick", CGFloat(6)), ("pen", "thin", CGFloat(2))] {
+            try press(label(tool), in: bars.tools)
             XCTAssertNil(bars.detail)
             XCTAssertTrue(color.ignoresMouseEvents)
-            try press("颜色与粗细", in: bars.tools)
-            try press("笔迹粗细 · \(thickness)", in: bars.style)
+            try press(label("style"), in: bars.tools)
+            try press(RecordingStrings.text("width", label(thickness)), in: bars.style)
             XCTAssertEqual(hud.ink.weight, weight)
             XCTAssertEqual(bars.detail, .style)
             XCTAssertTrue(color.isVisible)
@@ -76,7 +78,7 @@ final class RecordingHUDTests: XCTestCase {
         hud.checkMouse(at: 31, mouse: outside)
         XCTAssertTrue(main.ignoresMouseEvents)
         XCTAssertTrue(hud.ink.enabled)
-        try press("展开录制控制", in: bars.capsule)
+        try press(label("expand"), in: bars.capsule)
         XCTAssertFalse(tools.ignoresMouseEvents)
         XCTAssertTrue(color.ignoresMouseEvents)
         progress.phase = .paused
@@ -84,7 +86,7 @@ final class RecordingHUDTests: XCTestCase {
         XCTAssertTrue(tools.ignoresMouseEvents)
         progress.phase = .running
         hud.changePhase(.running)
-        try press("切回鼠标", in: bars.tools)
+        try press(label("pointer"), in: bars.tools)
         XCTAssertFalse(hud.ink.enabled)
         hud.setHidden(true)
         XCTAssertFalse(windows.contains(where: \.isVisible))

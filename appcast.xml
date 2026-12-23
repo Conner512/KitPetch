@@ -5,20 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 11 · 合并荧光笔颜色与粗细设置</title>
-      <sparkle:version>67</sparkle:version>
+      <title>KitPetch 0.7.5 Beta 12 · 批注默认常驻与图标化录屏控件</title>
+      <sparkle:version>68</sparkle:version>
       <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 11（构建 67）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 12（构建 68）
 
-• 录屏时点颜色圆点，即可在同一面板内选择荧光笔颜色和粗细。选中荧光笔后可以直接绘制，工具栏不再单独显示粗细按钮。
-• 画笔和荧光笔分别记住本次录制中选择的粗细。切换工具时，颜色和时长按钮保持原位。
+• 每次开始录制，普通批注默认常驻（∞）。点计时器可切换到 3s、5s 或 10s，设置只对新笔迹生效。
+• 录制栏和批注面板改用图标。点颜色圆点，在同一个面板内选颜色和线宽，三条示例线从左到右由细到粗。
+• 录屏控件的悬停提示和辅助功能名称支持简体中文和英文。菜单栏模式仍在鼠标离开控件 5 秒后收回。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.11/KitPetch-0.7.5-beta.11.dmg" type="application/octet-stream" length="7583547" sparkle:edSignature="ZINfTxn0q3qBP7ZLHCbi9HkdtZ0orfeScjjZqHgcHZ0j8lkuo7m6ndYXjt2zoQytN0htpaHCRaD4Srq87zMdAA=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.12/KitPetch-0.7.5-beta.12.dmg" type="application/octet-stream" length="7586831" sparkle:edSignature="wll2pcuaF8pzUOFDyyr18UmOMGUFdTY5ql5HbU8iEEmHkBOVKQcifK9W/n49EhwtEbtDO0zORjpVzbPBMZbGBA=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: mMx0bTCcNylpOZgn1dxPfOcx1gwDBrf575pjEgiBoTIkV65jdGPmIh/8XCUYg9NGEmS9x8QMwrhERfJgJCB6Bg==
-length: 1543
+edSignature: OyTW1NsB12XFVvn0bG17eUx2zbtXMggOMAiEh8G3RXHOneDjnGcvriWrh5rOzqRAqRvW7TxgQvhobrXBFOMVBA==
+length: 1678
 -->

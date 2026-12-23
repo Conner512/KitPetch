@@ -13,11 +13,12 @@ let sparkle: Target = FileManager.default.fileExists(atPath: sdkURL.path)
 
 let package = Package(
     name: "KitPetch",
+    defaultLocalization: "en",
     platforms: [.macOS(.v14)],
     products: [.executable(name: "KitPetch", targets: ["KitPetch"])],
     targets: [
         sparkle,
-        .executableTarget(name: "KitPetch", dependencies: ["Sparkle"], linkerSettings: [
+        .executableTarget(name: "KitPetch", dependencies: ["Sparkle"], resources: [.process("Resources")], linkerSettings: [
             .linkedLibrary("sqlite3"),
             .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
         ]),

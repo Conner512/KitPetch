@@ -8,11 +8,12 @@ import QuartzCore
 final class RecordingControls: NSObject {
     enum Detail { case more, style }
 
-    static func mainSize(menu: Bool) -> CGSize { CGSize(width: menu ? 454 : 390, height: 58) }
+    nonisolated static func mainSize(menu: Bool) -> CGSize { CGSize(width: menu ? 312 : 258, height: 58) }
+    nonisolated static let detailsSize = CGSize(width: 236, height: 146)
 
     let main: NSView = RecordingRow(frame: CGRect(origin: .zero, size: mainSize(menu: false)))
     let tools = NSView(frame: CGRect(x: 0, y: 0, width: 442, height: 48))
-    let details = NSView(frame: CGRect(x: 0, y: 0, width: 384, height: 172))
+    let details = NSView(frame: CGRect(origin: .zero, size: detailsSize))
     let style = NSView(frame: CGRect(x: 0, y: 0, width: 236, height: 96))
     private let badge = RecordingButton(frame: CGRect(x: 0, y: 0, width: 82, height: 27))
     var capsule: NSView { badge }
@@ -33,7 +34,7 @@ final class RecordingControls: NSObject {
     private let grip = NSImageView()
     private let dot = NSImageView()
     private let timer = NSTextField(labelWithString: "")
-    private let status = NSTextField(labelWithString: "")
+    private let status = NSImageView()
     private let annotate = RecordingButton()
     private let pause = RecordingButton()
     private let stop = RecordingButton()
@@ -51,7 +52,7 @@ final class RecordingControls: NSObject {
     private let colorChevron = NSImageView()
     private let lifetime = RecordingButton()
     private let durationChevron = NSImageView()
-    private let hint = NSTextField(labelWithString: "")
+    private let hint = NSImageView()
     private let undo = RecordingButton()
     private let clear = RecordingButton()
     private let clickSwitch = RecordingSwitch()
@@ -64,23 +65,23 @@ final class RecordingControls: NSObject {
     private static let basic: [RecordingInkTool] = [.pen, .marker, .arrow, .rectangle]
     private static let extra: [RecordingInkTool] = [.laser, .spotlight, .magnifier, .mosaic, .step, .ellipse, .text, .eraser]
     private static let palette: [(String, NSColor)] = [
-        ("红色", NSColor(srgbRed: 237/255, green: 65/255, blue: 57/255, alpha: 1)),
-        ("橙色", NSColor(srgbRed: 1, green: 173/255, blue: 37/255, alpha: 1)),
-        ("绿色", NSColor(srgbRed: 73/255, green: 207/255, blue: 136/255, alpha: 1)),
-        ("蓝色", NSColor(srgbRed: 48/255, green: 139/255, blue: 1, alpha: 1)),
-        ("紫色", NSColor(srgbRed: 177/255, green: 132/255, blue: 1, alpha: 1)),
-        ("白色", .white)
+        ("red", NSColor(srgbRed: 237/255, green: 65/255, blue: 57/255, alpha: 1)),
+        ("orange", NSColor(srgbRed: 1, green: 173/255, blue: 37/255, alpha: 1)),
+        ("green", NSColor(srgbRed: 73/255, green: 207/255, blue: 136/255, alpha: 1)),
+        ("blue", NSColor(srgbRed: 48/255, green: 139/255, blue: 1, alpha: 1)),
+        ("purple", NSColor(srgbRed: 177/255, green: 132/255, blue: 1, alpha: 1)),
+        ("white", .white)
     ]
-    private static let sizes: [(String, CGFloat)] = [("细", 2), ("中", 3.5), ("粗", 6)]
-    private static let durations: [Int] = [3, 5, 10, 0]
+    private static let sizes: [(String, CGFloat)] = [("thin", 2), ("medium", 3.5), ("thick", 6)]
+    private static let durations = [0, 3, 5, 10]
 
     init(strip: CaptureStrip, ink: RecordingInkController) {
         self.strip = strip
         self.ink = ink
         super.init()
-        for (view, name) in [(main, "录制控制"), (tools, "批注工具"), (details, "更多批注工具"), (style, "颜色与粗细")] {
+        for (view, key) in [(main, "controls"), (tools, "tools"), (details, "more"), (style, "style")] {
             view.wantsLayer = true
-            view.setAccessibilityLabel(name)
+            view.setAccessibilityLabel(RecordingStrings.text(key))
             CaptureBarStyle.configure(view, compact: view !== main, recording: true)
         }
         buildMain()
@@ -113,16 +114,18 @@ final class RecordingControls: NSObject {
         let left: CGFloat = menu ? 38 : 30
         dot.frame = CGRect(x: left, y: 22, width: 14, height: 14)
         timer.frame = CGRect(x: left + 16, y: 18, width: 62, height: 22)
-        let first: CGFloat = menu ? 130 : 117
-        for (i, button) in [annotate, pause, stop].enumerated() {
-            button.frame = CGRect(x: first + CGFloat(i * 89), y: 12, width: 78, height: 34)
+        let first = left + 88
+        for (i, button) in [annotate, pause, stop, fold].enumerated() {
+            button.frame = CGRect(x: first + CGFloat(i * 46), y: 12, width: 34, height: 34)
         }
+        status.frame = pause.frame
         annotate.picked = annotating
         miniPencil.isHidden = !ink.enabled || lastPhase != .running
         miniDot.frame.origin.x = miniPencil.isHidden ? 12 : 6
         miniTimer.frame.origin.x = miniPencil.isHidden ? 26 : 19
-        capsule.setAccessibilityLabel(expanded ? "收起录制控制" : "展开录制控制")
-        capsule.toolTip = expanded ? "收起录制控制" : "展开录制控制"
+        let label = RecordingStrings.text(expanded ? "collapse" : "expand")
+        capsule.setAccessibilityLabel(label)
+        capsule.toolTip = label
         refreshTools()
     }
 
@@ -130,20 +133,18 @@ final class RecordingControls: NSObject {
         grip.image = symbol("line.3.horizontal")
         grip.contentTintColor = .white.withAlphaComponent(0.75)
         grip.frame = CGRect(x: 9, y: 20, width: 16, height: 18)
-        grip.toolTip = "拖动录制栏"
+        grip.toolTip = RecordingStrings.text("drag")
         timer.font = .monospacedDigitSystemFont(ofSize: 17, weight: .semibold)
         timer.alignment = .center
         timer.textColor = .white
-        timer.toolTip = "\(strip.state.format.title) 无声录制，最长 " + CaptureProgress.clock(strip.state.format.durationLimit)
-        status.font = .systemFont(ofSize: 13, weight: .medium)
-        status.textColor = .white
-        status.frame = CGRect(x: 133, y: 19, width: 150, height: 20)
+        timer.toolTip = RecordingStrings.text("limit", strip.state.format.title, CaptureProgress.clock(strip.state.format.durationLimit))
+        status.contentTintColor = .white
         for view in [grip, dot, timer, status] as [NSView] { main.addSubview(view) }
         for button in [annotate, pause, stop] {
             button.base = .white.withAlphaComponent(0.15)
             main.addSubview(button)
         }
-        annotate.configure("批注", icon: "pencil.line", label: "切换批注") { [weak self] in
+        annotate.configure(icon: "pencil.line", label: RecordingStrings.text("annotate")) { [weak self] in
             guard let self, strip.state.phase == .running else { return }
             onToggleInk?()
         }
@@ -160,8 +161,7 @@ final class RecordingControls: NSObject {
             default: break
             }
         }
-        fold.configure("", icon: "chevron.up", label: "收起录制栏") { [weak self] in self?.onFold?() }
-        fold.frame = CGRect(x: 405, y: 12, width: 34, height: 34)
+        fold.configure(icon: "chevron.up", label: RecordingStrings.text("fold")) { [weak self] in self?.onFold?() }
         main.addSubview(fold)
     }
 
@@ -188,7 +188,7 @@ final class RecordingControls: NSObject {
         let value = CaptureProgress.clock(seconds)
         timer.stringValue = value
         miniTimer.stringValue = value
-        capsule.setAccessibilityValue((phase == .paused ? "已暂停 " : "") + value)
+        capsule.setAccessibilityValue(phase == .paused ? RecordingStrings.text("paused", value) : value)
         guard lastPhase != phase else { return }
         lastPhase = phase
         let paused = phase == .paused
@@ -198,28 +198,29 @@ final class RecordingControls: NSObject {
             view.contentTintColor = paused ? .systemOrange : live ? .systemRed : .white
         }
         status.isHidden = live
-        status.stringValue = phase == .saving ? "正在生成预览…" : "准备录制…"
+        status.image = symbol(phase == .saving ? "square.and.arrow.down" : "hourglass", size: 17)
+        status.toolTip = RecordingStrings.text(phase == .saving ? "saving" : "preparing")
+        status.setAccessibilityLabel(status.toolTip)
         annotate.isHidden = !live
         annotate.isEnabled = !paused
         pause.isHidden = !live
-        pause.caption(paused ? "继续" : "暂停", icon: paused ? "play.fill" : "pause.fill",
-                      label: paused ? "继续录制" : "暂停录制")
+        pause.caption(icon: paused ? "play.fill" : "pause.fill",
+                      label: RecordingStrings.text(paused ? "resume" : "pause"))
         stop.isHidden = phase == .saving
-        stop.caption(live ? "结束" : "取消", icon: live ? "stop.fill" : nil,
-                     label: live ? "结束录制" : "取消启动录制", tint: .black)
+        stop.caption(icon: live ? "stop.fill" : "xmark", label: RecordingStrings.text(live ? "stop" : "cancel"), tint: .black)
         miniPencil.isHidden = !ink.enabled || phase != .running
         if phase != .running { dismissDetail() }
     }
 
     private func buildTools() {
-        pointer.configure("", icon: "cursorarrow", label: "切回鼠标") { [weak self] in
+        pointer.configure(icon: "cursorarrow", label: RecordingStrings.text("pointer")) { [weak self] in
             guard let self else { return }
             detail = nil
             ink.enabled = false
             onChange?()
         }
-        let basic = Self.basic.map { toolButton($0, labeled: false) }
-        more.configure("", icon: "ellipsis", label: "更多批注工具") { [weak self] in self?.toggle(.more) }
+        let basic = Self.basic.map { toolButton($0) }
+        more.configure(icon: "ellipsis", label: RecordingStrings.text("more")) { [weak self] in self?.toggle(.more) }
         for (index, button) in ([pointer] + basic + [more]).enumerated() {
             button.frame = CGRect(x: 7 + index * 34, y: 8, width: 32, height: 32)
             tools.addSubview(button)
@@ -232,7 +233,7 @@ final class RecordingControls: NSObject {
         effectDot.layer?.backgroundColor = NSColor(srgbRed: 0.44, green: 0.94, blue: 0.72, alpha: 1).cgColor
         more.addSubview(effectDot)
         separator(in: tools, frame: CGRect(x: 213, y: 8, width: 1, height: 32))
-        color.configure("", icon: nil, label: "颜色与粗细") { [weak self] in self?.toggle(.style) }
+        color.configure(icon: nil, label: RecordingStrings.text("style")) { [weak self] in self?.toggle(.style) }
         color.frame = CGRect(x: 222, y: 7, width: 46, height: 34)
         decorateDot(colorDot, x: 5, y: 7, tone: ink.color)
         colorChevron.contentTintColor = .white
@@ -246,17 +247,15 @@ final class RecordingControls: NSObject {
         durationChevron.frame = CGRect(x: 64, y: 9, width: 11, height: 16)
         lifetime.addSubview(durationChevron)
         tools.addSubview(lifetime)
-        hint.frame = CGRect(x: 274, y: 15, width: 80, height: 18)
-        hint.alignment = .center
-        hint.textColor = .white.withAlphaComponent(0.85)
-        hint.font = .systemFont(ofSize: 12)
+        hint.frame = lifetime.frame
+        hint.contentTintColor = .white.withAlphaComponent(0.85)
         tools.addSubview(hint)
         separator(in: tools, frame: CGRect(x: 361, y: 8, width: 1, height: 32))
-        undo.configure("", icon: "arrow.uturn.backward", label: "撤销上一笔") { [weak self] in
+        undo.configure(icon: "arrow.uturn.backward", label: RecordingStrings.text("undo")) { [weak self] in
             self?.ink.undo()
             self?.onChange?()
         }
-        clear.configure("", icon: "trash", label: "清空笔迹") { [weak self] in
+        clear.configure(icon: "trash", label: RecordingStrings.text("clear")) { [weak self] in
             self?.ink.clear()
             self?.onChange?()
         }
@@ -268,26 +267,27 @@ final class RecordingControls: NSObject {
 
     private func buildDetails() {
         for (index, tool) in Self.extra.enumerated() {
-            let button = toolButton(tool, labeled: true)
-            button.frame = CGRect(x: 10 + (index % 4) * 92, y: 111 - (index / 4) * 55, width: 88, height: 52)
+            let button = toolButton(tool)
+            button.frame = CGRect(x: 14 + (index % 4) * 56, y: 100 - (index / 4) * 43, width: 40, height: 34)
             details.addSubview(button)
         }
-        separator(in: details, frame: CGRect(x: 10, y: 49, width: 364, height: 1))
+        separator(in: details, frame: CGRect(x: 10, y: 49, width: 216, height: 1))
         let clickLabel = RecordingButton()
-        clickLabel.configure("点击高亮", icon: "cursorarrow.click", label: "点击高亮", size: 12) { [weak self] in
+        clickLabel.configure(icon: "cursorarrow.click", label: RecordingStrings.text("clicks")) { [weak self] in
             self?.toggleEffect(clicks: true)
         }
-        keyLabel.configure("按键显示", icon: "keyboard", label: "按键显示", size: 12) { [weak self] in
+        keyLabel.configure(icon: "keyboard", label: RecordingStrings.text("keys")) { [weak self] in
             self?.toggleEffect(clicks: false)
         }
         for (i, pair) in [(clickLabel, clickSwitch), (keyLabel, keySwitch)].enumerated() {
             let (label, control) = pair
-            let x = 12 + 184 * i
-            label.frame = CGRect(x: x, y: 9, width: 109, height: 34)
+            let x = 18 + 118 * i
+            label.frame = CGRect(x: x, y: 8, width: 34, height: 34)
             control.controlSize = .small
             control.sizeToFit()
-            control.frame.origin = CGPoint(x: CGFloat(x + 112), y: (26 - control.frame.height / 2).rounded())
-            control.setAccessibilityLabel(label.title)
+            control.frame.origin = CGPoint(x: CGFloat(x + 42), y: (25 - control.frame.height / 2).rounded())
+            control.setAccessibilityLabel(label.accessibilityLabel())
+            control.toolTip = label.toolTip
             control.target = self
             control.action = #selector(switchEffect(_:))
             details.addSubview(label)
@@ -298,7 +298,7 @@ final class RecordingControls: NSObject {
     private func buildStyle() {
         for (i, item) in Self.palette.enumerated() {
             let button = RecordingButton(frame: CGRect(x: 11 + 36 * i, y: 52, width: 34, height: 34))
-            button.configure("", icon: nil, label: item.0) { [weak self] in
+            button.configure(icon: nil, label: RecordingStrings.text(item.0)) { [weak self] in
                 self?.ink.color = item.1
                 self?.onChange?()
             }
@@ -311,10 +311,12 @@ final class RecordingControls: NSObject {
         }
         for (i, item) in Self.sizes.enumerated() {
             let button = RecordingButton(frame: CGRect(x: 14 + i * 72, y: 10, width: 64, height: 34))
-            button.configure(item.0, icon: nil, label: "笔迹粗细 · \(item.0)", size: 12) { [weak self] in
+            let label = RecordingStrings.text("width", RecordingStrings.text(item.0))
+            button.configure(icon: nil, label: label) { [weak self] in
                 self?.ink.weight = item.1
                 self?.onChange?()
             }
+            button.image = strokeSample(width: item.1)
             weights.append(button)
             style.addSubview(button)
         }
@@ -326,10 +328,9 @@ final class RecordingControls: NSObject {
         onChange?()
     }
 
-    private func toolButton(_ tool: RecordingInkTool, labeled: Bool) -> RecordingButton {
+    private func toolButton(_ tool: RecordingInkTool) -> RecordingButton {
         let button = RecordingButton()
-        let item = tool.control
-        button.configure(labeled ? item.title : "", icon: item.symbol, label: item.title, size: 12, vertical: labeled) { [weak self] in
+        button.configure(icon: tool.symbolName, label: RecordingStrings.text(tool.rawValue)) { [weak self] in
             guard let self else { return }
             detail = nil
             ink.tool = tool
@@ -346,8 +347,8 @@ final class RecordingControls: NSObject {
         for (kind, button) in toolButtons { button.picked = ink.enabled && tool == kind }
         pointer.picked = !ink.enabled
         more.picked = detail == .more || extra
-        more.image = symbol(extra ? tool.control.symbol : "ellipsis")
-        more.toolTip = extra ? "\(tool.control.title) · 更多批注工具" : "更多批注工具"
+        more.image = symbol(extra ? tool.symbolName : "ellipsis")
+        more.toolTip = extra ? RecordingStrings.text("activeMore", RecordingStrings.text(tool.rawValue)) : RecordingStrings.text("more")
         more.setAccessibilityExpanded(detail == .more)
         moreChevron.isHidden = !extra
         moreChevron.image = symbol(opensAbove ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill", size: 5)
@@ -364,20 +365,25 @@ final class RecordingControls: NSObject {
             button.setAccessibilityValue(selected)
         }
         for (i, button) in weights.enumerated() { button.picked = ink.weight == Self.sizes[i].1 }
-        let transient: String?
+        let transient: (symbol: String, key: String)?
         switch tool {
-        case .eraser: transient = "局部擦除"
-        case .mosaic: transient = "框选常驻"
-        case .magnifier: transient = "按住 2×"
-        case .laser, .spotlight: transient = "按住拖动"
+        case .eraser: transient = ("eraser.line.dashed", "eraseHint")
+        case .mosaic: transient = ("infinity", "mosaicHint")
+        case .magnifier: transient = ("hand.draw", "magnifierHint")
+        case .laser, .spotlight: transient = ("hand.draw", "dragHint")
         default: transient = nil
         }
-        hint.stringValue = transient ?? ""
         hint.isHidden = transient == nil
+        if let transient {
+            hint.image = symbol(transient.symbol)
+            hint.toolTip = RecordingStrings.text(transient.key)
+            hint.setAccessibilityLabel(hint.toolTip)
+        }
         lifetime.isHidden = transient != nil
-        let text = Self.durationText(Int(ink.lifetime))
+        let seconds = Int(ink.lifetime)
         durationChevron.image = colorChevron.image
-        lifetime.caption(text, icon: "timer", label: "新笔迹保留时间 · \(text)", size: 12)
+        lifetime.caption(Self.durationText(seconds), icon: "timer", label: Self.durationLabel(seconds),
+                         size: seconds == 0 ? 17 : 12)
         undo.isEnabled = ink.canUndo
         clear.isEnabled = ink.canClear
         clickSwitch.state = ink.showClicks ? .on : .off
@@ -388,7 +394,7 @@ final class RecordingControls: NSObject {
         let available = RecordingInkController.canShowKeys
         keyLabel.isEnabled = available
         keySwitch.isEnabled = available
-        let help = available ? "仅显示 ⌘ / ⌃ 组合键，隐藏普通输入" : "授予辅助功能或输入监控权限后，可显示 ⌘ / ⌃ 组合键"
+        let help = RecordingStrings.text(available ? "keysHelp" : "keysPermission")
         keySwitch.toolTip = help
         keyLabel.toolTip = help
     }
@@ -406,7 +412,27 @@ final class RecordingControls: NSObject {
         toggleEffect(clicks: sender === clickSwitch)
     }
 
-    private static func durationText(_ seconds: Int) -> String { seconds == 0 ? "常驻" : "\(seconds) 秒" }
+    private static func durationText(_ seconds: Int) -> String { seconds == 0 ? "∞" : "\(seconds)s" }
+
+    private static func durationLabel(_ seconds: Int) -> String {
+        let name = seconds == 0 ? RecordingStrings.text("permanent") : RecordingStrings.text("seconds", seconds)
+        return RecordingStrings.text("duration", name)
+    }
+
+    func lifetimeMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for seconds in Self.durations {
+            let item = menu.addItem(withTitle: Self.durationText(seconds), action: #selector(setLifetime(_:)), keyEquivalent: "")
+            let label = Self.durationLabel(seconds)
+            item.setAccessibilityLabel(label)
+            item.toolTip = label
+            item.tag = seconds
+            item.target = self
+            item.state = Int(ink.lifetime) == seconds ? .on : .off
+        }
+        return menu
+    }
 
     private func showLifetimeMenu() {
         guard lifetime.window != nil else { return }
@@ -414,14 +440,7 @@ final class RecordingControls: NSObject {
             dismissDetail()
             onChange?()
         }
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for seconds in Self.durations {
-            let item = menu.addItem(withTitle: Self.durationText(seconds), action: #selector(setLifetime(_:)), keyEquivalent: "")
-            item.tag = seconds
-            item.target = self
-            item.state = Int(ink.lifetime) == seconds ? .on : .off
-        }
+        let menu = lifetimeMenu()
         onTracking?(true)
         trackingMenu = menu
         defer { trackingMenu = nil; onTracking?(false) }
@@ -438,20 +457,20 @@ final class RecordingControls: NSObject {
 }
 
 private extension RecordingInkTool {
-    var control: (title: String, symbol: String) {
+    var symbolName: String {
         switch self {
-        case .pen: return ("画笔", "pencil")
-        case .marker: return ("荧光笔", "highlighter")
-        case .arrow: return ("箭头", "arrow.up.right")
-        case .rectangle: return ("矩形", "rectangle")
-        case .laser: return ("激光笔", "wand.and.stars")
-        case .spotlight: return ("聚光灯", "eye")
-        case .magnifier: return ("放大镜", "plus.magnifyingglass")
-        case .mosaic: return ("马赛克", "square.grid.3x3")
-        case .step: return ("步骤编号", "list.number")
-        case .ellipse: return ("椭圆", "circle")
-        case .text: return ("文字", "textformat")
-        case .eraser: return ("橡皮擦", "eraser")
+        case .pen: return "pencil"
+        case .marker: return "highlighter"
+        case .arrow: return "arrow.up.right"
+        case .rectangle: return "rectangle"
+        case .laser: return "wand.and.stars"
+        case .spotlight: return "eye"
+        case .magnifier: return "plus.magnifyingglass"
+        case .mosaic: return "square.grid.3x3"
+        case .step: return "list.number"
+        case .ellipse: return "circle"
+        case .text: return "textformat"
+        case .eraser: return "eraser"
         }
     }
 }
@@ -460,6 +479,18 @@ private extension RecordingInkTool {
 private func symbol(_ name: String, size: CGFloat = 15) -> NSImage? {
     NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: size, weight: .medium))
+}
+
+@MainActor
+private func strokeSample(width: CGFloat) -> NSImage {
+    let image = NSImage(size: CGSize(width: 32, height: 12), flipped: false) { rect in
+        let bar = CGRect(x: 1, y: rect.midY - width / 2, width: rect.width - 2, height: width)
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: bar, xRadius: width / 2, yRadius: width / 2).fill()
+        return true
+    }
+    image.isTemplate = true
+    return image
 }
 
 @MainActor
@@ -543,25 +574,21 @@ private final class RecordingButton: NSButton {
         }
     }
 
-    func configure(_ title: String, icon: String?, label: String, size: CGFloat = 13,
-                   vertical: Bool = false, action: @escaping () -> Void) {
+    func configure(icon: String?, label: String, action: @escaping () -> Void) {
         handler = action
-        caption(title, icon: icon, label: label, size: size, vertical: vertical)
+        caption(icon: icon, label: label)
     }
 
-    func caption(_ text: String, icon: String?, label: String, size: CGFloat = 13,
-                 vertical: Bool = false, tint: NSColor = .white) {
+    func caption(_ text: String = "", icon: String?, label: String, size: CGFloat = 15, tint: NSColor = .white) {
         setAccessibilityLabel(label)
         toolTip = label
         contentTintColor = tint
-        image = icon.flatMap { symbol($0, size: vertical || text.isEmpty ? 15 : size) }
-        imagePosition = text.isEmpty ? .imageOnly : icon == nil ? .noImage : vertical ? .imageAbove : .imageLeading
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: size, weight: size < 13 ? .regular : .medium),
-            .foregroundColor: tint,
-            .baselineOffset: vertical ? -3 : 0
-        ]
-        attributedTitle = NSAttributedString(string: text, attributes: attrs)
+        image = icon.flatMap { symbol($0, size: text.isEmpty ? size : 13) }
+        imagePosition = text.isEmpty ? .imageOnly : .imageLeading
+        attributedTitle = NSAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .medium),
+            .foregroundColor: tint
+        ])
     }
 
     override func updateTrackingAreas() {

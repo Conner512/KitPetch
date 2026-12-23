@@ -1,0 +1,60 @@
+/* Recording controls */
+"controls" = "Recording controls";
+"tools" = "Annotation tools";
+"more" = "More annotation tools";
+"style" = "Color and stroke width";
+"collapse" = "Collapse recording controls";
+"expand" = "Expand recording controls";
+"drag" = "Drag recording toolbar";
+"limit" = "Silent %@ recording up to %@";
+"annotate" = "Toggle annotations";
+"fold" = "Collapse recording toolbar";
+"paused" = "Paused %@";
+"preparing" = "Preparing to record…";
+"saving" = "Creating preview…";
+"pause" = "Pause recording";
+"resume" = "Resume recording";
+"stop" = "Stop recording";
+"cancel" = "Cancel recording startup";
+
+/* Annotation tools and effects */
+"pointer" = "Switch to pointer";
+"pen" = "Pen";
+"marker" = "Highlighter";
+"arrow" = "Arrow";
+"rectangle" = "Rectangle";
+"laser" = "Laser pointer";
+"spotlight" = "Spotlight";
+"magnifier" = "Magnifier";
+"mosaic" = "Pixelate";
+"step" = "Step number";
+"ellipse" = "Ellipse";
+"text" = "Text";
+"eraser" = "Eraser";
+"undo" = "Undo last stroke";
+"clear" = "Clear annotations";
+"clicks" = "Highlight clicks";
+"keys" = "Show keyboard shortcuts";
+"activeMore" = "%@ · More annotation tools";
+"eraseHint" = "Erase part of a stroke";
+"mosaicHint" = "Drag to pixelate an area until cleared";
+"magnifierHint" = "Hold for 2× magnification";
+"dragHint" = "Press and drag";
+"keysHelp" = "Only shortcuts with ⌘ or ⌃ appear. Regular typing stays hidden.";
+"keysPermission" = "Allow Accessibility or Input Monitoring to show shortcuts with ⌘ or ⌃.";
+"placeholder" = "Type text and press Return";
+
+/* Stroke appearance and duration */
+"red" = "Red";
+"orange" = "Orange";
+"green" = "Green";
+"blue" = "Blue";
+"purple" = "Purple";
+"white" = "White";
+"thin" = "Thin";
+"medium" = "Medium";
+"thick" = "Thick";
+"width" = "Stroke width · %@";
+"duration" = "Duration of new annotations · %@";
+"permanent" = "Keep until cleared";
+"seconds" = "%ld seconds";

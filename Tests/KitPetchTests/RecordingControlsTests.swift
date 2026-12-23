@@ -3,6 +3,8 @@ import XCTest
 @testable import KitPetch
 
 final class RecordingControlsTests: XCTestCase {
+    private func label(_ key: String) -> String { RecordingStrings.text(key) }
+
     @MainActor private func button(_ name: String, in view: NSView) throws -> NSButton {
         try XCTUnwrap(view.subviews.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == name }, name)
     }
@@ -32,27 +34,27 @@ final class RecordingControlsTests: XCTestCase {
         let capsule = try XCTUnwrap(controls.capsule as? NSButton)
         controls.refresh(menu: true, expanded: false, above: false)
         XCTAssertEqual(main.frame.size, RecordingControls.mainSize(menu: true))
-        XCTAssertEqual(capsule.accessibilityLabel(), "展开录制控制")
+        XCTAssertEqual(capsule.accessibilityLabel(), label("expand"))
         click(capsule)
         controls.refresh(menu: true, expanded: true, above: false)
-        click(try button("取消启动录制", in: main))
+        click(try button(label("cancel"), in: main))
         progress.phase = .running
         progress.elapsed = 211
         for view in [main, capsule] {
             XCTAssertTrue(view.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "03:31" })
         }
-        click(try button("切换批注", in: main))
-        click(try button("暂停录制", in: main))
+        click(try button(label("annotate"), in: main))
+        click(try button(label("pause"), in: main))
         XCTAssertEqual(progress.phase, .paused)
-        XCTAssertFalse(try button("切换批注", in: main).isEnabled)
-        click(try button("收起录制栏", in: main))
+        XCTAssertFalse(try button(label("annotate"), in: main).isEnabled)
+        click(try button(label("fold"), in: main))
         click(capsule)
-        click(try button("继续录制", in: main))
+        click(try button(label("resume"), in: main))
         XCTAssertEqual(progress.phase, .running)
         controls.refresh(menu: false, expanded: true, above: true)
         XCTAssertEqual(main.frame.size, RecordingControls.mainSize(menu: false))
-        XCTAssertTrue(try button("收起录制栏", in: main).isHidden)
-        click(try button("结束录制", in: main))
+        XCTAssertTrue(try button(label("fold"), in: main).isHidden)
+        click(try button(label("stop"), in: main))
         progress.phase = .saving
         XCTAssertTrue(main.subviews.compactMap { $0 as? NSButton }.allSatisfy(\.isHidden))
         XCTAssertEqual(actions, ["capsule", "cancel", "ink", "fold", "capsule", "end"])
@@ -71,40 +73,41 @@ final class RecordingControlsTests: XCTestCase {
         }
         let tools = controls.tools
         let frame = tools.frame
-        let more = try button("更多批注工具", in: tools)
-        let style = try button("颜色与粗细", in: tools)
-        click(try button("画笔", in: tools))
+        let more = try button(label("more"), in: tools)
+        let style = try button(label("style"), in: tools)
+        click(try button(label("pen"), in: tools))
         XCTAssertTrue(ink.enabled)
         click(more)
         XCTAssertEqual(controls.detail, .more)
         click(style)
         XCTAssertEqual(controls.detail, .style)
-        click(try button("蓝色", in: controls.style))
-        click(try button("笔迹粗细 · 粗", in: controls.style))
+        click(try button(label("blue"), in: controls.style))
+        click(try button(RecordingStrings.text("width", label("thick")), in: controls.style))
         XCTAssertEqual(ink.weight, 6)
         XCTAssertEqual(try XCTUnwrap(ink.color.usingColorSpace(.sRGB)).blueComponent, 1, accuracy: 0.001)
-        XCTAssertEqual(ink.lifetime, 5)
-        XCTAssertNotNil(try button("新笔迹保留时间 · 5 秒", in: tools).image)
+        XCTAssertEqual(ink.lifetime, 0)
+        XCTAssertNotNil(try button(RecordingStrings.text("duration", label("permanent")), in: tools).image)
         click(more)
         XCTAssertEqual(controls.detail, .more)
-        let keys = try button("按键显示", in: controls.details)
+        let keys = try button(label("keys"), in: controls.details)
         XCTAssertEqual(keys.isEnabled, RecordingInkController.canShowKeys)
         XCTAssertFalse(ink.showKeys)
-        let highlight = try button("点击高亮", in: controls.details)
+        let highlight = try button(label("clicks"), in: controls.details)
         click(highlight)
         XCTAssertTrue(ink.showClicks)
         click(highlight)
         XCTAssertFalse(ink.showClicks)
-        click(try button("切回鼠标", in: tools))
+        click(try button(label("pointer"), in: tools))
         XCTAssertFalse(ink.enabled)
         XCTAssertNil(controls.detail)
-        let groups: [(NSView, [(String, RecordingInkTool)])] = [
-            (tools, [("画笔", .pen), ("荧光笔", .marker), ("箭头", .arrow), ("矩形", .rectangle)]),
-            (controls.details, [("激光笔", .laser), ("聚光灯", .spotlight), ("放大镜", .magnifier), ("马赛克", .mosaic),
-                                ("步骤编号", .step), ("椭圆", .ellipse), ("文字", .text), ("橡皮擦", .eraser)])
+        let groups: [(NSView, [RecordingInkTool])] = [
+            (tools, [.pen, .marker, .arrow, .rectangle]),
+            (controls.details, [.laser, .spotlight, .magnifier, .mosaic,
+                                .step, .ellipse, .text, .eraser])
         ]
         for (view, choices) in groups {
-            for (title, expected) in choices {
+            for expected in choices {
+                let title = label(expected.rawValue)
                 if view === controls.details { click(more) }
                 let choice = try button(title, in: view)
                 XCTAssertNotNil(choice.image, title)
@@ -116,8 +119,8 @@ final class RecordingControlsTests: XCTestCase {
             }
         }
         XCTAssertFalse(style.isEnabled)
-        XCTAssertFalse(try button("撤销上一笔", in: tools).isEnabled)
-        XCTAssertFalse(try button("清空笔迹", in: tools).isEnabled)
+        XCTAssertFalse(try button(label("undo"), in: tools).isEnabled)
+        XCTAssertFalse(try button(label("clear"), in: tools).isEnabled)
     }
 
     @MainActor func testMarkerPaletteWidthsAreIndependentAndAffectOnlyNewStrokes() throws {
@@ -133,14 +136,14 @@ final class RecordingControlsTests: XCTestCase {
         controls.onChange = { [weak controls] in
             controls?.refresh(menu: false, expanded: true, above: true, toolsOpen: true)
         }
-        click(try button("荧光笔", in: tools))
+        click(try button(label("marker"), in: tools))
         XCTAssertNil(controls.detail)
-        click(try button("颜色与粗细", in: tools))
+        click(try button(label("style"), in: tools))
         XCTAssertEqual(controls.detail, .style)
         var history = RecordingInkHistory(bounds: bounds)
         let widths: [CGFloat] = [9.6, 16.8, 28.8]
-        for (index, name) in ["细", "中", "粗"].enumerated() {
-            click(try button("笔迹粗细 · \(name)", in: controls.style))
+        for (index, name) in [label("thin"), label("medium"), label("thick")].enumerated() {
+            click(try button(RecordingStrings.text("width", name), in: controls.style))
             XCTAssertTrue(ink.enabled)
             XCTAssertEqual(ink.tool, .marker)
             XCTAssertEqual(controls.detail, .style)
@@ -150,19 +153,19 @@ final class RecordingControlsTests: XCTestCase {
             history.move(to: CGPoint(x: 100, y: y), now: 0.1)
             history.finish(at: 0.2)
         }
-        click(try button("蓝色", in: controls.style))
+        click(try button(label("blue"), in: controls.style))
         XCTAssertEqual(ink.weight, 6)
-        click(try button("笔迹粗细 · 细", in: controls.style))
+        click(try button(RecordingStrings.text("width", label("thin")), in: controls.style))
         XCTAssertEqual(ink.weight, 2)
         XCTAssertEqual(try XCTUnwrap(ink.color.usingColorSpace(.sRGB)).blueComponent, 1, accuracy: 0.001)
-        XCTAssertFalse(try button("新笔迹保留时间 · 5 秒", in: tools).isHidden)
-        click(try button("画笔", in: tools))
+        XCTAssertFalse(try button(RecordingStrings.text("duration", label("permanent")), in: tools).isHidden)
+        click(try button(label("pen"), in: tools))
         XCTAssertEqual(ink.weight, 3.5)
-        click(try button("颜色与粗细", in: tools))
-        click(try button("笔迹粗细 · 粗", in: controls.style))
-        click(try button("荧光笔", in: tools))
+        click(try button(label("style"), in: tools))
+        click(try button(RecordingStrings.text("width", label("thick")), in: controls.style))
+        click(try button(label("marker"), in: tools))
         XCTAssertEqual(ink.weight, 2)
-        click(try button("画笔", in: tools))
+        click(try button(label("pen"), in: tools))
         XCTAssertEqual(ink.weight, 6)
 
         // The three earlier strokes must retain distinct widths even after
@@ -202,29 +205,29 @@ final class RecordingControlsTests: XCTestCase {
         controls.onChange = { [weak controls] in
             controls?.refresh(menu: true, expanded: true, above: false, toolsOpen: true)
         }
-        let colors = ["红色", "橙色", "绿色", "蓝色", "紫色", "白色"]
-        let widths = ["细", "中", "粗"].map { "笔迹粗细 · \($0)" }
-        let initialColor = try button("颜色与粗细", in: tools).frame
-        let initialDuration = try button("新笔迹保留时间 · 5 秒", in: tools).frame
-        for (seconds, title) in [(10, "10 秒"), (0, "常驻")] {
+        let colors = ["red", "orange", "green", "blue", "purple", "white"].map(label)
+        let widths = [label("thin"), label("medium"), label("thick")].map { RecordingStrings.text("width", $0) }
+        let initialColor = try button(label("style"), in: tools).frame
+        let initialDuration = try button(RecordingStrings.text("duration", label("permanent")), in: tools).frame
+        for (seconds, title) in [(10, RecordingStrings.text("seconds", 10)), (0, label("permanent"))] {
             ink.lifetime = TimeInterval(seconds)
-            for name in ["荧光笔", "画笔"] {
+            for name in [label("marker"), label("pen")] {
                 click(try button(name, in: tools))
                 XCTAssertNil(controls.detail)
-                let color = try button("颜色与粗细", in: tools)
+                let color = try button(label("style"), in: tools)
                 XCTAssertEqual(color.frame, initialColor)
                 click(color)
                 host.layoutSubtreeIfNeeded()
                 XCTAssertEqual(controls.detail, .style)
-                XCTAssertEqual(style.accessibilityLabel(), "颜色与粗细")
+                XCTAssertEqual(style.accessibilityLabel(), label("style"))
                 XCTAssertEqual(style.frame.size, CGSize(width: 236, height: 96))
                 let labels = style.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
                     .compactMap { $0.accessibilityLabel() }
                 XCTAssertEqual(labels.sorted(), (colors + widths).sorted())
                 let toolbar = tools.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
-                XCTAssertFalse(toolbar.contains { ($0.accessibilityLabel() ?? "").contains("粗细 ·") })
+                XCTAssertFalse(toolbar.contains { widths.contains($0.accessibilityLabel() ?? "") })
                 XCTAssertEqual(tools.frame.size, CGSize(width: 442, height: 48))
-                let duration = try button("新笔迹保留时间 · \(title)", in: tools)
+                let duration = try button(RecordingStrings.text("duration", title), in: tools)
                 XCTAssertEqual(duration.frame, initialDuration)
                 XCTAssertFalse(duration.isHidden)
                 XCTAssertTrue(duration.isEnabled)
@@ -233,6 +236,64 @@ final class RecordingControlsTests: XCTestCase {
                 checkHitTargets(tools)
                 checkHitTargets(style)
             }
+        }
+    }
+
+    @MainActor func testRecordingControlsUseIconsAndDurationChoicesStayLanguageIndependent() throws {
+        _ = NSApplication.shared
+        let progress = CaptureProgress(tool: .video, video: .mp4)
+        let strip = CaptureStrip(state: progress, togglePause: {}, end: {}, discard: {})
+        let ink = RecordingInkController(frame: CGRect(x: 0, y: 0, width: 480, height: 270), output: RecordingInkOutput())
+        defer { ink.close() }
+        let controls = RecordingControls(strip: strip, ink: ink)
+        controls.onChange = { [weak controls] in
+            controls?.refresh(menu: true, expanded: true, above: false, toolsOpen: true)
+        }
+
+        for phase in [CapturePhase.starting, .running, .paused, .saving, .running] {
+            progress.phase = phase
+            controls.onChange?()
+            for row in [controls.main, controls.tools, controls.style, controls.details] {
+                for button in row.subviews.compactMap({ $0 as? NSButton }) where !button.isHidden {
+                    XCTAssertFalse((button.accessibilityLabel() ?? "").isEmpty)
+                    XCTAssertFalse((button.toolTip ?? "").isEmpty)
+                    XCTAssertTrue(button.title.isEmpty || button.title == "∞")
+                    XCTAssertTrue(button.image != nil || !button.subviews.isEmpty)
+                }
+                for field in row.subviews.compactMap({ $0 as? NSTextField }) where !field.isHidden {
+                    XCTAssertEqual(field.stringValue, "00:00")
+                }
+            }
+        }
+        for toggle in controls.details.subviews.compactMap({ $0 as? NSSwitch }) {
+            XCTAssertFalse((toggle.accessibilityLabel() ?? "").isEmpty)
+        }
+        let duration = try button(RecordingStrings.text("duration", label("permanent")), in: controls.tools)
+        XCTAssertEqual(duration.title, "∞")
+        let menu = controls.lifetimeMenu()
+        XCTAssertEqual(menu.items.map(\.title), ["∞", "3s", "5s", "10s"])
+        XCTAssertEqual(menu.items.map(\.state), [.on, .off, .off, .off])
+        for index in [1, 2, 3, 0] {
+            let item = menu.items[index]
+            menu.performActionForItem(at: index)
+            XCTAssertEqual(ink.lifetime, TimeInterval(item.tag))
+            XCTAssertEqual(duration.title, item.title)
+            XCTAssertEqual(duration.accessibilityLabel(), item.accessibilityLabel())
+            XCTAssertEqual(controls.lifetimeMenu().items.filter { $0.state == .on }.map(\.tag), [item.tag])
+        }
+    }
+
+    func testLocalizedRecordingHintsAndAccessibleNames() {
+        XCTAssertEqual(RecordingStrings.text("marker", language: "zh-Hans"), "荧光笔")
+        XCTAssertEqual(RecordingStrings.text("marker", language: "en-US"), "Highlighter")
+        XCTAssertEqual(RecordingStrings.text("seconds", language: "zh-CN", 10), "10 秒")
+        XCTAssertEqual(RecordingStrings.text("seconds", language: "en", 10), "10 seconds")
+        for tool in RecordingInkTool.allCases {
+            let zh = RecordingStrings.text(tool.rawValue, language: "zh-Hans")
+            let en = RecordingStrings.text(tool.rawValue, language: "en")
+            XCTAssertNotEqual(zh, en)
+            XCTAssertNotEqual(zh, tool.rawValue)
+            XCTAssertNotEqual(en, tool.rawValue)
         }
     }
 

@@ -1,0 +1,60 @@
+/* Recording controls */
+"controls" = "录制控制";
+"tools" = "批注工具";
+"more" = "更多批注工具";
+"style" = "颜色与粗细";
+"collapse" = "收起录制控制";
+"expand" = "展开录制控制";
+"drag" = "拖动录制栏";
+"limit" = "%@ 无声录制，最长 %@";
+"annotate" = "切换批注";
+"fold" = "收起录制栏";
+"paused" = "已暂停 %@";
+"preparing" = "准备录制…";
+"saving" = "正在生成预览…";
+"pause" = "暂停录制";
+"resume" = "继续录制";
+"stop" = "结束录制";
+"cancel" = "取消启动录制";
+
+/* Annotation tools and effects */
+"pointer" = "切回鼠标";
+"pen" = "画笔";
+"marker" = "荧光笔";
+"arrow" = "箭头";
+"rectangle" = "矩形";
+"laser" = "激光笔";
+"spotlight" = "聚光灯";
+"magnifier" = "放大镜";
+"mosaic" = "马赛克";
+"step" = "步骤编号";
+"ellipse" = "椭圆";
+"text" = "文字";
+"eraser" = "橡皮擦";
+"undo" = "撤销上一笔";
+"clear" = "清空笔迹";
+"clicks" = "点击高亮";
+"keys" = "按键显示";
+"activeMore" = "%@ · 更多批注工具";
+"eraseHint" = "局部擦除";
+"mosaicHint" = "框选常驻";
+"magnifierHint" = "按住 2×";
+"dragHint" = "按住拖动";
+"keysHelp" = "仅显示 ⌘ / ⌃ 组合键，隐藏普通输入";
+"keysPermission" = "授予辅助功能或输入监控权限后，可显示 ⌘ / ⌃ 组合键";
+"placeholder" = "输入文字，回车确认";
+
+/* Stroke appearance and duration */
+"red" = "红色";
+"orange" = "橙色";
+"green" = "绿色";
+"blue" = "蓝色";
+"purple" = "紫色";
+"white" = "白色";
+"thin" = "细";
+"medium" = "中";
+"thick" = "粗";
+"width" = "笔迹粗细 · %@";
+"duration" = "新笔迹保留时间 · %@";
+"permanent" = "常驻";
+"seconds" = "%ld 秒";
