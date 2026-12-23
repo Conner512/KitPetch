@@ -60,10 +60,12 @@ final class RecordingPlacementTests: XCTestCase {
                 let main = CGRect(origin: CGPoint(x: x, y: y), size: fixed)
                 let a = g.stack(at: main, tools: tools, detail: more, reserve: more, annotating: true, previous: nil)
                 let b = g.stack(at: main, tools: tools, detail: style, reserve: more, annotating: true, previous: a.above)
-                XCTAssertEqual(a.main, b.main)
-                XCTAssertEqual(a.tools, b.tools)
-                XCTAssertEqual(a.above, b.above)
-                for stack in [a, b] {
+                let c = g.stack(at: main, tools: tools, detail: CGSize(width: 236, height: 52),
+                                reserve: more, annotating: true, previous: b.above)
+                for stack in [a, b, c] {
+                    XCTAssertEqual(a.main, stack.main)
+                    XCTAssertEqual(a.tools, stack.tools)
+                    XCTAssertEqual(a.above, stack.above)
                     for rect in [stack.main, stack.tools, stack.detail] { XCTAssertTrue(g.safe.contains(rect)) }
                     XCTAssertEqual(stack.tools.midX, stack.detail.midX)
                     if stack.above {

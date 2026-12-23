@@ -5,21 +5,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 9 · 荧光笔粗细与局部擦除</title>
-      <sparkle:version>65</sparkle:version>
+      <title>KitPetch 0.7.5 Beta 10 · 录屏荧光笔菜单优化</title>
+      <sparkle:version>66</sparkle:version>
       <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 9（构建 65）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 10（构建 66）
 
-• 选中荧光笔后，可在工具栏直接切换细、中、粗三档。画笔和荧光笔在本次录制中分别记住粗细。
-• 橡皮擦只擦除圆形光标经过的部分，两侧笔迹保留。一次拖动可以擦过多条笔迹，点一次撤销即可恢复。
-• 擦除马赛克会露出对应位置的实时画面。
+• 录屏时选中荧光笔，在工具栏直接选「细、中、粗」。点颜色圆点仅展开一排六种颜色。
+• 调整颜色、粗细和时长按钮的间距。普通画笔保留原有的颜色与粗细面板。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.9/KitPetch-0.7.5-beta.9.dmg" type="application/octet-stream" length="7583830" sparkle:edSignature="x4xS6uwbvDwujUPVrBK5++8GtDYCfaYzY5VVq4TRnHYa4QWhrCdHVpUAxSOcbmpchEE9t6MYtwsQrhtlBKaxDw=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.10/KitPetch-0.7.5-beta.10.dmg" type="application/octet-stream" length="7585203" sparkle:edSignature="1XgHVdyPu11f+VX9+J6CW117BTxoaphs3lqxJplTaIM/HJM9VmnOPCkfM/Pd4+QEe7ShhvKsv1YEVp+9rEv1Bg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: YOHKckO6NQiRVGBIEK8trptcmRVPhA4JITCUs0d9VI0k9lw50dtQCLTDxX0Jjx8p3DNVDe9B9uplycp0OF2EAg==
-length: 1577
+edSignature: NjzP+9WcYaz9z3nUJcn2tS8zurt6kaOaFOdXMFLfZay3HdbEvAtVyzWDyyDA4W+e8SNC9kW3299c79gzZIsZAQ==
+length: 1468
 -->

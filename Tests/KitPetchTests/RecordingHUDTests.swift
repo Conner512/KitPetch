@@ -47,6 +47,16 @@ final class RecordingHUDTests: XCTestCase {
         XCTAssertTrue(color.isVisible)
         XCTAssertEqual(tools.frame, original)
         XCTAssertLessThan(color.frame.maxY, tools.frame.minY)
+        for (tool, label, height) in [("荧光笔", "荧光笔颜色", CGFloat(52)), ("画笔", "颜色与粗细", CGFloat(96))] {
+            try press(tool, in: bars.tools)
+            XCTAssertFalse(color.isVisible)
+            try press(label, in: bars.tools)
+            XCTAssertTrue(color.isVisible)
+            XCTAssertEqual(color.frame.height, height)
+            XCTAssertEqual(bars.style.bounds.size, color.frame.size)
+            XCTAssertEqual(tools.frame.minY - color.frame.maxY, 8, accuracy: 1)
+            XCTAssertEqual(tools.frame, original)
+        }
         let outside = CGPoint(x: area.minX, y: screen.visibleFrame.minY)
         hud.checkMouse(at: 0, mouse: CGPoint(x: color.frame.midX, y: color.frame.midY))
         hud.checkMouse(at: 20, mouse: CGPoint(x: tools.frame.midX, y: tools.frame.midY))

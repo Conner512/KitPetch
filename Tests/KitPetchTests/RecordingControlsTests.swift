@@ -145,12 +145,7 @@ final class RecordingControlsTests: XCTestCase {
         tools.layoutSubtreeIfNeeded()
         XCTAssertEqual(tools.frame, original)
         XCTAssertNil(controls.detail)
-        let buttons = tools.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
-        for (i, item) in buttons.enumerated() {
-            XCTAssertTrue(tools.bounds.contains(item.frame))
-            XCTAssertTrue(buttons.dropFirst(i + 1).allSatisfy { !$0.frame.intersects(item.frame) })
-            XCTAssertTrue(tools.hitTest(item.frame.centerPointForRecording) === item)
-        }
+        checkHitTargets(tools)
         var history = RecordingInkHistory(bounds: bounds)
         let widths: [CGFloat] = [9.6, 16.8, 28.8]
         for (index, item) in direct.enumerated() {
@@ -164,10 +159,11 @@ final class RecordingControlsTests: XCTestCase {
             history.move(to: CGPoint(x: 100, y: y), now: 0.1)
             history.finish(at: 0.2)
         }
-        click(try button("颜色与粗细", in: tools))
+        click(try button("荧光笔颜色", in: tools))
         XCTAssertEqual(controls.detail, .style)
         click(try button("蓝色", in: controls.style))
-        click(try button("笔迹粗细 · 细", in: controls.style))
+        XCTAssertEqual(ink.weight, 6)
+        click(direct[0])
         XCTAssertEqual(ink.weight, 2)
         XCTAssertEqual(try XCTUnwrap(ink.color.usingColorSpace(.sRGB)).blueComponent, 1, accuracy: 0.001)
         XCTAssertFalse(try button("新笔迹保留时间 · 5 秒", in: tools).isHidden)
@@ -193,6 +189,82 @@ final class RecordingControlsTests: XCTestCase {
         }
     }
 
+    @MainActor func testMarkerPaletteOnlyShowsColorsAndRestoresPenControls() throws {
+        _ = NSApplication.shared
+        let progress = CaptureProgress(tool: .video, video: .mov)
+        progress.phase = .running
+        let strip = CaptureStrip(state: progress, togglePause: {}, end: {}, discard: {})
+        let ink = RecordingInkController(frame: CGRect(x: 0, y: 0, width: 640, height: 480), output: RecordingInkOutput())
+        defer { ink.close() }
+        let controls = RecordingControls(strip: strip, ink: ink)
+        let tools = controls.tools, style = controls.style
+        let host = NSView(frame: CGRect(x: 0, y: 0, width: 442, height: 172))
+        let panel = NSPanel(contentRect: host.bounds, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = host
+        defer { panel.close() }
+        host.addSubview(tools)
+        host.addSubview(style)
+        style.setFrameOrigin(CGPoint(x: 0, y: 60))
+        controls.onChange = { [weak controls] in
+            controls?.refresh(menu: true, expanded: true, above: false, toolsOpen: true)
+        }
+        let direct = try ["细", "中", "粗"].map { try button("荧光笔粗细 · \($0)", in: tools) }
+        let swatches = try ["红色", "橙色", "绿色", "蓝色", "紫色", "白色"].map { try button($0, in: style) }
+        for (seconds, title) in [(10, "10 秒"), (0, "常驻")] {
+            ink.lifetime = TimeInterval(seconds)
+            click(try button("荧光笔", in: tools))
+            let color = try button("荧光笔颜色", in: tools)
+            click(color)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(controls.detail, .style)
+            XCTAssertEqual(style.accessibilityLabel(), "荧光笔颜色")
+            XCTAssertEqual(style.frame.height, 52)
+            XCTAssertEqual(style.subviews.filter { $0 is NSButton && !$0.isHidden }.count, 6)
+            for swatch in swatches {
+                XCTAssertFalse(swatch.isHidden)
+                XCTAssertEqual(swatch.frame.midY, style.bounds.midY, accuracy: 1)
+            }
+            XCTAssertTrue(direct.allSatisfy { !$0.isHidden })
+            let duration = try button("新笔迹保留时间 · \(title)", in: tools)
+            XCTAssertFalse(duration.isHidden)
+            XCTAssertTrue(duration.isEnabled)
+            XCTAssertNotNil(duration.action)
+            XCTAssertGreaterThan(direct[0].frame.minX, color.frame.maxX)
+            XCTAssertGreaterThan(duration.frame.minX, direct[2].frame.maxX)
+            XCTAssertEqual(tools.frame.size, CGSize(width: 442, height: 48))
+            checkHitTargets(tools)
+            checkHitTargets(style)
+
+            click(try button("画笔", in: tools))
+            XCTAssertNil(controls.detail)
+            click(try button("颜色与粗细", in: tools))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(style.accessibilityLabel(), "颜色与粗细")
+            XCTAssertEqual(style.frame.height, 96)
+            XCTAssertTrue(direct.allSatisfy(\.isHidden))
+            for width in ["细", "中", "粗"] {
+                XCTAssertFalse(try button("笔迹粗细 · \(width)", in: style).isHidden)
+            }
+            XCTAssertFalse(try button("新笔迹保留时间 · \(title)", in: tools).isHidden)
+            XCTAssertEqual(ink.lifetime, TimeInterval(seconds))
+            XCTAssertEqual(tools.frame.size, CGSize(width: 442, height: 48))
+            checkHitTargets(tools)
+            checkHitTargets(style)
+        }
+    }
+
+    @MainActor private func checkHitTargets(_ row: NSView) {
+        let items = row.subviews.filter { ($0 is NSButton || $0 is NSSwitch) && !$0.isHidden }
+        for (index, button) in items.enumerated() {
+            XCTAssertTrue(row.bounds.contains(button.frame))
+            XCTAssertTrue(items.dropFirst(index + 1).allSatisfy { !$0.frame.intersects(button.frame) })
+            let center = row.convert(button.frame.centerPointForRecording, to: row.superview)
+            XCTAssertTrue(row.hitTest(center) === button, "\(button.toolTip ?? "") intercepted")
+        }
+    }
+
     @MainActor func testNonactivatingBarsDeliverClicksToButtonsAcrossDecorations() throws {
         _ = NSApplication.shared
         let progress = CaptureProgress(tool: .video, video: .mov)
@@ -210,13 +282,7 @@ final class RecordingControlsTests: XCTestCase {
                 panel.contentView = row
                 defer { panel.contentView = nil; panel.close() }
                 row.layoutSubtreeIfNeeded()
-                let items = row.subviews.filter { ($0 is NSButton || $0 is NSSwitch) && !$0.isHidden }
-                for (index, button) in items.enumerated() {
-                    XCTAssertTrue(row.bounds.contains(button.frame))
-                    XCTAssertTrue(items.dropFirst(index + 1).allSatisfy { !$0.frame.intersects(button.frame) })
-                    let center = CGPoint(x: button.frame.midX, y: button.frame.midY)
-                    XCTAssertTrue(row.hitTest(center) === button, "\(button.toolTip ?? "") intercepted")
-                }
+                checkHitTargets(row)
                 if row === controls.capsule {
                     for height: CGFloat in [22, 27, 38] {
                         panel.setContentSize(CGSize(width: 82, height: height))
