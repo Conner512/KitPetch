@@ -6,7 +6,7 @@ final class RecordingPlacementTests: XCTestCase {
     private let screen = CGRect(x: -1440, y: -240, width: 1440, height: 900)
     private let fixed = RecordingControls.mainSize(menu: false)
     private let menu = RecordingControls.mainSize(menu: true)
-    private let tools = CGSize(width: 442, height: 48)
+    private let tools = RecordingControls.toolsSize
     private let more = RecordingControls.detailsSize
     private let style = CGSize(width: 236, height: 96)
 

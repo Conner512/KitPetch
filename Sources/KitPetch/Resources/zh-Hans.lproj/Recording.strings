@@ -36,7 +36,8 @@
 "clicks" = "点击高亮";
 "keys" = "按键显示";
 "activeMore" = "%@ · 更多批注工具";
-"eraseHint" = "局部擦除";
+"eraseHint" = "橡皮擦 · 拖动擦除经过的部分";
+"eraserSize" = "橡皮擦直径 · %ld 磅";
 "mosaicHint" = "框选常驻";
 "magnifierHint" = "按住 2×";
 "dragHint" = "按住拖动";

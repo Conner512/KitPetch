@@ -81,11 +81,18 @@ final class RecordingHUDTests: XCTestCase {
         try press(label("expand"), in: bars.capsule)
         XCTAssertFalse(tools.ignoresMouseEvents)
         XCTAssertTrue(color.ignoresMouseEvents)
+        try press(label("eraser"), in: bars.tools)
+        try press(RecordingStrings.text("eraserSize", 32), in: bars.tools)
+        XCTAssertEqual(hud.ink.eraserSize, .extraLarge)
+        XCTAssertEqual(tools.frame, original)
         progress.phase = .paused
         hud.changePhase(.paused)
         XCTAssertTrue(tools.ignoresMouseEvents)
         progress.phase = .running
         hud.changePhase(.running)
+        XCTAssertEqual(hud.ink.eraserSize, .extraLarge)
+        try press(RecordingStrings.text("eraserSize", 8), in: bars.tools)
+        XCTAssertEqual(hud.ink.eraserSize, .small)
         try press(label("pointer"), in: bars.tools)
         XCTAssertFalse(hud.ink.enabled)
         hud.setHidden(true)

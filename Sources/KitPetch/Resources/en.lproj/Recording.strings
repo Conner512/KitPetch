@@ -36,7 +36,8 @@
 "clicks" = "Highlight clicks";
 "keys" = "Show keyboard shortcuts";
 "activeMore" = "%@ · More annotation tools";
-"eraseHint" = "Erase part of a stroke";
+"eraseHint" = "Eraser · Drag to erase part of a stroke";
+"eraserSize" = "Eraser diameter · %ld pt";
 "mosaicHint" = "Drag to pixelate an area until cleared";
 "magnifierHint" = "Hold for 2× magnification";
 "dragHint" = "Press and drag";

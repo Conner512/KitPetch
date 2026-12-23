@@ -5,21 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 12 · 批注默认常驻与图标化录屏控件</title>
-      <sparkle:version>68</sparkle:version>
+      <title>KitPetch 0.7.5 Beta 13 · 录屏橡皮擦大小与工具栏布局</title>
+      <sparkle:version>69</sparkle:version>
       <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 12（构建 68）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 13（构建 69）
 
-• 每次开始录制，普通批注默认常驻（∞）。点计时器可切换到 3s、5s 或 10s，设置只对新笔迹生效。
-• 录制栏和批注面板改用图标。点颜色圆点，在同一个面板内选颜色和线宽，三条示例线从左到右由细到粗。
-• 录屏控件的悬停提示和辅助功能名称支持简体中文和英文。菜单栏模式仍在鼠标离开控件 5 秒后收回。
+• 橡皮擦移到批注主工具栏的荧光笔旁边。选中后，原来的颜色和时长区域会显示四个圆点，点一下就能调整擦除范围。
+• 橡皮擦直径可选 8、14、22、32 pt，默认 14 pt。圆形光标与实际擦除范围同步，切换画笔或荧光笔后再回来，仍保留本次录制选定的大小。
+• 「更多」面板重新居中排列。切换工具时，撤销和清空按钮位置保持不变。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.12/KitPetch-0.7.5-beta.12.dmg" type="application/octet-stream" length="7586831" sparkle:edSignature="wll2pcuaF8pzUOFDyyr18UmOMGUFdTY5ql5HbU8iEEmHkBOVKQcifK9W/n49EhwtEbtDO0zORjpVzbPBMZbGBA=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.13/KitPetch-0.7.5-beta.13.dmg" type="application/octet-stream" length="7589060" sparkle:edSignature="88wXQv4MrSw8OBbMKnPqZxiKRwBXN9YVm1iyFFKw08Anoj8oKp/7GEfVhdVCf37GjokL2FiKbr7YOmGxjOhPBw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: OyTW1NsB12XFVvn0bG17eUx2zbtXMggOMAiEh8G3RXHOneDjnGcvriWrh5rOzqRAqRvW7TxgQvhobrXBFOMVBA==
-length: 1678
+edSignature: f3C7TJ1YLqLFSWf8tvI/qkpCSldYBzKrIQcsd0//JTd77gH9VgCk60zP6I30+IlIWvozj8TuJpihhnTA5kOFCg==
+length: 1703
 -->

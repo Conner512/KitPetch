@@ -82,6 +82,55 @@ final class RecordingInkDrawingTests: XCTestCase {
         XCTAssertTrue(early.visible)
     }
 
+    @MainActor func testEraserCursorTracksSizeIndependentlyOfPenAndMarker() {
+        _ = NSApplication.shared
+        let ink = RecordingInkController(frame: bounds, output: RecordingInkOutput())
+        defer { ink.close() }
+        XCTAssertEqual(ink.eraserSize, .medium)
+        XCTAssertEqual(RecordingEraserSize.allCases.map(\.diameter), [8, 14, 22, 32])
+        ink.weight = 2
+        ink.tool = .marker
+        ink.weight = 6
+        ink.tool = .eraser
+        for size in RecordingEraserSize.allCases {
+            ink.eraserSize = size
+            let side = size.diameter + 4 // Two points of padding around the cursor ring.
+            XCTAssertEqual(ink.eraserCursor.image.size, CGSize(width: side, height: side))
+            XCTAssertEqual(ink.eraserCursor.hotSpot, CGPoint(x: side / 2, y: side / 2))
+        }
+        ink.tool = .pen
+        XCTAssertEqual(ink.weight, 2)
+        ink.tool = .marker
+        XCTAssertEqual(ink.weight, 6)
+        ink.tool = .eraser
+        XCTAssertEqual(ink.eraserSize, .extraLarge)
+    }
+
+    func testEraserDiameterMatchesCutForTapAndFastDrag() throws {
+        var state = RecordingInkHistory(bounds: bounds)
+        state.begin(.pen, at: CGPoint(x: 10, y: 60), color: red, weight: 6, lifetime: 0, now: 0)
+        state.move(to: CGPoint(x: 190, y: 60), now: 0.1)
+        state.finish(at: 0.2)
+        for size in RecordingEraserSize.allCases {
+            for drag in [false, true] {
+                // Neither endpoint of a fast drag hits the line.
+                let start = drag ? CGPoint(x: 100, y: 10) : center
+                state.begin(.eraser, at: start, color: red, weight: 2, lifetime: 0, now: 1, eraserSize: size)
+                if drag { state.move(to: CGPoint(x: 100, y: 110), now: 1.1) }
+                state.finish(at: 1.2)
+                let canvas = try bitmap()
+                state.drawing(at: 2).draw(in: canvas, source: nil)
+                let gap = try (60..<140).filter { try pixel(canvas, x: $0, y: 60)[3] < 128 }
+                let radius = size.rawValue / 2
+                XCTAssertEqual(gap, Array((100 - radius)..<(100 + radius)))
+                state.undo()
+                let restored = try bitmap()
+                state.drawing(at: 2).draw(in: restored, source: nil)
+                XCTAssertEqual(try pixel(restored, x: 100, y: 60)[3], 255)
+            }
+        }
+    }
+
     func testDraggingEraserHitsOnlyStrokesAndUndoRestoresOneGesture() throws {
         var state = RecordingInkHistory(bounds: bounds)
         state.begin(.rectangle, at: CGPoint(x: 10, y: 10), color: red, weight: 2, lifetime: 0, now: 0)

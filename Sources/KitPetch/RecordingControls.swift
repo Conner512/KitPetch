@@ -9,10 +9,11 @@ final class RecordingControls: NSObject {
     enum Detail { case more, style }
 
     nonisolated static func mainSize(menu: Bool) -> CGSize { CGSize(width: menu ? 312 : 258, height: 58) }
+    nonisolated static let toolsSize = CGSize(width: 466, height: 48)
     nonisolated static let detailsSize = CGSize(width: 236, height: 146)
 
     let main: NSView = RecordingRow(frame: CGRect(origin: .zero, size: mainSize(menu: false)))
-    let tools = NSView(frame: CGRect(x: 0, y: 0, width: 442, height: 48))
+    let tools = NSView(frame: CGRect(origin: .zero, size: toolsSize))
     let details = NSView(frame: CGRect(origin: .zero, size: detailsSize))
     let style = NSView(frame: CGRect(x: 0, y: 0, width: 236, height: 96))
     private let badge = RecordingButton(frame: CGRect(x: 0, y: 0, width: 82, height: 27))
@@ -61,9 +62,10 @@ final class RecordingControls: NSObject {
     private var toolButtons = [RecordingInkTool: RecordingButton]()
     private var colors = [RecordingButton]()
     private var weights = [RecordingButton]()
+    private var eraserButtons = [RecordingEraserSize: RecordingButton]()
 
-    private static let basic: [RecordingInkTool] = [.pen, .marker, .arrow, .rectangle]
-    private static let extra: [RecordingInkTool] = [.laser, .spotlight, .magnifier, .mosaic, .step, .ellipse, .text, .eraser]
+    private static let basic: [RecordingInkTool] = [.pen, .marker, .eraser, .arrow, .rectangle]
+    private static let extra: [RecordingInkTool] = [.laser, .spotlight, .magnifier, .mosaic, .step, .ellipse, .text]
     private static let palette: [(String, NSColor)] = [
         ("red", NSColor(srgbRed: 237/255, green: 65/255, blue: 57/255, alpha: 1)),
         ("orange", NSColor(srgbRed: 1, green: 173/255, blue: 37/255, alpha: 1)),
@@ -232,9 +234,14 @@ final class RecordingControls: NSObject {
         effectDot.layer?.cornerRadius = 3.5
         effectDot.layer?.backgroundColor = NSColor(srgbRed: 0.44, green: 0.94, blue: 0.72, alpha: 1).cgColor
         more.addSubview(effectDot)
-        separator(in: tools, frame: CGRect(x: 213, y: 8, width: 1, height: 32))
+        // Swap the contents of this slot without moving the drawing or history controls.
+        let options = CGRect(x: 252, y: 8, width: 128, height: 32)
+        for x in [options.minX - 5, options.maxX + 5] {
+            separator(in: tools, frame: CGRect(x: x, y: 11, width: 1, height: 26))
+        }
+        buildEraserSizes(in: options)
         color.configure(icon: nil, label: RecordingStrings.text("style")) { [weak self] in self?.toggle(.style) }
-        color.frame = CGRect(x: 222, y: 7, width: 46, height: 34)
+        color.frame = CGRect(x: options.minX, y: 7, width: 46, height: 34)
         decorateDot(colorDot, x: 5, y: 7, tone: ink.color)
         colorChevron.contentTintColor = .white
         colorChevron.frame = CGRect(x: 27, y: 9, width: 12, height: 16)
@@ -242,7 +249,7 @@ final class RecordingControls: NSObject {
         color.addSubview(colorChevron)
         tools.addSubview(color)
         lifetime.handler = { [weak self] in self?.showLifetimeMenu() }
-        lifetime.frame = CGRect(x: 274, y: 7, width: 80, height: 34)
+        lifetime.frame = CGRect(x: options.maxX - 80, y: 7, width: 80, height: 34)
         durationChevron.contentTintColor = .white
         durationChevron.frame = CGRect(x: 64, y: 9, width: 11, height: 16)
         lifetime.addSubview(durationChevron)
@@ -250,7 +257,6 @@ final class RecordingControls: NSObject {
         hint.frame = lifetime.frame
         hint.contentTintColor = .white.withAlphaComponent(0.85)
         tools.addSubview(hint)
-        separator(in: tools, frame: CGRect(x: 361, y: 8, width: 1, height: 32))
         undo.configure(icon: "arrow.uturn.backward", label: RecordingStrings.text("undo")) { [weak self] in
             self?.ink.undo()
             self?.onChange?()
@@ -259,16 +265,45 @@ final class RecordingControls: NSObject {
             self?.ink.clear()
             self?.onChange?()
         }
-        undo.frame = CGRect(x: 365, y: 7, width: 34, height: 34)
-        clear.frame = CGRect(x: 401, y: 7, width: 34, height: 34)
+        undo.frame = CGRect(x: tools.bounds.maxX - 77, y: 7, width: 34, height: 34)
+        clear.frame = CGRect(x: tools.bounds.maxX - 41, y: 7, width: 34, height: 34)
         tools.addSubview(undo)
         tools.addSubview(clear)
+    }
+
+    private func buildEraserSizes(in slot: CGRect) {
+        let sizes = RecordingEraserSize.allCases
+        let step = slot.width / CGFloat(sizes.count)
+        for (index, size) in sizes.enumerated() {
+            let frame = CGRect(x: slot.minX + CGFloat(index) * step, y: slot.minY, width: step, height: slot.height)
+            let button = RecordingButton(frame: frame)
+            button.configure(icon: nil, label: RecordingStrings.text("eraserSize", size.rawValue)) { [weak self] in
+                guard let self, ink.enabled, ink.tool == .eraser else { return }
+                detail = nil
+                ink.eraserSize = size
+                onChange?()
+            }
+            // Smaller previews share the same full-size hit target.
+            let diameter = (size.diameter * 0.65).rounded()
+            let image = NSImage(size: CGSize(width: diameter, height: diameter), flipped: false) { rect in
+                NSColor.black.setFill()
+                NSBezierPath(ovalIn: rect).fill()
+                return true
+            }
+            image.isTemplate = true
+            button.image = image
+            tools.addSubview(button)
+            eraserButtons[size] = button
+        }
     }
 
     private func buildDetails() {
         for (index, tool) in Self.extra.enumerated() {
             let button = toolButton(tool)
-            button.frame = CGRect(x: 14 + (index % 4) * 56, y: 100 - (index / 4) * 43, width: 40, height: 34)
+            let row = index / 4
+            let count = min(4, Self.extra.count - row * 4)
+            let left = details.bounds.midX - CGFloat(count - 1) * 28 - 20
+            button.frame = CGRect(x: left + CGFloat(index % 4) * 56, y: CGFloat(100 - row * 43), width: 40, height: 34)
             details.addSubview(button)
         }
         separator(in: details, frame: CGRect(x: 10, y: 49, width: 216, height: 1))
@@ -337,6 +372,7 @@ final class RecordingControls: NSObject {
             ink.enabled = true
             onChange?()
         }
+        if tool == .eraser { button.toolTip = RecordingStrings.text("eraseHint") }
         toolButtons[tool] = button
         return button
     }
@@ -354,7 +390,13 @@ final class RecordingControls: NSObject {
         moreChevron.image = symbol(opensAbove ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill", size: 5)
         moreChevron.frame = CGRect(x: 25, y: opensAbove ? 7 : 21, width: 6, height: 6)
         effectDot.isHidden = !ink.showKeys && !ink.showClicks
-        color.isEnabled = ![.eraser, .spotlight, .magnifier, .mosaic].contains(tool)
+        let erasing = ink.enabled && tool == .eraser
+        for (size, button) in eraserButtons {
+            button.isHidden = !erasing
+            button.picked = size == ink.eraserSize
+        }
+        color.isHidden = erasing
+        color.isEnabled = !ink.enabled || ![.eraser, .spotlight, .magnifier, .mosaic].contains(tool)
         color.picked = detail == .style
         color.setAccessibilityExpanded(detail == .style)
         colorDot.layer?.backgroundColor = ink.color.cgColor
@@ -367,7 +409,6 @@ final class RecordingControls: NSObject {
         for (i, button) in weights.enumerated() { button.picked = ink.weight == Self.sizes[i].1 }
         let transient: (symbol: String, key: String)?
         switch tool {
-        case .eraser: transient = ("eraser.line.dashed", "eraseHint")
         case .mosaic: transient = ("infinity", "mosaicHint")
         case .magnifier: transient = ("hand.draw", "magnifierHint")
         case .laser, .spotlight: transient = ("hand.draw", "dragHint")
@@ -379,7 +420,7 @@ final class RecordingControls: NSObject {
             hint.toolTip = RecordingStrings.text(transient.key)
             hint.setAccessibilityLabel(hint.toolTip)
         }
-        lifetime.isHidden = transient != nil
+        lifetime.isHidden = erasing || transient != nil
         let seconds = Int(ink.lifetime)
         durationChevron.image = colorChevron.image
         lifetime.caption(Self.durationText(seconds), icon: "timer", label: Self.durationLabel(seconds),

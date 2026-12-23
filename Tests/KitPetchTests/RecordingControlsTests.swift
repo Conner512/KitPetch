@@ -101,9 +101,9 @@ final class RecordingControlsTests: XCTestCase {
         XCTAssertFalse(ink.enabled)
         XCTAssertNil(controls.detail)
         let groups: [(NSView, [RecordingInkTool])] = [
-            (tools, [.pen, .marker, .arrow, .rectangle]),
+            (tools, [.pen, .marker, .eraser, .arrow, .rectangle]),
             (controls.details, [.laser, .spotlight, .magnifier, .mosaic,
-                                .step, .ellipse, .text, .eraser])
+                                .step, .ellipse, .text])
         ]
         for (view, choices) in groups {
             for expected in choices {
@@ -118,9 +118,76 @@ final class RecordingControlsTests: XCTestCase {
                 XCTAssertNil(controls.detail)
             }
         }
-        XCTAssertFalse(style.isEnabled)
+        XCTAssertTrue(style.isEnabled)
         XCTAssertFalse(try button(label("undo"), in: tools).isEnabled)
         XCTAssertFalse(try button(label("clear"), in: tools).isEnabled)
+    }
+
+    @MainActor func testEraserSharesOptionsSlotWithoutCoveringControlsOrChangingStrokeSettings() throws {
+        _ = NSApplication.shared
+        let progress = CaptureProgress(tool: .video, video: .mp4)
+        progress.phase = .running
+        let strip = CaptureStrip(state: progress, togglePause: {}, end: {}, discard: {})
+        let ink = RecordingInkController(frame: CGRect(x: 0, y: 0, width: 480, height: 270), output: RecordingInkOutput())
+        defer { ink.close() }
+        let controls = RecordingControls(strip: strip, ink: ink)
+        let tools = controls.tools
+        let panel = NSPanel(contentRect: tools.bounds, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = tools
+        defer { panel.close() }
+        controls.onChange = { [weak controls] in
+            controls?.refresh(menu: false, expanded: true, above: true, toolsOpen: true)
+        }
+        let eraser = try button(label("eraser"), in: tools)
+        let sizes = try RecordingEraserSize.allCases.map {
+            try button(RecordingStrings.text("eraserSize", $0.rawValue), in: tools)
+        }
+        let color = try button(label("style"), in: tools)
+        let timer = try button(RecordingStrings.text("duration", label("permanent")), in: tools)
+        let undo = try button(label("undo"), in: tools)
+        let undoFrame = undo.frame
+        let original = tools.frame
+        click(try button(label("marker"), in: tools))
+        click(color)
+        click(try button(RecordingStrings.text("width", label("thick")), in: controls.style))
+        ink.lifetime = 10
+        XCTAssertTrue(sizes.allSatisfy(\.isHidden))
+        click(eraser)
+        XCTAssertNil(controls.detail)
+        XCTAssertTrue(color.isHidden && timer.isHidden)
+        XCTAssertEqual(sizes[1].accessibilityValue() as? Bool, true)
+        checkHitTargets(tools)
+        var preview: CGFloat = 0
+        for (index, size) in RecordingEraserSize.allCases.enumerated() {
+            let button = sizes[index]
+            let diameter = try XCTUnwrap(button.image).size.width
+            XCTAssertGreaterThan(diameter, preview)
+            preview = diameter
+            XCTAssertTrue(button.title.isEmpty)
+            XCTAssertEqual(button.toolTip, button.accessibilityLabel())
+            XCTAssertEqual(button.frame.width, 32)
+            click(button)
+            XCTAssertEqual(ink.eraserSize, size)
+            XCTAssertEqual(sizes.filter { ($0.accessibilityValue() as? Bool) == true }, [button])
+            XCTAssertEqual(undo.frame, undoFrame)
+            XCTAssertEqual(tools.frame, original)
+        }
+        click(try button(label("pointer"), in: tools))
+        XCTAssertTrue(sizes.allSatisfy(\.isHidden))
+        XCTAssertFalse(color.isHidden || timer.isHidden)
+        click(try button(label("marker"), in: tools))
+        XCTAssertEqual(ink.weight, 6)
+        XCTAssertEqual(ink.lifetime, 10)
+        XCTAssertEqual(timer.title, "10s")
+        checkHitTargets(tools)
+        click(eraser)
+        XCTAssertEqual(ink.eraserSize, .extraLarge)
+        click(try button(label("more"), in: tools))
+        click(sizes[0])
+        XCTAssertNil(controls.detail)
+        XCTAssertEqual(ink.eraserSize, .small)
     }
 
     @MainActor func testMarkerPaletteWidthsAreIndependentAndAffectOnlyNewStrokes() throws {
@@ -193,7 +260,7 @@ final class RecordingControlsTests: XCTestCase {
         defer { ink.close() }
         let controls = RecordingControls(strip: strip, ink: ink)
         let tools = controls.tools, style = controls.style
-        let host = NSView(frame: CGRect(x: 0, y: 0, width: 442, height: 172))
+        let host = NSView(frame: CGRect(x: 0, y: 0, width: RecordingControls.toolsSize.width, height: 172))
         let panel = NSPanel(contentRect: host.bounds, styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
@@ -226,7 +293,7 @@ final class RecordingControlsTests: XCTestCase {
                 XCTAssertEqual(labels.sorted(), (colors + widths).sorted())
                 let toolbar = tools.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
                 XCTAssertFalse(toolbar.contains { widths.contains($0.accessibilityLabel() ?? "") })
-                XCTAssertEqual(tools.frame.size, CGSize(width: 442, height: 48))
+                XCTAssertEqual(tools.frame.size, RecordingControls.toolsSize)
                 let duration = try button(RecordingStrings.text("duration", title), in: tools)
                 XCTAssertEqual(duration.frame, initialDuration)
                 XCTAssertFalse(duration.isHidden)
@@ -288,6 +355,8 @@ final class RecordingControlsTests: XCTestCase {
         XCTAssertEqual(RecordingStrings.text("marker", language: "en-US"), "Highlighter")
         XCTAssertEqual(RecordingStrings.text("seconds", language: "zh-CN", 10), "10 秒")
         XCTAssertEqual(RecordingStrings.text("seconds", language: "en", 10), "10 seconds")
+        XCTAssertEqual(RecordingStrings.text("eraserSize", language: "zh-Hans", 8), "橡皮擦直径 · 8 磅")
+        XCTAssertEqual(RecordingStrings.text("eraserSize", language: "en", 32), "Eraser diameter · 32 pt")
         for tool in RecordingInkTool.allCases {
             let zh = RecordingStrings.text(tool.rawValue, language: "zh-Hans")
             let en = RecordingStrings.text(tool.rawValue, language: "en")

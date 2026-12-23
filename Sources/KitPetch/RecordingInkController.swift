@@ -8,6 +8,7 @@ struct RecordingInkHistory {
     let bounds: CGRect
     private(set) var marks: [RecordingInkMark] = []
     private(set) var current: RecordingInkMark?
+    private var gestureEraserSize: RecordingEraserSize = .medium
     private var sequence = 0
     private var nextStep = 1
     var cues: [RecordingInkDrawing.Cue] = []
@@ -16,7 +17,8 @@ struct RecordingInkHistory {
     var canClear: Bool { marks.contains { !$0.isErased && !$0.tool.transient } }
 
     mutating func begin(_ tool: RecordingInkTool, at point: CGPoint, color: CGColor, weight: CGFloat,
-                        lifetime: TimeInterval, now: TimeInterval, label: String = "") {
+                        lifetime: TimeInterval, now: TimeInterval, label: String = "",
+                        eraserSize: RecordingEraserSize = .medium) {
         finish(at: now)
         sequence += 1
         current = RecordingInkMark(tool: tool, color: color, weight: weight, lifetime: lifetime,
@@ -25,7 +27,10 @@ struct RecordingInkHistory {
             current?.label = String(nextStep)
             nextStep += 1
         }
-        if tool == .eraser { erase(from: point, to: point, now: now) }
+        if tool == .eraser {
+            gestureEraserSize = eraserSize
+            erase(from: point, to: point, now: now)
+        }
     }
 
     mutating func move(to point: CGPoint, now: TimeInterval) {
@@ -36,7 +41,7 @@ struct RecordingInkHistory {
     }
 
     private mutating func erase(from start: CGPoint, to end: CGPoint, now: TimeInterval) {
-        let sweep = RecordingInkMark.eraserSweep(from: start, to: end)
+        let sweep = gestureEraserSize.sweep(from: start, to: end)
         for i in marks.indices where !marks[i].tool.transient && !marks[i].isErased && marks[i].expires > now {
             marks[i].erase(sweep, in: bounds, gesture: sequence)
         }
@@ -75,10 +80,9 @@ private final class RecordingInkPanel: CaptureOverlayPanel {
     override var canBecomeMain: Bool { false }
 }
 
-private final class RecordingInkCanvas: NSView {
-    private static let eraserCursor: NSCursor = {
-        let r = RecordingInkMark.eraserRadius
-        let side = 2 * (r + 2)
+private extension RecordingEraserSize {
+    @MainActor func makeCursor() -> NSCursor {
+        let side = diameter + 4
         let image = NSImage(size: CGSize(width: side, height: side), flipped: false) { rect in
             let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2))
             NSColor.black.setStroke()
@@ -90,7 +94,10 @@ private final class RecordingInkCanvas: NSView {
             return true
         }
         return NSCursor(image: image, hotSpot: CGPoint(x: side / 2, y: side / 2))
-    }()
+    }
+}
+
+private final class RecordingInkCanvas: NSView {
     weak var owner: RecordingInkController?
     var drawing: RecordingInkDrawing?
     override var acceptsFirstResponder: Bool { true }
@@ -114,7 +121,7 @@ private final class RecordingInkCanvas: NSView {
         if let owner, owner.enabled {
             let cursor: NSCursor = switch owner.tool {
             case .text: .iBeam
-            case .eraser: Self.eraserCursor
+            case .eraser: owner.eraserCursor
             default: .crosshair
             }
             addCursorRect(bounds, cursor: cursor)
@@ -174,6 +181,14 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
         set {
             if tool == .marker { markerWeight = newValue }
             else { penWeight = newValue }
+        }
+    }
+    private(set) lazy var eraserCursor = eraserSize.makeCursor()
+    var eraserSize: RecordingEraserSize = .medium {
+        didSet {
+            guard oldValue != eraserSize else { return }
+            eraserCursor = eraserSize.makeCursor()
+            if tool == .eraser { panel.invalidateCursorRects(for: canvas) }
         }
     }
     var lifetime: TimeInterval = 0 // New annotations stay until explicitly cleared.
@@ -308,7 +323,10 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
         panel.makeFirstResponder(canvas)
         if showClicks { history.cues.append(.init(point: point, time: now)) }
         if tool == .text { beginText(at: point) }
-        else { history.begin(tool, at: point, color: ink, weight: weight, lifetime: lifetime, now: now) }
+        else {
+            history.begin(tool, at: point, color: ink, weight: weight, lifetime: lifetime, now: now,
+                          eraserSize: eraserSize)
+        }
         refresh()
     }
 

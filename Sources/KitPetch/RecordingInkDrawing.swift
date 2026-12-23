@@ -8,6 +8,24 @@ enum RecordingInkTool: String, CaseIterable, Sendable {
     var transient: Bool { self == .laser || self == .spotlight || self == .magnifier }
 }
 
+/// Diameters in screen points, shared by the cursor and the vector cut.
+enum RecordingEraserSize: Int, CaseIterable, Sendable {
+    case small = 8, medium = 14, large = 22, extraLarge = 32
+
+    var diameter: CGFloat { CGFloat(rawValue) }
+
+    func sweep(from start: CGPoint, to end: CGPoint) -> CGPath {
+        if start == end {
+            return CGPath(ellipseIn: CGRect(origin: start, size: .zero)
+                .insetBy(dx: -diameter / 2, dy: -diameter / 2), transform: nil)
+        }
+        let line = CGMutablePath()
+        line.move(to: start)
+        line.addLine(to: end)
+        return line.copy(strokingWithWidth: diameter, lineCap: .round, lineJoin: .round, miterLimit: 2)
+    }
+}
+
 // Immutable snapshots cross to the writer. Both paths use AppKit points, bottom left
 // origin, even when the encoded movie/GIF is smaller than the native screen.
 struct RecordingInkMark: Sendable {
@@ -43,7 +61,6 @@ struct RecordingInkMark: Sendable {
     private(set) var original: Cut?
     var cuts: [Cut] = []
     var isErased: Bool { cuts.last?.remaining.isEmpty == true }
-    static let eraserRadius: CGFloat = 7
 
     var start: CGPoint { points[0].position }
     var end: CGPoint { points.last!.position }
@@ -96,17 +113,6 @@ struct RecordingInkMark: Sendable {
             path.addLine(to: CGPoint(x: start.x + 0.01, y: start.y))
         }
         return path
-    }
-
-    static func eraserSweep(from start: CGPoint, to end: CGPoint) -> CGPath {
-        if start == end {
-            return CGPath(ellipseIn: CGRect(origin: start, size: .zero)
-                .insetBy(dx: -eraserRadius, dy: -eraserRadius), transform: nil)
-        }
-        let line = CGMutablePath()
-        line.move(to: start)
-        line.addLine(to: end)
-        return line.copy(strokingWithWidth: eraserRadius * 2, lineCap: .round, lineJoin: .round, miterLimit: 2)
     }
 
     private func outline(in bounds: CGRect) -> CGPath {
