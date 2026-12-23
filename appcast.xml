@@ -5,20 +5,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 10 · 录屏荧光笔菜单优化</title>
-      <sparkle:version>66</sparkle:version>
+      <title>KitPetch 0.7.5 Beta 11 · 合并荧光笔颜色与粗细设置</title>
+      <sparkle:version>67</sparkle:version>
       <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 10（构建 66）
+      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 11（构建 67）
 
-• 录屏时选中荧光笔，在工具栏直接选「细、中、粗」。点颜色圆点仅展开一排六种颜色。
-• 调整颜色、粗细和时长按钮的间距。普通画笔保留原有的颜色与粗细面板。
+• 录屏时点颜色圆点，即可在同一面板内选择荧光笔颜色和粗细。选中荧光笔后可以直接绘制，工具栏不再单独显示粗细按钮。
+• 画笔和荧光笔分别记住本次录制中选择的粗细。切换工具时，颜色和时长按钮保持原位。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.10/KitPetch-0.7.5-beta.10.dmg" type="application/octet-stream" length="7585203" sparkle:edSignature="1XgHVdyPu11f+VX9+J6CW117BTxoaphs3lqxJplTaIM/HJM9VmnOPCkfM/Pd4+QEe7ShhvKsv1YEVp+9rEv1Bg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.11/KitPetch-0.7.5-beta.11.dmg" type="application/octet-stream" length="7583547" sparkle:edSignature="ZINfTxn0q3qBP7ZLHCbi9HkdtZ0orfeScjjZqHgcHZ0j8lkuo7m6ndYXjt2zoQytN0htpaHCRaD4Srq87zMdAA=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: NjzP+9WcYaz9z3nUJcn2tS8zurt6kaOaFOdXMFLfZay3HdbEvAtVyzWDyyDA4W+e8SNC9kW3299c79gzZIsZAQ==
-length: 1468
+edSignature: mMx0bTCcNylpOZgn1dxPfOcx1gwDBrf575pjEgiBoTIkV65jdGPmIh/8XCUYg9NGEmS9x8QMwrhERfJgJCB6Bg==
+length: 1543
 -->

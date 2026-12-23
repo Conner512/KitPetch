@@ -120,7 +120,7 @@ final class RecordingControlsTests: XCTestCase {
         XCTAssertFalse(try button("清空笔迹", in: tools).isEnabled)
     }
 
-    @MainActor func testMarkerWidthsAreDirectlyClickableAndAffectOnlyNewStrokes() throws {
+    @MainActor func testMarkerPaletteWidthsAreIndependentAndAffectOnlyNewStrokes() throws {
         _ = NSApplication.shared
         let progress = CaptureProgress(tool: .video, video: .mp4)
         progress.phase = .running
@@ -130,48 +130,40 @@ final class RecordingControlsTests: XCTestCase {
         defer { ink.close() }
         let controls = RecordingControls(strip: strip, ink: ink)
         let tools = controls.tools
-        let panel = NSPanel(contentRect: tools.bounds, styleMask: [.borderless, .nonactivatingPanel],
-                            backing: .buffered, defer: false)
-        panel.isReleasedWhenClosed = false
-        panel.contentView = tools
-        defer { panel.close() }
         controls.onChange = { [weak controls] in
             controls?.refresh(menu: false, expanded: true, above: true, toolsOpen: true)
         }
-        let original = tools.frame
-        let direct = try ["细", "中", "粗"].map { try button("荧光笔粗细 · \($0)", in: tools) }
-        XCTAssertTrue(direct.allSatisfy(\.isHidden))
         click(try button("荧光笔", in: tools))
-        tools.layoutSubtreeIfNeeded()
-        XCTAssertEqual(tools.frame, original)
         XCTAssertNil(controls.detail)
-        checkHitTargets(tools)
+        click(try button("颜色与粗细", in: tools))
+        XCTAssertEqual(controls.detail, .style)
         var history = RecordingInkHistory(bounds: bounds)
         let widths: [CGFloat] = [9.6, 16.8, 28.8]
-        for (index, item) in direct.enumerated() {
-            click(item)
+        for (index, name) in ["细", "中", "粗"].enumerated() {
+            click(try button("笔迹粗细 · \(name)", in: controls.style))
             XCTAssertTrue(ink.enabled)
             XCTAssertEqual(ink.tool, .marker)
-            XCTAssertNil(controls.detail)
+            XCTAssertEqual(controls.detail, .style)
             let y = 20 + index * 40
             history.begin(ink.tool, at: CGPoint(x: 10, y: y), color: ink.color.cgColor,
                           weight: ink.weight, lifetime: ink.lifetime, now: 0)
             history.move(to: CGPoint(x: 100, y: y), now: 0.1)
             history.finish(at: 0.2)
         }
-        click(try button("荧光笔颜色", in: tools))
-        XCTAssertEqual(controls.detail, .style)
         click(try button("蓝色", in: controls.style))
         XCTAssertEqual(ink.weight, 6)
-        click(direct[0])
+        click(try button("笔迹粗细 · 细", in: controls.style))
         XCTAssertEqual(ink.weight, 2)
         XCTAssertEqual(try XCTUnwrap(ink.color.usingColorSpace(.sRGB)).blueComponent, 1, accuracy: 0.001)
         XCTAssertFalse(try button("新笔迹保留时间 · 5 秒", in: tools).isHidden)
         click(try button("画笔", in: tools))
-        XCTAssertTrue(direct.allSatisfy(\.isHidden))
         XCTAssertEqual(ink.weight, 3.5)
+        click(try button("颜色与粗细", in: tools))
+        click(try button("笔迹粗细 · 粗", in: controls.style))
         click(try button("荧光笔", in: tools))
         XCTAssertEqual(ink.weight, 2)
+        click(try button("画笔", in: tools))
+        XCTAssertEqual(ink.weight, 6)
 
         // The three earlier strokes must retain distinct widths even after
         // another palette change. Measure a cross-section in the rendered image.
@@ -189,7 +181,7 @@ final class RecordingControlsTests: XCTestCase {
         }
     }
 
-    @MainActor func testMarkerPaletteOnlyShowsColorsAndRestoresPenControls() throws {
+    @MainActor func testMarkerAndPenShareOneColorAndWidthPaletteWithoutInlineWidths() throws {
         _ = NSApplication.shared
         let progress = CaptureProgress(tool: .video, video: .mov)
         progress.phase = .running
@@ -210,48 +202,37 @@ final class RecordingControlsTests: XCTestCase {
         controls.onChange = { [weak controls] in
             controls?.refresh(menu: true, expanded: true, above: false, toolsOpen: true)
         }
-        let direct = try ["细", "中", "粗"].map { try button("荧光笔粗细 · \($0)", in: tools) }
-        let swatches = try ["红色", "橙色", "绿色", "蓝色", "紫色", "白色"].map { try button($0, in: style) }
+        let colors = ["红色", "橙色", "绿色", "蓝色", "紫色", "白色"]
+        let widths = ["细", "中", "粗"].map { "笔迹粗细 · \($0)" }
+        let initialColor = try button("颜色与粗细", in: tools).frame
+        let initialDuration = try button("新笔迹保留时间 · 5 秒", in: tools).frame
         for (seconds, title) in [(10, "10 秒"), (0, "常驻")] {
             ink.lifetime = TimeInterval(seconds)
-            click(try button("荧光笔", in: tools))
-            let color = try button("荧光笔颜色", in: tools)
-            click(color)
-            host.layoutSubtreeIfNeeded()
-            XCTAssertEqual(controls.detail, .style)
-            XCTAssertEqual(style.accessibilityLabel(), "荧光笔颜色")
-            XCTAssertEqual(style.frame.height, 52)
-            XCTAssertEqual(style.subviews.filter { $0 is NSButton && !$0.isHidden }.count, 6)
-            for swatch in swatches {
-                XCTAssertFalse(swatch.isHidden)
-                XCTAssertEqual(swatch.frame.midY, style.bounds.midY, accuracy: 1)
+            for name in ["荧光笔", "画笔"] {
+                click(try button(name, in: tools))
+                XCTAssertNil(controls.detail)
+                let color = try button("颜色与粗细", in: tools)
+                XCTAssertEqual(color.frame, initialColor)
+                click(color)
+                host.layoutSubtreeIfNeeded()
+                XCTAssertEqual(controls.detail, .style)
+                XCTAssertEqual(style.accessibilityLabel(), "颜色与粗细")
+                XCTAssertEqual(style.frame.size, CGSize(width: 236, height: 96))
+                let labels = style.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+                    .compactMap { $0.accessibilityLabel() }
+                XCTAssertEqual(labels.sorted(), (colors + widths).sorted())
+                let toolbar = tools.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+                XCTAssertFalse(toolbar.contains { ($0.accessibilityLabel() ?? "").contains("粗细 ·") })
+                XCTAssertEqual(tools.frame.size, CGSize(width: 442, height: 48))
+                let duration = try button("新笔迹保留时间 · \(title)", in: tools)
+                XCTAssertEqual(duration.frame, initialDuration)
+                XCTAssertFalse(duration.isHidden)
+                XCTAssertTrue(duration.isEnabled)
+                XCTAssertNotNil(duration.action)
+                XCTAssertEqual(ink.lifetime, TimeInterval(seconds))
+                checkHitTargets(tools)
+                checkHitTargets(style)
             }
-            XCTAssertTrue(direct.allSatisfy { !$0.isHidden })
-            let duration = try button("新笔迹保留时间 · \(title)", in: tools)
-            XCTAssertFalse(duration.isHidden)
-            XCTAssertTrue(duration.isEnabled)
-            XCTAssertNotNil(duration.action)
-            XCTAssertGreaterThan(direct[0].frame.minX, color.frame.maxX)
-            XCTAssertGreaterThan(duration.frame.minX, direct[2].frame.maxX)
-            XCTAssertEqual(tools.frame.size, CGSize(width: 442, height: 48))
-            checkHitTargets(tools)
-            checkHitTargets(style)
-
-            click(try button("画笔", in: tools))
-            XCTAssertNil(controls.detail)
-            click(try button("颜色与粗细", in: tools))
-            host.layoutSubtreeIfNeeded()
-            XCTAssertEqual(style.accessibilityLabel(), "颜色与粗细")
-            XCTAssertEqual(style.frame.height, 96)
-            XCTAssertTrue(direct.allSatisfy(\.isHidden))
-            for width in ["细", "中", "粗"] {
-                XCTAssertFalse(try button("笔迹粗细 · \(width)", in: style).isHidden)
-            }
-            XCTAssertFalse(try button("新笔迹保留时间 · \(title)", in: tools).isHidden)
-            XCTAssertEqual(ink.lifetime, TimeInterval(seconds))
-            XCTAssertEqual(tools.frame.size, CGSize(width: 442, height: 48))
-            checkHitTargets(tools)
-            checkHitTargets(style)
         }
     }
 

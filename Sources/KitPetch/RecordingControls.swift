@@ -13,12 +13,7 @@ final class RecordingControls: NSObject {
     let main: NSView = RecordingRow(frame: CGRect(origin: .zero, size: mainSize(menu: false)))
     let tools = NSView(frame: CGRect(x: 0, y: 0, width: 442, height: 48))
     let details = NSView(frame: CGRect(x: 0, y: 0, width: 384, height: 172))
-    private static let fullStyleSize = CGSize(width: 236, height: 96)
-    let style = NSView(frame: CGRect(origin: .zero, size: fullStyleSize))
-    private var inlineWeight: Bool { ink.enabled && ink.tool == .marker }
-    var styleSize: CGSize {
-        inlineWeight ? CGSize(width: Self.fullStyleSize.width, height: 52) : Self.fullStyleSize
-    }
+    let style = NSView(frame: CGRect(x: 0, y: 0, width: 236, height: 96))
     private let badge = RecordingButton(frame: CGRect(x: 0, y: 0, width: 82, height: 27))
     var capsule: NSView { badge }
     private(set) var detail: Detail?
@@ -65,8 +60,6 @@ final class RecordingControls: NSObject {
     private var toolButtons = [RecordingInkTool: RecordingButton]()
     private var colors = [RecordingButton]()
     private var weights = [RecordingButton]()
-    private var markerWeights = [RecordingButton]()
-    private let weightTrack = NSView(frame: CGRect(x: 245, y: 11, width: 70, height: 26))
 
     private static let basic: [RecordingInkTool] = [.pen, .marker, .arrow, .rectangle]
     private static let extra: [RecordingInkTool] = [.laser, .spotlight, .magnifier, .mosaic, .step, .ellipse, .text, .eraser]
@@ -240,25 +233,15 @@ final class RecordingControls: NSObject {
         more.addSubview(effectDot)
         separator(in: tools, frame: CGRect(x: 213, y: 8, width: 1, height: 32))
         color.configure("", icon: nil, label: "颜色与粗细") { [weak self] in self?.toggle(.style) }
-        color.layer?.borderColor = NSColor.white.withAlphaComponent(0.85).cgColor
+        color.frame = CGRect(x: 222, y: 7, width: 46, height: 34)
         decorateDot(colorDot, x: 5, y: 7, tone: ink.color)
         colorChevron.contentTintColor = .white
         colorChevron.frame = CGRect(x: 27, y: 9, width: 12, height: 16)
         color.addSubview(colorDot)
         color.addSubview(colorChevron)
         tools.addSubview(color)
-        weightTrack.wantsLayer = true
-        weightTrack.layer?.cornerRadius = weightTrack.bounds.height / 2
-        weightTrack.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
-        weightTrack.setAccessibilityElement(false)
-        tools.addSubview(weightTrack)
-        for i in Self.sizes.indices {
-            let button = weightButton(at: i, marker: true)
-            button.frame = CGRect(x: weightTrack.frame.minX + 2 + CGFloat(i * 22), y: 13, width: 22, height: 22)
-            markerWeights.append(button)
-            tools.addSubview(button)
-        }
         lifetime.handler = { [weak self] in self?.showLifetimeMenu() }
+        lifetime.frame = CGRect(x: 274, y: 7, width: 80, height: 34)
         durationChevron.contentTintColor = .white
         durationChevron.frame = CGRect(x: 64, y: 9, width: 11, height: 16)
         lifetime.addSubview(durationChevron)
@@ -326,23 +309,15 @@ final class RecordingControls: NSObject {
             colors.append(button)
             style.addSubview(button)
         }
-        for i in Self.sizes.indices {
-            let button = weightButton(at: i, marker: false)
-            button.frame = CGRect(x: 14 + i * 72, y: 10, width: 64, height: 34)
+        for (i, item) in Self.sizes.enumerated() {
+            let button = RecordingButton(frame: CGRect(x: 14 + i * 72, y: 10, width: 64, height: 34))
+            button.configure(item.0, icon: nil, label: "笔迹粗细 · \(item.0)", size: 12) { [weak self] in
+                self?.ink.weight = item.1
+                self?.onChange?()
+            }
             weights.append(button)
             style.addSubview(button)
         }
-    }
-
-    private func weightButton(at index: Int, marker: Bool) -> RecordingButton {
-        let button = RecordingButton()
-        let (title, weight) = Self.sizes[index]
-        let label = marker ? "荧光笔粗细" : "笔迹粗细"
-        button.configure(title, icon: nil, label: "\(label) · \(title)", size: 12) { [weak self] in
-            self?.ink.weight = weight
-            self?.onChange?()
-        }
-        return button
     }
 
     private func toggle(_ item: Detail) {
@@ -379,38 +354,16 @@ final class RecordingControls: NSObject {
         moreChevron.frame = CGRect(x: 25, y: opensAbove ? 7 : 21, width: 6, height: 6)
         effectDot.isHidden = !ink.showKeys && !ink.showClicks
         color.isEnabled = ![.eraser, .spotlight, .magnifier, .mosaic].contains(tool)
-        let marker = inlineWeight
-        let paletteLabel = marker ? "荧光笔颜色" : "颜色与粗细"
-        color.setAccessibilityLabel(paletteLabel)
-        color.toolTip = paletteLabel
-        style.setAccessibilityLabel(paletteLabel)
-        color.picked = !marker && detail == .style
-        color.layer?.borderWidth = marker && detail == .style ? 1 : 0
+        color.picked = detail == .style
         color.setAccessibilityExpanded(detail == .style)
         colorDot.layer?.backgroundColor = ink.color.cgColor
         colorChevron.image = symbol(opensAbove ? "chevron.up" : "chevron.down", size: 10)
-        // The marker's only width selector is in the toolbar. Resize the
-        // palette as well, so no invisible controls occupy the missing row.
-        let size = styleSize
-        if style.frame.size != size { style.setFrameSize(size) }
         for (i, button) in colors.enumerated() {
-            button.frame.origin.y = marker ? (size.height - button.frame.height) / 2 : 52
             let selected = ink.color.isEqual(Self.palette[i].1)
             button.layer?.borderWidth = selected ? 1.5 : 0
             button.setAccessibilityValue(selected)
         }
-        color.frame = marker ? CGRect(x: 217, y: 11, width: 26, height: 26)
-                             : CGRect(x: 222, y: 7, width: 46, height: 34)
-        colorDot.frame.origin = marker ? CGPoint(x: 3, y: 3) : CGPoint(x: 5, y: 7)
-        colorChevron.isHidden = marker
-        weightTrack.isHidden = !marker
-        for i in Self.sizes.indices {
-            let selected = ink.weight == Self.sizes[i].1
-            weights[i].isHidden = marker
-            weights[i].picked = !marker && selected
-            markerWeights[i].isHidden = !marker
-            markerWeights[i].picked = marker && selected
-        }
+        for (i, button) in weights.enumerated() { button.picked = ink.weight == Self.sizes[i].1 }
         let transient: String?
         switch tool {
         case .eraser: transient = "局部擦除"
@@ -423,17 +376,8 @@ final class RecordingControls: NSObject {
         hint.isHidden = transient == nil
         lifetime.isHidden = transient != nil
         let text = Self.durationText(Int(ink.lifetime))
-        lifetime.frame = CGRect(x: marker ? 318 : 274, y: 7, width: marker ? 42 : 80, height: 34)
-        durationChevron.isHidden = marker
         durationChevron.image = colorChevron.image
-        let label = "新笔迹保留时间 · \(text)"
-        if marker {
-            lifetime.caption(text.replacingOccurrences(of: " ", with: ""), icon: nil, label: label, size: 11)
-            lifetime.image = symbol(opensAbove ? "chevron.up" : "chevron.down", size: 8)
-            lifetime.imagePosition = .imageTrailing
-        } else {
-            lifetime.caption(text, icon: "timer", label: label, size: 12)
-        }
+        lifetime.caption(text, icon: "timer", label: "新笔迹保留时间 · \(text)", size: 12)
         undo.isEnabled = ink.canUndo
         clear.isEnabled = ink.canClear
         clickSwitch.state = ink.showClicks ? .on : .off

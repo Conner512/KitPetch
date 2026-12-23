@@ -245,13 +245,9 @@ final class RecordingHUD {
         let show = !hidden && expanded
         let pens = show && toolsOpen && phase == .running
         let brush = controls.detail == .style
-        // Read the selected tool before measuring the panel. The window may
-        // still have the previous tool's height on the first redraw.
-        let palette = controls.styleSize
-        if palette != controls.style.frame.size { style.display(nil, animated: false) }
-        let size = brush ? palette : controls.details.frame.size
-        let reserve = CGSize(width: max(palette.width, controls.details.frame.width),
-                             height: max(palette.height, controls.details.frame.height))
+        let size = brush ? controls.style.frame.size : controls.details.frame.size
+        let reserve = CGSize(width: max(controls.style.frame.width, controls.details.frame.width),
+                             height: max(controls.style.frame.height, controls.details.frame.height))
         let frames = layout.stack(at: manualFrame ?? anchor.frame, tools: controls.tools.frame.size,
                                   detail: size, reserve: reserve, annotating: pens, previous: above)
         above = frames.above

@@ -47,12 +47,18 @@ final class RecordingHUDTests: XCTestCase {
         XCTAssertTrue(color.isVisible)
         XCTAssertEqual(tools.frame, original)
         XCTAssertLessThan(color.frame.maxY, tools.frame.minY)
-        for (tool, label, height) in [("荧光笔", "荧光笔颜色", CGFloat(52)), ("画笔", "颜色与粗细", CGFloat(96))] {
+        let paletteFrame = color.frame
+        for (tool, thickness, weight) in [("荧光笔", "粗", CGFloat(6)), ("画笔", "细", CGFloat(2))] {
             try press(tool, in: bars.tools)
-            XCTAssertFalse(color.isVisible)
-            try press(label, in: bars.tools)
+            XCTAssertNil(bars.detail)
+            XCTAssertTrue(color.ignoresMouseEvents)
+            try press("颜色与粗细", in: bars.tools)
+            try press("笔迹粗细 · \(thickness)", in: bars.style)
+            XCTAssertEqual(hud.ink.weight, weight)
+            XCTAssertEqual(bars.detail, .style)
             XCTAssertTrue(color.isVisible)
-            XCTAssertEqual(color.frame.height, height)
+            XCTAssertEqual(color.frame, paletteFrame)
+            XCTAssertEqual(color.frame.size, CGSize(width: 236, height: 96))
             XCTAssertEqual(bars.style.bounds.size, color.frame.size)
             XCTAssertEqual(tools.frame.minY - color.frame.maxY, 8, accuracy: 1)
             XCTAssertEqual(tools.frame, original)
