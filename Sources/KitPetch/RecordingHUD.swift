@@ -114,7 +114,7 @@ private final class RecordingControlPanel: CaptureOverlayPanel {
 
 @MainActor
 final class RecordingHUD {
-    let output = RecordingInkOutput()
+    let output: RecordingInkOutput?
     let ink: RecordingInkController
     let controls: RecordingControls
     private let main, tools, detail, style, capsule: RecordingControlPanel
@@ -135,19 +135,22 @@ final class RecordingHUD {
     private var trackingMenu = false
     private var pressing = false
 
-    init(screen: NSScreen, selection: CGRect, strip: CaptureStrip, placement: RecordingPlacement) {
+    init(screen: NSScreen, selection: CGRect, strip: CaptureStrip?, placement: RecordingPlacement,
+         pixels: PresentationPixels? = nil) {
         let geometry = RecordingLayout(display: ShelfGeometry(screen), visible: screen.visibleFrame,
                                        selection: selection)
         layout = geometry
-        phase = strip.state.phase
-        ink = RecordingInkController(frame: selection, output: output)
+        phase = strip?.state.phase ?? .running
+        output = strip == nil ? nil : RecordingInkOutput()
+        ink = RecordingInkController(frame: selection, output: output, pixels: pixels)
         let bars = RecordingControls(strip: strip, ink: ink)
         controls = bars
         let host = geometry.anchor(mode: placement, fixed: RecordingControls.mainSize(menu: false),
-                                   menu: RecordingControls.mainSize(menu: true), tools: bars.tools.frame.size,
+                                   menu: RecordingControls.mainSize(menu: strip != nil), tools: bars.tools.frame.size,
                                    reserve: bars.details.frame.size)
         anchor = host
-        expanded = host.host != .menu
+        expanded = host.host != .menu || strip == nil
+        toolsOpen = strip == nil
         let shelfVisible = NSApp.windows.contains { $0 is ShelfPanel && $0.isVisible && $0.screen == screen }
         capsuleFrame = geometry.capsule(size: bars.capsule.frame.size, shelfVisible: shelfVisible)
         main = RecordingControlPanel(bars.main)
@@ -184,6 +187,9 @@ final class RecordingHUD {
                 self.redraw()
             } else if self.toolsOpen { self.toggleTools() }
         }
+        if strip == nil {
+            ink.onExit = { [weak self] in self?.controls.onEndPresentation?() }
+        }
         if phase == .running { ink.show() }
         redraw()
     }
@@ -208,6 +214,19 @@ final class RecordingHUD {
         if value { controls.cancelTracking() }
         ink.setHidden(value || phase == .saving)
         redraw(animated: false)
+    }
+
+    func usePointer() {
+        guard !closed else { return }
+        ink.enabled = false
+        controls.dismissDetail()
+        redraw()
+    }
+
+    func reveal() {
+        guard !closed else { return }
+        fold = RecordingFoldDeadline()
+        if !expanded { toggleMenu() }
     }
 
     private func toggleMenu() {

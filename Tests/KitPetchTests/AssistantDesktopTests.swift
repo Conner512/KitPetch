@@ -474,7 +474,7 @@ final class AssistantDesktopTests: XCTestCase {
         }
     }
 
-    @MainActor func testDisabledLauncherStillHasIndividualRestoreOnStatusMenu() async throws {
+    @MainActor func testDisabledLauncherCanRecoverAllPinsWithoutPerPinMenuEntries() async throws {
         _ = NSApplication.shared
         let suite = "KitPetch.AssistantTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -493,11 +493,16 @@ final class AssistantDesktopTests: XCTestCase {
         XCTAssertNil(menu.item(withTitle: "已收起的贴图"))
         for _ in 0..<2 { panels.collapsePin(panels.pin(DesignFixture.note(), id: nil)) }
         app.menuNeedsUpdate(menu)
-        let submenu = try XCTUnwrap(menu.item(withTitle: "已收起的贴图")?.submenu)
-        XCTAssertEqual(submenu.items.count, 2)
-        submenu.performActionForItem(at: 1)
+        XCTAssertNil(menu.item(withTitle: "已收起的贴图"))
+        let restore = try XCTUnwrap(menu.item(withTitle: MenuCommand.restorePins.title))
+        XCTAssertTrue(restore.isEnabled)
+        XCTAssertNil(restore.submenu)
+        menu.performActionForItem(at: menu.index(of: restore))
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertFalse(panels.hasCollapsedPins)
+        XCTAssertTrue(panels.hasVisiblePins)
         app.menuNeedsUpdate(menu)
-        XCTAssertEqual(menu.item(withTitle: "已收起的贴图")?.submenu?.items.count, 1)
+        XCTAssertEqual(menu.item(withTitle: MenuCommand.restorePins.title)?.isEnabled, false)
         panels.closePins()
         app.menuNeedsUpdate(menu)
         XCTAssertNil(menu.item(withTitle: "已收起的贴图"))

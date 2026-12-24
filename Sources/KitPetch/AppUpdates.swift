@@ -83,7 +83,7 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         var title: String {
             let version = offer.version.trimmingCharacters(in: .whitespacesAndNewlines)
             let number = version.first == "v" || version.first == "V" ? String(version.dropFirst()) : version
-            return "更新到 v" + (number.isEmpty ? String(offer.build) : number) + "…"
+            return RecordingStrings.text("update", table: "Menu", number.isEmpty ? String(offer.build) : number)
         }
 
         func matches(build: String, version: String, channel itemChannel: String?, stage: SPUUserUpdateStage) -> Bool {
@@ -356,7 +356,7 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
 
 extension AppController {
     var readyForUpdateRestart: Bool {
-        !isCapturing && advancedCapture == nil && pendingStillExports == 0 && pendingRecordingUpdates == 0
+        !isCapturing && !isPresenting && advancedCapture == nil && pendingStillExports == 0 && pendingRecordingUpdates == 0
             && !panels.hasBusyRecording && !panels.hasPendingPreview && !editorDirty
             && comparisons.session?.hasAnnotations != true && presentationDepth == 0
     }

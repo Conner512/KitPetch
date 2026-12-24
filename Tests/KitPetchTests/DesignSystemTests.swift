@@ -48,28 +48,29 @@ final class DesignSystemTests: XCTestCase {
         let controller = AppController(defaults: defaults)
         let menu = NSMenu()
         controller.menuNeedsUpdate(menu)
-        XCTAssertTrue(menu.items.contains { $0.title == "检查更新…" })
+        XCTAssertTrue(menu.items.contains { $0.title == menuText("check") })
         XCTAssertFalse(menu.items.contains { $0.title.contains("许可") })
-        for action in [ShortcutAction.area, .window, .screen, .history, .allInOne, .screenText] {
+        for command in [MenuCommand.area, .window, .screen, .history, .allInOne, .screenText] {
+            let action = try XCTUnwrap(command.shortcut)
             let item = try XCTUnwrap(menu.items.first { $0.representedObject as? String == action.rawValue })
-            XCTAssertEqual(item.title, action.title)
+            XCTAssertEqual(item.title, command.title)
             XCTAssertEqual(item.keyEquivalent, String(controller.keys.label(action).suffix(1)).lowercased())
             XCTAssertEqual(item.keyEquivalentModifierMask, [.option, .shift])
             XCTAssertFalse(item.allowsAutomaticKeyEquivalentLocalization)
         }
         controller.keys.assign(KeyChord(keyCode: 18, flags: [.control, .command, .option]), to: .area)
         controller.menuNeedsUpdate(menu)
-        let area = try XCTUnwrap(menu.item(withTitle: ShortcutAction.area.title))
+        let area = try XCTUnwrap(menu.item(withTitle: MenuCommand.area.title))
         XCTAssertEqual(area.keyEquivalent, "1")
         XCTAssertEqual(area.keyEquivalentModifierMask, [.control, .command, .option])
-        XCTAssertEqual(menu.item(withTitle: "设置…")?.keyEquivalent, ",")
-        XCTAssertEqual(menu.item(withTitle: "退出 KitPetch")?.keyEquivalent, "q")
-        // The three desktop pin actions occupy their own group.
-        XCTAssertEqual(menu.items.filter(\.isSeparatorItem).count, 6)
+        XCTAssertEqual(menu.item(withTitle: menuText("settings"))?.keyEquivalent, ",")
+        XCTAssertEqual(menu.item(withTitle: menuText("quit"))?.keyEquivalent, "q")
+        // Capture, clipboard, pins and the fixed commands are separate.
+        XCTAssertEqual(menu.items.filter(\.isSeparatorItem).count, 3)
         controller.keys.assign(KeyChord(keyCode: 2, flags: [.control, .option]), to: .collapsePins)
         controller.keys.assign(KeyChord(keyCode: 32, flags: [.control, .option]), to: .restorePins)
         controller.menuNeedsUpdate(menu)
-        for (action, key) in [(ShortcutAction.collapsePins, "d"), (.restorePins, "u")] {
+        for (action, key) in [(MenuCommand.collapsePins, "d"), (.restorePins, "u")] {
             let item = try XCTUnwrap(menu.item(withTitle: action.title))
             XCTAssertEqual(item.keyEquivalent, key)
             XCTAssertEqual(item.keyEquivalentModifierMask, [.control, .option])

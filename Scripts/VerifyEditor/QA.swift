@@ -114,10 +114,21 @@ func synthetic() -> NSImage {
     ctx.fill(CGRect(x:48,y:32,width:32,height:32))
     return NSImage(cgImage:ctx.makeImage()!,size:CGSize(width:64,height:48))
 }
+// A red-only source mirrored to a separate part of the image. All public
+// output, history and preview checks must cover both rectangles.
+func inset() -> EditorMark {
+    let lens = EditorMagnifier(origin: CGPoint(x: 90, y: 32), factor: 2)
+    return EditorMark(kind: .magnifier(lens), a: CGPoint(x: 56, y: 40),
+                      b: CGPoint(x: 72, y: 56), ink: .blue, weight: 1)
+}
 func isCovered(_ png: Data?, expected: Bool) -> Bool {
     guard let png, let bitmap = NSBitmapImageRep(data:png),
           let middle = bitmap.colorAt(x:bitmap.pixelsWide/2,y:bitmap.pixelsHigh/2)?.usingColorSpace(.deviceRGB),
+          let detail = bitmap.colorAt(x: bitmap.pixelsWide * 106 / 128, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.deviceRGB),
           let outside = bitmap.colorAt(x:0,y:0)?.usingColorSpace(.deviceRGB) else { return false }
+    if expected && (detail.alphaComponent < 0.99 || detail.redComponent + detail.greenComponent + detail.blueComponent > 0.03) {
+        return false
+    }
     return middle.alphaComponent > 0.99 && middle.redComponent < (expected ? 0.01 : 1.01)
         && middle.redComponent >= (expected ? 0 : 0.95) && middle.blueComponent < 0.01
         && middle.greenComponent < (expected ? 0.01 : 0.25) && outside.greenComponent > 0.90
@@ -150,6 +161,7 @@ final class Clock { var now = Date(timeIntervalSince1970: 1800000000) }
         var doc = EditorDocument(image:original)
         let block = EditorMark(kind:.solid,a:CGPoint(x:44.5,y:28.5),b:CGPoint(x:83.5,y:67.5),ink:.black,weight:1)
         doc.put(block)
+        doc.put(inset())
         var edited = doc.flattened()!
         if origin == .overLimit {
             controller.prefs.storageLimitMB = 1
@@ -274,6 +286,7 @@ final class Clock { var now = Date(timeIntervalSince1970: 1800000000) }
         let id = store.add(.image(raw), source: "test")!
         let ref = ShotReference(id: id)
         var doc = EditorDocument(image: original)
+        doc.put(inset())
         doc.put(EditorMark(kind:.solid,a:.init(x:44.5,y:28.5),b:.init(x:83.5,y:67.5),ink:.black,weight:1))
         let edited = doc.flattened()!
         TestDialog.accept = true

@@ -5,6 +5,12 @@ enum RegionAction: Equatable {
     case captureStill, manualScroll, automaticScroll, startRecording
 }
 
+/// Menu presets change only the starting selection. All three use the same
+/// fixed recording rectangle and require an explicit click on Start.
+enum MenuRecordingTarget {
+    case region, window, screen
+}
+
 /// The rectangle is in local AppKit points (origin at the display's bottom left).
 /// The filter follows our process so controls opened *after* selection stay out.
 struct CaptureRegion {
@@ -148,7 +154,7 @@ final class RegionPicker: NSObject {
     private(set) var selectionConfirmed = false
 
     func choose(state: CaptureProgress, hud: CaptureHUD, exclusions: Set<String>,
-                visibility: CaptureVisibility) async throws -> CaptureRegion? {
+                visibility: CaptureVisibility, selection: MenuRecordingTarget = .region) async throws -> CaptureRegion? {
         guard pending == nil else { throw Failure.busy }
         selectionConfirmed = false
         guard !NSScreen.screens.isEmpty else { throw Failure.unavailable }
@@ -159,7 +165,7 @@ final class RegionPicker: NSObject {
             try await withCheckedThrowingContinuation { continuation in
                 pending = continuation
                 session = token
-                show(state: state, hud: hud, visibility: visibility)
+                show(state: state, hud: hud, visibility: visibility, selection: selection)
             }
         } onCancel: {
             Task { @MainActor [weak self] in
@@ -168,7 +174,8 @@ final class RegionPicker: NSObject {
         }
     }
 
-    private func show(state: CaptureProgress, hud: CaptureHUD, visibility: CaptureVisibility) {
+    private func show(state: CaptureProgress, hud: CaptureHUD, visibility: CaptureVisibility,
+                      selection: MenuRecordingTarget) {
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         for event in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.willSleepNotification,
@@ -176,10 +183,13 @@ final class RegionPicker: NSObject {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screenChanged(_:)),
                                                               name: event, object: nil)
         }
-        var recent = state.tool == .video ? RecentCaptureRegion.load() : nil
+        var recent = state.tool == .video && selection == .region ? RecentCaptureRegion.load() : nil
+        let current = NSScreen.screens.first { CaptureGeometry.containsMouse(NSEvent.mouseLocation, in: $0.frame) }
+            ?? NSScreen.main ?? NSScreen.screens.first
         for screen in NSScreen.screens {
             let panel = RegionPanel(displayFrame: screen.frame, screen: screen)
             let surface = RegionSelectionView(screen: screen, state: state, recent: recent)
+            surface.prepareRecording(selection, currentDisplay: screen === current)
             if surface.hasSelection { recent = nil }
             surface.onCancel = { [weak self] in self?.cancel() }
             surface.onStart = { [weak self, weak panel] in
@@ -307,11 +317,13 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
     private let hint = NSTextField(labelWithString: "拖动框选区域")
     private let primary = NSButton()
     private let alternate = NSButton()
+    private lazy var delayButton = AreaDelayButton()
+    var captureDelay: AreaDelay { isStill ? delayButton.delay : .immediate }
     private lazy var full = NSButton(image: NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right",
                                                    accessibilityDescription: "全屏")!, target: self, action: #selector(selectScreen))
     private let isScroll: Bool
     private let isStill: Bool
-    private var twoRows: Bool { visible.width - 16 < (isStill ? 448 : 530) }
+    private var twoRows: Bool { visible.width - 16 < (isStill ? 518 : 530) }
     private var rect: CGRect?
     var hasSelection: Bool { rect != nil }
     private var gesture: (action: RegionGeometry.Drag, start: CGPoint, original: CGRect)?
@@ -413,6 +425,7 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
         stack.addArrangedSubview(dimensions)
         let buttonWidth: CGFloat = narrow ? 76 : 84
         if isStill {
+            controls.addArrangedSubview(delayButton)
             CaptureBarStyle.capsule(full, width: buttonWidth, fill: .quaternaryLabelColor, text: .labelColor)
             controls.addArrangedSubview(full)
             primary.title = "确认截图"
@@ -450,6 +463,18 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
         window?.makeKey()
         window?.makeFirstResponder(self)
         onStart?()
+    }
+
+    func prepareRecording(_ selection: MenuRecordingTarget, currentDisplay: Bool) {
+        guard recordingToolbar != nil else { return }
+        switch selection {
+        case .region: break
+        case .screen:
+            if currentDisplay { setSelection(bounds) }
+        case .window:
+            hint.stringValue = menuText("selectWindow")
+            hint.toolTip = menuText("windowHint")
+        }
     }
 
     @objc private func selectScreen() {
@@ -538,6 +563,7 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
         updateRecordingExtentButton()
         window?.invalidateCursorRects(for: self)
         hint.isHidden = rect != nil
+        if isStill { delayButton.isHidden = rect == nil }
         dimensions.isHidden = rect == nil
         primary.isHidden = false
         primary.isEnabled = rect != nil
@@ -553,7 +579,7 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
             bar.frame = CaptureHUD.frame(around: rect, visible: visible)
             return
         }
-        let width = recordingToolbar?.frame.width ?? min(isStill ? 478 : CaptureHUD.size.width, visible.width - 16)
+        let width = recordingToolbar?.frame.width ?? min(isStill ? 548 : CaptureHUD.size.width, visible.width - 16)
         let height = recordingToolbar?.frame.height ?? (twoRows ? 102 : CaptureHUD.size.height)
         let middle = rect?.midX ?? visible.midX
         let x = min(visible.maxX - width - 8, max(visible.minX + 8, middle - width / 2))

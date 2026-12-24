@@ -59,3 +59,18 @@
 "duration" = "新笔迹保留时间 · %@";
 "permanent" = "常驻";
 "seconds" = "%ld 秒";
+
+/* Presentation */
+"presentation" = "演示模式";
+"presenting" = "演示中";
+"presentationStop" = "结束演示";
+"presentationExpand" = "展开演示工具栏";
+"presentationFold" = "收起演示工具栏";
+"presentationDrag" = "拖动演示工具栏";
+"presentationBusy" = "请先结束演示，再截图或录制。";
+"captureBusy" = "请先结束截图、取字或录制，再开始演示。";
+"presentationInterrupted" = "显示环境已变化，演示已结束。";
+"presentationEscape" = "Esc 被占用，请点击工具栏的退出按钮结束演示。";
+"presentationSmall" = "这块屏幕的可用空间不足，请切换显示器或调整分辨率。";
+"redo" = "重做上一笔";
+"presentationPixels" = "需已有屏幕录制权限才能在本地显示此工具的内容。演示不会启动录屏或保存图像。";

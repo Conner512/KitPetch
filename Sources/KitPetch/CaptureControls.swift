@@ -233,6 +233,41 @@ final class CaptureHUD {
         let selection = region.screenRect
         windows = maskPanels(around: selection, on: NSScreen.screens.map(\.frame))
         windows += outlinePanels(around: selection, on: region.screen.frame, scale: region.screen.backingScaleFactor)
+        showPanels()
+    }
+
+    // The picker (including its field editor) has closed. All remaining
+    // windows are nonactivating, borderless and transparent to mouse input.
+    func showCountdown(_ label: NSTextField, around selection: CGRect, visible: CGRect) {
+        windows = maskPanels(around: selection, on: NSScreen.screens.map(\.frame))
+        windows.append(countdownPanel(label, around: selection, visible: visible))
+        showPanels()
+    }
+
+    func countdownPanel(_ label: NSTextField, around selection: CGRect, visible: CGRect) -> NSPanel {
+        let safe = visible.insetBy(dx: 8, dy: 8)
+        let size = CGSize(width: min(safe.width, ceil(label.fittingSize.width) + 32), height: 34)
+        let x = min(safe.maxX - size.width, max(safe.minX, selection.midX - size.width / 2))
+        let y = min(safe.maxY - size.height, max(safe.minY, selection.midY - size.height / 2))
+        let positions = [CGPoint(x: x, y: selection.minY - size.height - 12),
+                         CGPoint(x: x, y: selection.maxY + 12),
+                         CGPoint(x: selection.maxX + 12, y: y),
+                         CGPoint(x: selection.minX - size.width - 12, y: y)]
+        let origin = positions.first { safe.contains(CGRect(origin: $0, size: size)) }
+            ?? CGPoint(x: x, y: safe.maxY - size.height)
+        let panel = passivePanel(CGRect(origin: CGPoint(x: origin.x.rounded(), y: origin.y.rounded()), size: size))
+        let badge = NSView(frame: CGRect(origin: .zero, size: size))
+        badge.wantsLayer = true
+        badge.layer?.cornerRadius = size.height / 2
+        badge.layer?.backgroundColor = NSColor(white: 0.10, alpha: 0.89).cgColor
+        let height = label.fittingSize.height
+        label.frame = CGRect(x: 0, y: (size.height - height) / 2, width: size.width, height: height)
+        badge.addSubview(label)
+        panel.contentView = badge
+        return panel
+    }
+
+    private func showPanels() {
         for panel in windows {
             let target = panel.frame
             panel.orderFrontRegardless()

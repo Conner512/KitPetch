@@ -1,0 +1,56 @@
+/* Settings */
+"menuBar" = "Menu Bar";
+"subtitle" = "Choose menu items and change their order within groups";
+"instructions" = "Check items to show them. Drag the handles to reorder items within a group. Hiding an item keeps its shortcut, Assistant action and toolbar button available.";
+"reset" = "Restore Default Layout";
+"fixed" = "Settings, Check for Updates and Quit always appear.";
+"drag" = "Drag to reorder within this group";
+"up" = "Move Up";
+"down" = "Move Down";
+"new" = "New feature. Click to mark as seen.";
+"restoreNow" = "Restore All Pins Now";
+
+/* Sections */
+"capture" = "Screenshots & Recording";
+"clipboard" = "Clipboard";
+"pins" = "Pins";
+"other" = "Other";
+
+/* Menu commands */
+"area" = "Capture Area";
+"window" = "Capture Window";
+"screen" = "Capture Full Screen";
+"allInOne" = "Screenshot Toolbar";
+"screenText" = "Capture Text";
+"cancelScreenText" = "Cancel Text Capture";
+"video" = "Record Area";
+"videoWindow" = "Record Window";
+"videoScreen" = "Record Full Screen";
+"selectWindow" = "Click a window";
+"windowHint" = "Click a window to select its visible bounds. The recording area stays fixed if the window moves.";
+"scroll" = "Scrolling Screenshot";
+"restorePreview" = "Restore Preview";
+"history" = "Open Clipboard";
+"pauseHistory" = "Pause History";
+"plainText" = "Paste as Plain Text";
+"enableHistory" = "Enable Clipboard History";
+"paused" = "History Paused";
+"until" = "Paused Until %@";
+"dayAndTime" = "MMM d, HH:mm";
+"resume" = "Resume History";
+"fifteen" = "Pause for 15 Minutes";
+"custom" = "Pause for…";
+"indefinite" = "Pause Indefinitely";
+"collapsePins" = "Collapse All Pins";
+"restorePins" = "Restore All Pins";
+"closePins" = "Close All Pins";
+"shelf" = "Open Dynamic Island";
+"files" = "Open File Tray";
+"playback" = "Playback Controls";
+"music" = "Apple Music Controls";
+"help" = "Help";
+"start" = "Get Started…";
+"settings" = "Settings…";
+"check" = "Check for Updates…";
+"update" = "Update to v%@…";
+"quit" = "Quit KitPetch";

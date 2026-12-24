@@ -4,7 +4,7 @@ import Accelerate
 enum EditorTool: String, CaseIterable {
     case select = "选择", rect = "矩形", filledRect = "实心矩形", ellipse = "椭圆"
     case line = "直线", arrow = "箭头", text = "文字", mask = "遮盖"
-    case number = "编号", pen = "画笔", crop = "裁剪"
+    case number = "编号", pen = "画笔", crop = "裁剪", magnifier = "局部放大"
 
     var symbol: String {
         switch self {
@@ -20,6 +20,7 @@ enum EditorTool: String, CaseIterable {
         case .number: "1.circle.fill"
         case .pen: "pencil.tip"
         case .crop: "crop"
+        case .magnifier: "plus.magnifyingglass"
         }
     }
 }
@@ -71,7 +72,7 @@ struct EditorTextBorder {
 struct EditorMark: Identifiable, Equatable {
     enum Kind: Equatable {
         case rect, filledRect, ellipse, line, arrow, solid, mosaic, blur
-        case text(String), number(Int), pen([CGPoint]), image(EditorPhoto)
+        case text(String), number(Int), pen([CGPoint]), image(EditorPhoto), magnifier(EditorMagnifier)
     }
 
     let id = UUID()
@@ -89,6 +90,9 @@ struct EditorMark: Identifiable, Equatable {
     var wrappedText: String?
     // Preserve the previous crop when a later insertion extends the canvas.
     var clip: CGRect?
+    // A redaction deliberately placed over a callout in the padding
+    // survives later photo joins or deletion of the callout.
+    var masksMargin = false
 
     var photo: EditorPhoto? {
         if case .image(let photo) = kind { return photo }
@@ -138,7 +142,7 @@ struct EditorMark: Identifiable, Equatable {
             return box.insetBy(dx: -weight / 2, dy: -weight / 2)
         default:
             let rect = CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y).standardized
-            return kind == .solid || kind == .mosaic || kind == .blur ? rect.integral : rect
+            return isMask || magnifier != nil ? rect.integral : rect
         }
     }
 
@@ -173,6 +177,7 @@ struct EditorMark: Identifiable, Equatable {
 
     func contains(_ point: CGPoint, tolerance: CGFloat) -> Bool {
         if let clip, !clip.contains(point) { return false }
+        if magnifiedFrame?.insetBy(dx: -tolerance, dy: -tolerance).contains(point) == true { return true }
         if case .number = kind { return hypot(point.x - a.x, point.y - a.y) <= weight / 2 + tolerance }
         if case .pen(let samples) = kind, samples.isEmpty && a == b {
             return hypot(point.x - a.x, point.y - a.y) <= weight / 2 + tolerance
@@ -213,9 +218,17 @@ struct EditorDocument {
             } + 1
         }
 
+        var hasCanvasOverlays: Bool { marks.contains { $0.magnifier != nil || $0.masksMargin } }
+
         var layers: [EditorMark] {
             // Opaque redactions stay above later filters and annotations.
-            photos + marks.filter { $0.photo == nil && $0.kind != .solid } + marks.filter { $0.kind == .solid }
+            let solid = marks.filter { $0.kind == .solid }
+            let annotations = marks.filter { $0.photo == nil && $0.kind != .solid }
+            guard hasCanvasOverlays else { return photos + annotations + solid }
+            let lenses = annotations.filter { $0.magnifier != nil }
+            // Keep every redaction above the insets, regardless of edit order.
+            return photos + annotations.filter { $0.magnifier == nil && !$0.isMask }
+                + lenses + annotations.filter(\.isMask) + solid
         }
     }
 
@@ -249,6 +262,8 @@ struct EditorDocument {
         state.background.layout(content: state.crop.size, scale: scale)
     }
 
+    var canvas: CGRect { layout.canvas(for: state.crop) }
+
     mutating func setBackground(_ background: ShotBackground) {
         commit { $0.background = background }
     }
@@ -259,6 +274,13 @@ struct EditorDocument {
     mutating func commit(_ edit: (inout State) -> Void) {
         var next = state
         edit(&next)
+        if next.crop != state.crop || next.background != state.background {
+            let plan = next.background.layout(content: next.crop.size, scale: scale)
+            if plan.isValid {
+                let canvas = plan.canvas(for: next.crop)
+                next.marks = next.marks.compactMap { $0.fittedMagnifier(crop: next.crop, canvas: canvas) }
+            }
+        }
         guard next != state else { return }
         past.append(state)
         state = next
@@ -302,6 +324,8 @@ struct EditorDocument {
     }
 
     mutating func put(_ mark: EditorMark) {
+        guard var mark = mark.fittedMagnifier(crop: state.crop, canvas: canvas) else { return }
+        if mark.isMask, !state.crop.contains(mark.bounds), state.hasCanvasOverlays { mark.masksMargin = true }
         commit { state in
             if let i = state.marks.firstIndex(where: { $0.id == mark.id }) {
                 state.marks[i] = mark
@@ -354,13 +378,56 @@ struct EditorDocument {
     func draw(in ctx: CGContext, state: State) {
         guard let original else { return }
         let plan = state.background.layout(content: state.crop.size, scale: scale)
-        state.background.draw(in: ctx, layout: plan) { context in
+        let layers = state.layers
+        let overlays = plan.isValid && state.hasCanvasOverlays
+        let lenses = layers.filter { $0.magnifier != nil }
+        let canvas = plan.canvas(for: state.crop)
+        let photos = state.photos
+        let ordinary = overlays ? layers.filter { !$0.isMask && $0.magnifier == nil } : layers
+        let masks = overlays ? layers.filter(\.isMask) : []
+
+        // Render the same native-resolution art for display and source tiles.
+        // This pass has no magnifier callback, so even overlapping, mutually
+        // pointing callouts can never sample one another.
+        func artwork(_ context: CGContext) {
             context.saveGState()
             defer { context.restoreGState() }
-            context.translateBy(x: -state.crop.minX, y: -state.crop.minY)
-            context.clip(to: state.crop)
-            drawContent(in: context, state: state, original: original)
+            context.translateBy(x: canvas.minX, y: canvas.minY)
+            state.background.draw(in: context, layout: plan) { body in
+                body.translateBy(x: -state.crop.minX, y: -state.crop.minY)
+                body.clip(to: state.crop)
+                drawBase(in: body, state: state, original: original, photos: photos)
+                drawMarks(ordinary, in: body, state: state, original: original, photos: photos, area: state.crop)
+            }
         }
+
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.translateBy(x: -canvas.minX, y: -canvas.minY)
+        ctx.clip(to: canvas)
+        artwork(ctx)
+        guard overlays else { return }
+
+        func drawLenses(_ context: CGContext) {
+            for mark in lenses {
+                let source = mark.bounds
+                guard state.crop.contains(source), !source.isEmpty, let lens = mark.magnifier else { continue }
+                lens.draw(source: source, ink: mark.ink, weight: mark.weight, in: context) {
+                    guard let tile = Self.bitmap(width: Int(source.width), height: Int(source.height), source: original)
+                    else { return nil }
+                    tile.translateBy(x: -source.minX, y: -source.minY)
+                    tile.interpolationQuality = .none
+                    artwork(tile)
+                    drawMarks(masks, in: tile, state: state, original: original, photos: photos, area: canvas)
+                    return tile.makeImage()
+                }
+            }
+        }
+        drawLenses(ctx)
+        // A mosaic on the destination filters the actual enlarged pixels.
+        // Masks are also baked into every source before it leaves its tile.
+        drawMarks(masks, in: ctx, state: state, original: original, photos: photos, area: canvas,
+                  overlay: lenses.isEmpty ? nil : drawLenses)
     }
 
     private func drawBase(in ctx: CGContext, state: State, original: CGImage, photos: [EditorMark]) {
@@ -378,10 +445,9 @@ struct EditorDocument {
         }
     }
 
-    private func drawContent(in ctx: CGContext, state: State, original: CGImage) {
-        let photos = state.photos
-        drawBase(in: ctx, state: state, original: original, photos: photos)
-        for mark in state.layers where mark.photo == nil {
+    private func drawMarks(_ layers: [EditorMark], in ctx: CGContext, state: State, original: CGImage,
+                           photos: [EditorMark], area: CGRect, overlay: ((CGContext) -> Void)? = nil) {
+        for mark in layers where mark.photo == nil {
             ctx.saveGState()
             defer { ctx.restoreGState() }
             if let limit = mark.clip { ctx.clip(to: limit) }
@@ -391,7 +457,7 @@ struct EditorDocument {
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             switch mark.kind {
-            case .image: break // Images are beneath the annotation layers.
+            case .image, .magnifier: break // Drawn in their own passes.
             case .rect, .ellipse, .line, .arrow, .pen:
                 if case .pen(let samples) = mark.kind, samples.isEmpty && mark.a == mark.b {
                     ctx.fillEllipse(in: mark.bounds)
@@ -419,7 +485,7 @@ struct EditorDocument {
                 ctx.setBlendMode(.copy)
                 ctx.fill(mark.bounds)
             case .mosaic, .blur:
-                let region = mark.bounds.intersection(mark.clip ?? state.crop).intersection(state.crop)
+                let region = mark.bounds.intersection(mark.clip ?? area).intersection(area)
                 // A small sample or a scrolling viewport need not build a
                 // full blur tile for a redaction outside the drawing clip.
                 guard !region.isEmpty, region.intersects(ctx.boundingBoxOfClipPath) else { continue }
@@ -427,7 +493,9 @@ struct EditorDocument {
                 ctx.setBlendMode(.copy)
                 ctx.interpolationQuality = mark.kind == .mosaic ? .none : .high
                 let masks = state.marks.filter { $0.kind == .solid && $0.bounds.intersects(region) }
-                if let output = effect(mark, original: original, region: region, masks: masks, state: state, photos: photos) {
+                let filtersInset = overlay != nil && state.marks.contains { $0.magnifiedFrame?.intersects(region) == true }
+                if let output = effect(mark, original: original, region: region, masks: masks, state: state,
+                                       photos: photos, overlay: filtersInset ? overlay : nil) {
                     ctx.draw(output, in: region)
                 } else {
                     // Never export an unobscured region if a filter fails.
@@ -460,10 +528,10 @@ struct EditorDocument {
     }
 
     private func effect(_ mark: EditorMark, original: CGImage, region: CGRect, masks: [EditorMark],
-                        state: State, photos: [EditorMark]) -> CGImage? {
+                        state: State, photos: [EditorMark], overlay: ((CGContext) -> Void)?) -> CGImage? {
         // Never sample beyond the crop or bleed protected pixels across a mask's edge.
         let key = "\(region.minX),\(region.minY),\(region.width),\(region.height),\(mark.weight)" as NSString
-        let simple = photos.isEmpty && state.originalClip == nil && state.background.style == .none
+        let simple = photos.isEmpty && state.originalClip == nil && state.background.style == .none && overlay == nil
         let cacheable = simple && masks.isEmpty
         if mark.kind == .blur && cacheable, let cached = blurCache.object(forKey: key) { return cached }
         let source = CGRect(x: region.minX, y: CGFloat(original.height) - region.maxY,
@@ -475,16 +543,19 @@ struct EditorDocument {
             buffer.translateBy(x: -region.minX, y: -region.minY)
             if state.background.style != .none {
                 let plan = state.background.layout(content: state.crop.size, scale: scale)
-                let canvas = CGRect(x: state.crop.minX - plan.content.minX, y: state.crop.minY - plan.content.minY,
-                                    width: plan.size.width, height: plan.size.height)
+                let canvas = plan.canvas(for: state.crop)
                 if plan.isValid { state.background.paint(in: buffer, canvas: canvas, scale: scale) }
             }
             buffer.interpolationQuality = .none
+            buffer.saveGState()
+            buffer.clip(to: state.crop)
             drawBase(in: buffer, state: state, original: original, photos: photos)
+            buffer.restoreGState()
+            overlay?(buffer)
             buffer.setShouldAntialias(false)
             for mask in masks {
                 buffer.setFillColor(mask.ink.color.cgColor)
-                let protected = mask.bounds.intersection(mask.clip ?? state.crop).intersection(region)
+                let protected = mask.bounds.intersection(mask.clip ?? region).intersection(region)
                 if !protected.isEmpty { buffer.fill(protected) }
             }
             if mark.kind == .blur {

@@ -54,7 +54,7 @@ extension AppController {
         guard ensureCaptureAccess() else { return }
         beginStillCapture()
         captureService.capture(mode, visibility: captureVisibility, windowStyle: prefs.windowCaptureStyle,
-                               excluding: excluded) { [weak self] result, target, error in
+                               excluding: excluded, delayKeys: keys) { [weak self] result, target, error in
             guard let self else { return }
             self.finishStillCapture()
             if let error { self.toast(error, warning: true) }
@@ -71,14 +71,14 @@ extension AppController {
     func captureForEditor(_ mode: CaptureMode, reference: ShotReference,
                           completion: @escaping (NSImage?, ShotRestriction?) -> Void) {
         guard let window = editor, editorReference?.sessionID == reference.sessionID,
-              !isCapturing, window.attachedSheet == nil, presentationDepth == 0,
+              !isCapturing, !isPresenting, window.attachedSheet == nil, presentationDepth == 0,
               mode != .screenText, ensureCaptureAccess() else { completion(nil, nil); return }
         closeHistory(animated: false)
         toastPanel?.orderOut(nil)
         beginStillCapture()
         window.orderOut(nil)
         let excluded = prefs.excluded
-        captureService.capture(mode, visibility: captureVisibility, excluding: excluded) { [weak self, weak window] image, _, error in
+        captureService.capture(mode, visibility: captureVisibility, excluding: excluded, delayKeys: keys) { [weak self, weak window] image, _, error in
             guard let self else { return }
             self.finishStillCapture()
             guard let window, window === self.editor, self.editorReference?.sessionID == reference.sessionID else { return }

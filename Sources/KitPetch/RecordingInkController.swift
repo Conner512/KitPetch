@@ -13,6 +13,14 @@ struct RecordingInkHistory {
     private var nextStep = 1
     var cues: [RecordingInkDrawing.Cue] = []
 
+    // Retain only the removed gesture, never a rendered frame or a screen sample.
+    private enum Redo {
+        case mark(RecordingInkMark)
+        case cuts([Int: RecordingInkMark.Cut])
+    }
+    private var undone: [Redo] = []
+    var canRedo: Bool { !undone.isEmpty }
+
     var canUndo: Bool { marks.contains { !$0.tool.transient } }
     var canClear: Bool { marks.contains { !$0.isErased && !$0.tool.transient } }
 
@@ -50,19 +58,51 @@ struct RecordingInkHistory {
     mutating func finish(at time: TimeInterval) {
         guard var mark = current else { return }
         current = nil
-        if [.eraser, .spotlight, .magnifier].contains(mark.tool) { return }
+        if mark.tool == .eraser {
+            if marks.contains(where: { $0.cuts.last?.sequence == mark.sequence }) { undone.removeAll() }
+            return
+        }
+        if [.spotlight, .magnifier].contains(mark.tool) { return }
+        if !mark.tool.transient { undone.removeAll() }
         mark.ended = time
         marks.append(mark)
     }
 
-    mutating func undo() {
+    mutating func undo(allowRedo: Bool = false) {
         guard let action = marks.compactMap({ $0.tool.transient ? nil : $0.cuts.last?.sequence ?? $0.sequence }).max()
         else { return }
         if let i = marks.lastIndex(where: { $0.sequence == action }) {
             if marks[i].tool == .step { nextStep = Int(marks[i].label) ?? nextStep }
-            marks.remove(at: i)
+            let mark = marks.remove(at: i)
+            if allowRedo { undone.append(.mark(mark)) }
         } else {
-            for i in marks.indices where marks[i].cuts.last?.sequence == action { marks[i].cuts.removeLast() }
+            var cuts = [Int: RecordingInkMark.Cut]()
+            for i in marks.indices where marks[i].cuts.last?.sequence == action {
+                let cut = marks[i].cuts.removeLast()
+                if allowRedo { cuts[marks[i].sequence] = cut }
+            }
+            if allowRedo { undone.append(.cuts(cuts)) }
+        }
+    }
+
+    mutating func redo(at time: TimeInterval) {
+        while let action = undone.popLast() {
+            switch action {
+            case .mark(let mark):
+                guard mark.expires > time else { continue }
+                marks.append(mark)
+                if mark.tool == .step { nextStep = (Int(mark.label) ?? nextStep) + 1 }
+            case .cuts(let cuts):
+                var applied = false
+                for i in marks.indices where marks[i].expires > time {
+                    if let cut = cuts[marks[i].sequence] {
+                        marks[i].cuts.append(cut)
+                        applied = true
+                    }
+                }
+                if !applied { continue }
+            }
+            return
         }
     }
 
@@ -114,7 +154,8 @@ private final class RecordingInkCanvas: NSView {
             context.fill(dirtyRect)
         }
         guard let drawing, drawing.visible else { return }
-        drawing.draw(in: context, source: drawing.needsSource ? owner?.output.sourceImage() : nil)
+        drawing.draw(in: context, source: drawing.needsSource ? owner?.sourceImage() : nil,
+                     samples: owner?.pixels?.images ?? [:])
     }
 
     override func resetCursorRects() {
@@ -134,14 +175,21 @@ private final class RecordingInkCanvas: NSView {
     override func cancelOperation(_ sender: Any?) { owner?.onExit?() }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == kVK_Escape { cancelOperation(nil) }
-        else if event.keyCode == kVK_ANSI_Z && event.modifierFlags.contains(.command) { owner?.undo() }
+        else if event.keyCode == kVK_ANSI_Z && event.modifierFlags.contains(.command) {
+            if event.modifierFlags.contains(.shift), owner?.isPresentation == true { owner?.redo() }
+            else { owner?.undo() }
+        }
     }
 }
 
 @MainActor
 final class RecordingInkController: NSObject, NSTextFieldDelegate {
     private let frame: CGRect
-    fileprivate let output: RecordingInkOutput
+    private let output: RecordingInkOutput?
+    var isPresentation: Bool { output == nil }
+    fileprivate let pixels: PresentationPixels?
+    var supportsPixels: Bool { output != nil || pixels?.allowed() == true }
+    fileprivate func sourceImage() -> CGImage? { output?.sourceImage() }
     private let panel: RecordingInkPanel
     private let canvas: RecordingInkCanvas
     private var history: RecordingInkHistory
@@ -156,7 +204,7 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
     private var now: TimeInterval { (pausedAt ?? ProcessInfo.processInfo.systemUptime) - pausedTotal }
     private var interactive: Bool { active && !hidden && pausedAt == nil }
     private var drawing: Bool { interactive && enabled }
-    private var lastUndo = false, lastClear = false
+    private var lastUndo = false, lastClear = false, lastRedo = false
 
     var enabled = false {
         didSet {
@@ -209,11 +257,13 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
     }
     static var canShowKeys: Bool { AXIsProcessTrusted() || CGPreflightListenEventAccess() }
     var canUndo: Bool { history.canUndo }
+    var canRedo: Bool { history.canRedo }
     var canClear: Bool { history.canClear }
     var onChange: (() -> Void)?
     var onExit: (() -> Void)?
 
-    init(frame: CGRect, output: RecordingInkOutput) {
+    init(frame: CGRect, output: RecordingInkOutput?, pixels: PresentationPixels? = nil) {
+        self.pixels = pixels
         self.frame = frame
         self.output = output
         let rect = CGRect(origin: .zero, size: frame.size)
@@ -223,6 +273,10 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
                                   backing: .buffered, defer: false)
         super.init()
         canvas.owner = self
+        pixels?.onChange = { [weak self] in
+            self?.canvas.needsDisplay = true
+            if self?.supportsPixels == false { self?.onChange?() }
+        }
         panel.animationBehavior = .none
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         panel.isOpaque = false
@@ -277,17 +331,26 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
         timer = nil
         monitors.removeAll()
         endText(commit: false)
+        pixels?.stop()
         canvas.drawing = nil
+        panel.ignoresMouseEvents = true
         panel.orderOut(nil)
         panel.close()
-        output.publish(size: frame.size, needsSource: false, draw: nil)
+        output?.publish(size: frame.size, needsSource: false, draw: nil)
         history = RecordingInkHistory(bounds: canvas.bounds)
     }
 
     func undo() {
         if editor != nil { endText(commit: false); return }
         history.finish(at: now)
-        history.undo()
+        history.undo(allowRedo: isPresentation)
+        refresh()
+    }
+
+    func redo() {
+        guard isPresentation, editor == nil else { return }
+        history.finish(at: now)
+        history.redo(at: now)
         refresh()
     }
 
@@ -432,16 +495,18 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
         timer = nil
         guard active else { return }
         let snapshot = history.drawing(at: now)
+        pixels?.update(interactive && snapshot.needsSource ? snapshot : nil)
         canvas.drawing = snapshot
         canvas.needsDisplay = true
         if snapshot.visible {
-            output.publish(size: frame.size, needsSource: snapshot.needsSource) { context, source in
+            output?.publish(size: frame.size, needsSource: snapshot.needsSource) { context, source in
                 snapshot.draw(in: context, source: source)
             }
         } else {
-            output.publish(size: frame.size, needsSource: false, draw: nil)
+            output?.publish(size: frame.size, needsSource: false, draw: nil)
         }
-        if lastUndo != canUndo || lastClear != canClear {
+        if lastUndo != canUndo || lastClear != canClear || lastRedo != canRedo {
+            lastRedo = canRedo
             lastUndo = canUndo
             lastClear = canClear
             onChange?()
@@ -458,7 +523,7 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
             $0.tool == .laser && time - $0.points.last!.time <= 0.38
         }
         let next = animated ? 1.0 / 30 : max(1.0 / 30, expiry - time - 0.34)
-        let sample = snapshot.needsSource && !hidden
+        let sample = output != nil && snapshot.needsSource && !hidden
         let delay = sample ? min(next, 1.0 / 24) : next
         guard delay.isFinite else { return }
         let repaintOnly = delay < next

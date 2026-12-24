@@ -61,8 +61,10 @@ extension EditorDocument {
             // A crop can cut through earlier photos or text. Their discarded
             // pixels must not return when the canvas grows in that direction.
             next.marks = state.marks.compactMap { mark in
+                if mark.magnifier != nil { return mark }
                 var copy = mark
-                let limit = (mark.clip ?? crop).intersection(crop)
+                let area = mark.masksMargin ? canvas : crop
+                let limit = (mark.clip ?? area).intersection(area)
                 let margin = mark.photo != nil ? 0 : 5 * mark.weight
                 let bounds = mark.bounds.insetBy(dx: -margin, dy: -margin)
                 guard limit.intersects(bounds) else { return nil }

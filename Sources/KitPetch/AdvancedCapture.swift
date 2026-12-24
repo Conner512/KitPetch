@@ -74,12 +74,12 @@ final class AdvancedCapture {
         state = CaptureProgress(tool: tool, video: owner.prefs.videoFormat)
     }
 
-    func choose() {
+    func choose(selection: MenuRecordingTarget = .region) {
         Task { [weak self] in
             guard let self, current, state.phase == .selecting else { return }
             do {
                 guard let result = try await picker.choose(state: state, hud: hud, exclusions: exclusions,
-                                                          visibility: visibility) else { close(); return }
+                                                          visibility: visibility, selection: selection) else { close(); return }
                 guard current else { return }
                 region = result
                 // The HUD is already visible. Watch for display changes even

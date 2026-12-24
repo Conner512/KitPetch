@@ -1,0 +1,4 @@
+"magnifier.name" = "Magnify";
+"magnifier.hint" = "Magnify · Select an area, then drag the inset or a source corner to adjust it.\nHold ⌥ to draw over a mark.";
+"magnifier.factor" = "Magnification";
+"magnifier.fit" = "Magnification is limited by the canvas. Select a smaller source or add background space.";

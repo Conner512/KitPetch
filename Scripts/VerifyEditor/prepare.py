@@ -3,13 +3,15 @@ import hashlib
 import shutil
 root = Path(__file__).resolve().parent
 src = root.parents[1] / "Sources/KitPetch"
-for name in ["StillFormat", "StillExport", "EditorDocument", "EditorComposition", "EditorPhoto",
+for name in ["StillFormat", "StillExport", "EditorDocument", "EditorMagnifier", "EditorComposition", "EditorPhoto",
              "WindowCaptureStyle", "ShotBackground", "FileReferences", "ManagedRecording", "HistoryStore",
-             "Preferences", "AssistantPreferences", "CaptureTools", "ShotRestriction", "PreviewAttachment",
+             "Preferences", "MenuPreferences", "AssistantPreferences", "RecordingStrings", "CaptureTools", "ShotRestriction", "PreviewAttachment",
              "ComparisonPolicy", "ClipboardSource", "ClipboardScreenshot",
              "ClipboardService", "ClipboardServicePaste"]:
     shutil.copyfile(src / f"{name}.swift",root / f"{name}.swift")
 # Keep the preference models, without the app's timers, Carbon registration or settings views.
+placement = (src / "RecordingPlacement.swift").read_text()
+(root / "RecordingPlacement.swift").write_text(placement[:placement.index("/// All frames")])
 pause = (src / "HistoryPause.swift").read_text()
 (root / "HistoryPause.swift").write_text(pause[:pause.index("extension AppController {")])
 keys = (src / "HotKeys.swift").read_text()

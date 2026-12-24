@@ -98,8 +98,9 @@ final class EditorColorPickingTests: XCTestCase {
             // Hit the real eyedropper inside this private, headless window.
             window.orderFrontRegardless()
             try await refresh()
+            let picker = try XCTUnwrap(ImageEditorLayout(size: size).controlPoint(.pickColor))
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: 1000, y: 296),
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: picker,
                     modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                     windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
                 window.sendEvent(event)

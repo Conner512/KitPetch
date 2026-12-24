@@ -92,6 +92,11 @@ struct Preferences: Codable, Equatable {
         }
     }
     var autoCopy = true
+    private var storedMenu: MenuPreferences?
+    var menu: MenuPreferences {
+        get { storedMenu ?? MenuPreferences() }
+        set { storedMenu = newValue }
+    }
     private var storedAssistant: AssistantPreferences?
     var assistant: AssistantPreferences {
         get { storedAssistant ?? AssistantPreferences() }

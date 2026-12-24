@@ -1,0 +1,56 @@
+/* Settings */
+"menuBar" = "菜单栏";
+"subtitle" = "显示或隐藏菜单项，调整组内顺序";
+"instructions" = "勾选要显示的功能，拖动右侧手柄调整组内顺序。隐藏菜单项不影响快捷键、助手或截图工具栏。";
+"reset" = "恢复默认布局";
+"fixed" = "设置、检查更新和退出始终保留。";
+"drag" = "拖动调整组内顺序";
+"up" = "上移";
+"down" = "下移";
+"new" = "新功能，点按标为已读";
+"restoreNow" = "立即恢复全部贴图";
+
+/* Sections */
+"capture" = "截图与录制";
+"clipboard" = "剪贴板";
+"pins" = "贴图";
+"other" = "其他";
+
+/* Menu commands */
+"area" = "区域截图";
+"window" = "窗口截图";
+"screen" = "全屏截图";
+"allInOne" = "截图工具栏";
+"screenText" = "屏幕取字";
+"cancelScreenText" = "取消屏幕取字";
+"video" = "区域录制";
+"videoWindow" = "窗口录制";
+"videoScreen" = "全屏录制";
+"selectWindow" = "点选窗口";
+"windowHint" = "点按窗口选取当前可见范围。录制范围固定，不随窗口移动。";
+"scroll" = "滚动截图";
+"restorePreview" = "恢复预览";
+"history" = "打开剪贴板";
+"pauseHistory" = "暂停记录";
+"plainText" = "纯文本粘贴";
+"enableHistory" = "开启历史记录";
+"paused" = "记录已暂停";
+"until" = "暂停至 %@";
+"dayAndTime" = "M月d日 HH:mm";
+"resume" = "恢复记录";
+"fifteen" = "暂停 15 分钟";
+"custom" = "暂停一段时间…";
+"indefinite" = "一直暂停";
+"collapsePins" = "收起全部贴图";
+"restorePins" = "恢复全部贴图";
+"closePins" = "关闭全部贴图";
+"shelf" = "打开灵动岛";
+"files" = "打开文件托盘";
+"playback" = "播放控制";
+"music" = "Apple Music 控制";
+"help" = "使用帮助";
+"start" = "开始使用…";
+"settings" = "设置…";
+"check" = "检查更新…";
+"update" = "更新到 v%@…";
+"quit" = "退出 KitPetch";

@@ -47,7 +47,7 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertEqual(height - regular.size.height, 30)
     }
 
-    @MainActor func testSettingsFirstAndRecordingSeparatedFromCaptureWithUpdateAvailable() async throws {
+    @MainActor func testDefaultLayoutKeepsCaptureTogetherAndUsesOneUpdateRow() async throws {
         _ = NSApplication.shared
         let suite = "KitPetch.StatusMenu.Groups." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -63,20 +63,24 @@ final class StatusMenuTests: XCTestCase {
         controller.menuNeedsUpdate(menu)
         let groups = menu.items.split(whereSeparator: \.isSeparatorItem).map { $0.map(\.title) }
         XCTAssertEqual(groups, [
-            ["设置…"],
-            ["截图工具栏", "区域截图", "窗口截图", "全屏截图", "滚动截图", "屏幕取字"],
-            ["屏幕录制", "恢复预览"],
-            ["打开剪贴板", "打开文件托盘", "暂停记录"],
-            ["收起全部贴图", "恢复全部贴图", "关闭全部贴图"],
-            ["更新到 v1.1…", "使用帮助"],
-            ["退出 KitPetch"]
+            [MenuCommand.area, .window, .screen, .allInOne, .screenText, .video, .videoWindow, .videoScreen].map(\.title),
+            [MenuCommand.history, .pauseHistory].map(\.title),
+            [MenuCommand.collapsePins, .restorePins].map(\.title),
+            [menuText("settings"), try XCTUnwrap(updates.menuUpdate?.title), menuText("quit")]
         ])
-        let recovery = try XCTUnwrap(menu.item(withTitle: "恢复预览"))
+        XCTAssertEqual(menu.items.filter(\.isSeparatorItem).count, 3)
+        for command in [MenuCommand.scroll, .restorePreview, .presentation, .shelf] {
+            XCTAssertNil(menu.item(withTitle: command.title))
+            controller.prefs.menu.show(command, true)
+        }
+        controller.menuNeedsUpdate(menu)
+        XCTAssertNotNil(menu.item(withTitle: menuText("files")))
+        let recovery = try XCTUnwrap(menu.item(withTitle: MenuCommand.restorePreview.title))
         XCTAssertEqual(recovery.representedObject as? String, ShortcutAction.restorePreview.rawValue)
         XCTAssertEqual(recovery.keyEquivalent, "")
         XCTAssertNil(recovery.toolTip)
         XCTAssertNotNil(recovery.action)
-        let check = try XCTUnwrap(menu.item(withTitle: "更新到 v1.1…"))
+        let check = try XCTUnwrap(menu.item(withTitle: try XCTUnwrap(updates.menuUpdate?.title)))
         XCTAssertTrue(check.target === controller)
         XCTAssertEqual(check.action, NSSelectorFromString("showUpdate:"))
         XCTAssertEqual(check.representedObject as? AppUpdates.MenuUpdate, updates.menuUpdate)
@@ -85,7 +89,7 @@ final class StatusMenuTests: XCTestCase {
             DispatchQueue.main.async { continuation.resume() }
         }
         XCTAssertNil(controller.settings)
-        for tool in [CaptureTool.scroll, .video] {
+        for tool in [MenuCommand.scroll, .video] {
             let item = try XCTUnwrap(menu.item(withTitle: tool.title))
             XCTAssertEqual(item.representedObject as? String, tool.rawValue)
             XCTAssertEqual(item.keyEquivalent, tool == .scroll ? "l" : "r")
@@ -109,7 +113,7 @@ final class StatusMenuTests: XCTestCase {
         let menu = NSMenu()
         func check(_ collapse: Bool, _ restore: Bool) throws {
             app.menuNeedsUpdate(menu)
-            for (action, available) in [(ShortcutAction.collapsePins, collapse), (.restorePins, restore)] {
+            for (action, available) in [(MenuCommand.collapsePins, collapse), (.restorePins, restore)] {
                 let item = try XCTUnwrap(menu.item(withTitle: action.title))
                 XCTAssertEqual(item.isEnabled, available)
                 XCTAssertEqual(item.representedObject as? String, action.rawValue)
@@ -126,7 +130,8 @@ final class StatusMenuTests: XCTestCase {
         try check(true, true)
         app.handle(.collapsePins)
         try check(false, true)
-        XCTAssertEqual(menu.item(withTitle: "已收起的贴图")?.submenu?.numberOfItems, 2)
+        XCTAssertNil(menu.item(withTitle: "已收起的贴图"))
+        XCTAssertEqual(panels.collapsedPins.count, 2)
         app.handle(.restorePins)
         try check(true, false)
         XCTAssertNil(menu.item(withTitle: "已收起的贴图"))
@@ -138,8 +143,8 @@ final class StatusMenuTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let menu = NSMenu()
-        for (history, paused, title) in [(true, false, "暂停记录"), (true, true, "记录已暂停"),
-                                         (false, false, "开启历史记录")] {
+        for (history, paused, title) in [(true, false, menuText("pauseHistory")), (true, true, menuText("paused")),
+                                         (false, false, menuText("enableHistory"))] {
             var prefs = Preferences()
             prefs.completeOnboarding(history: history)
             prefs.paused = paused
@@ -153,15 +158,18 @@ final class StatusMenuTests: XCTestCase {
             XCTAssertNotNil(command.image)
             if history {
                 let options = try XCTUnwrap(command.submenu)
-                XCTAssertEqual(options.item(withTitle: "恢复记录") != nil, paused)
-                XCTAssertNotNil(options.item(withTitle: "暂停 15 分钟"))
-                XCTAssertNotNil(options.item(withTitle: "一直暂停"))
+                XCTAssertEqual(options.item(withTitle: menuText("resume")) != nil, paused)
+                XCTAssertNotNil(options.item(withTitle: menuText("fifteen")))
+                XCTAssertNotNil(options.item(withTitle: menuText("indefinite")))
             } else {
                 XCTAssertNil(command.submenu)
                 XCTAssertNotNil(command.action)
             }
             menu.update()
-            XCTAssertEqual(menu.item(withTitle: "关闭全部贴图")?.isEnabled, false)
+            XCTAssertNil(menu.item(withTitle: MenuCommand.closePins.title))
+            controller.prefs.menu.show(.closePins, true)
+            controller.menuNeedsUpdate(menu)
+            XCTAssertEqual(menu.item(withTitle: MenuCommand.closePins.title)?.isEnabled, false)
             XCTAssertTrue(command.isEnabled)
         }
     }

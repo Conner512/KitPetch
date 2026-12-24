@@ -3,9 +3,9 @@ import Carbon.HIToolbox
 
 enum ShortcutAction: String, CaseIterable, Codable {
     case area, window, screen, history, plainText, allInOne, screenText, scroll, video, restorePreview
-    case collapsePins, restorePins
+    case collapsePins, restorePins, presentation
 
-    static let captureCommands: [Self] = [.allInOne, .area, .window, .screen, .scroll, .screenText, .video, .restorePreview]
+    static let captureCommands: [Self] = [.allInOne, .area, .window, .screen, .scroll, .screenText, .video, .presentation, .restorePreview]
 
     static let pinCommands: [Self] = [.collapsePins, .restorePins]
 
@@ -17,6 +17,7 @@ enum ShortcutAction: String, CaseIterable, Codable {
         case .screen: return "全屏截图"
         case .scroll: return CaptureTool.scroll.title
         case .video: return CaptureTool.video.title
+        case .presentation: return RecordingStrings.text("presentation")
         case .screenText: return "屏幕取字"
         case .history: return "打开剪贴板"
         case .restorePreview: return "恢复预览"
@@ -29,7 +30,7 @@ enum ShortcutAction: String, CaseIterable, Codable {
     var standard: KeyChord? {
         let key: Int
         switch self {
-        case .restorePreview, .collapsePins, .restorePins: return nil
+        case .restorePreview, .collapsePins, .restorePins, .presentation: return nil
         case .allInOne: key = kVK_ANSI_S
         case .area: key = kVK_ANSI_A
         case .window: key = kVK_ANSI_W
@@ -150,7 +151,7 @@ struct KeyChord: Codable, Hashable {
     }
 
     // Restrict the extra global shortcut to Esc and to the explicit foreground
-    // recognition job. No keyboard monitor is needed for other apps.
+    // operation. No keyboard monitor is needed for other apps.
     @discardableResult func setEscape(_ action: (() -> Void)?) -> Bool {
         if let escapeRef { UnregisterEventHotKey(escapeRef) }
         escapeRef = nil
@@ -342,6 +343,13 @@ struct KeyChord: Codable, Hashable {
     @discardableResult
     func consumeLocal(_ event: NSEvent) -> Bool {
         guard running, recording == nil else { return false }
+        // Events delivered directly to a frontmost KitPetch control can
+        // bypass Carbon. Reserve only plain Escape for the active operation.
+        if let escape, event.type == .keyDown, event.keyCode == kVK_Escape,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            if !event.isARepeat { escape() }
+            return true
+        }
         if event.type == .systemDefined, let ref = event.eventRef,
            let carbon = registry as? CarbonHotKeyRegistry {
             return carbon.receive(EventRef(ref))

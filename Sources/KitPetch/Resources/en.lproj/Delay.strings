@@ -1,0 +1,7 @@
+"delay" = "Capture delay";
+"immediate" = "Immediately";
+"seconds" = "%d seconds";
+"short" = "%ds";
+"countdown" = "%ds  ·  Esc to cancel";
+"changed" = "The display or selection changed. Select the area again.";
+"escape" = "Esc is unavailable. The delayed screenshot was cancelled.";

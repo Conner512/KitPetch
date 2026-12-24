@@ -9,7 +9,7 @@ struct ImageEditorLayout {
     static let groups: [[EditorTool]] = [
         [.select, .crop],
         [.rect, .filledRect, .ellipse, .line, .arrow],
-        [.text, .number, .pen, .mask]
+        [.text, .number, .pen, .mask, .magnifier]
     ]
 
     let compact: Bool
@@ -25,10 +25,13 @@ struct ImageEditorLayout {
         footerHeight = compact ? 42 : 54
         styleHeight = compact ? 50 : 62
         let headerHeight = EditorMetrics.headerHeight(compact: compact)
-        // The twelfth control fills the last open slot in the two-column rail.
-        // On short single-column windows leave room for both dividers and insets.
+        // Reserve spacing for dividers and insets even at minimum height.
         let railRoom = size.height - headerHeight - footerHeight - 24 - 22 - 12
-        buttonSize = compact ? 36 : min(40, floor(railRoom / 12))
+        let rows = Self.groups.reduce(0) { [compact] count, group in
+            let controls = group.count + (group.contains(.arrow) ? 1 : 0)
+            return count + (compact ? (controls + 1) / 2 : controls)
+        }
+        buttonSize = min(compact ? 36 : 40, floor(railRoom / CGFloat(rows)))
         viewport = CGSize(width: max(1, size.width - 20 - railWidth - 20),
                           height: max(1, size.height - headerHeight - footerHeight - styleHeight))
     }
@@ -429,7 +432,7 @@ struct ImageEditorView: View {
         }
         .buttonStyle(EditorIconStyle(chosen: chosen))
         .frame(width: size, height: size)
-        .accessibilityLabel(tool.rawValue)
+        .accessibilityLabel(tool == .magnifier ? RecordingStrings.text("magnifier.name", table: "Editor") : tool.rawValue)
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .help(toolHint(tool))
     }
@@ -473,6 +476,7 @@ struct ImageEditorView: View {
     private func toolHint(_ tool: EditorTool) -> String {
         let hint: String
         switch tool {
+        case .magnifier: return RecordingStrings.text("magnifier.hint", table: "Editor")
         case .crop: return "裁剪 · 拖出需要保留的区域"
         case .select: return "选择 · 绘制时也能直接拖动标注，双击修改文字"
         case .mask: hint = "遮盖 · 不透明遮盖、马赛克或模糊"
@@ -490,6 +494,7 @@ struct ImageEditorView: View {
         }
         switch mark.kind {
         case .image: return nil
+        case .magnifier: return .magnifier
         case .rect: return .rect
         case .filledRect: return .filledRect
         case .ellipse: return .ellipse
@@ -558,7 +563,7 @@ struct ImageEditorView: View {
                               delete: deleteSelection)
         } else {
             HStack(spacing: tool == .text ? (compact ? 8 : 10) : (compact ? 10 : 14)) {
-                Text(tool.rawValue)
+                Text(tool == .magnifier ? RecordingStrings.text("magnifier.name", table: "Editor") : tool.rawValue)
                 Divider().frame(height: 22)
                 EditorPalette(selection: inkBinding)
                 sizeControl(for: tool)
@@ -587,6 +592,20 @@ struct ImageEditorView: View {
 
     @ViewBuilder private func sizeControl(for tool: EditorTool) -> some View {
         switch tool {
+        case .magnifier:
+            let limit = activeMark.map { EditorMagnifier.limit(for: $0.bounds, in: document.canvas) } ?? 8
+            let selection = Binding<CGFloat>(get: { activeMark?.magnifier?.factor ?? brush.magnification }, set: { ratio in
+                if let mark = activeMark { document.setMagnification(ratio, for: mark.id) }
+                else { brush.magnification = ratio }
+            })
+            let choices = Set(EditorMagnifier.levels.filter { $0 <= limit } + [selection.wrappedValue]).sorted()
+            Picker(RecordingStrings.text("magnifier.factor", table: "Editor"), selection: selection) {
+                ForEach(choices, id: \.self) { factor in
+                    Text("\(Double(factor).formatted(.number.precision(.fractionLength(0...2))))×").tag(factor)
+                }
+            }
+            .fixedSize()
+            .help(RecordingStrings.text(limit < 8 ? "magnifier.fit" : "magnifier.hint", table: "Editor"))
         case .text:
             EditorSizePicker(name: "字号", selection: weightBinding($brush.fontSize),
                              choices: [12, 14, 16, 18, 22, 26, 32, 40, 48, 64, 80])

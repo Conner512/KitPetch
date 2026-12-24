@@ -65,8 +65,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let captureService = CaptureService()
     let capturePalette = CapturePalette()
     var advancedCapture: AdvancedCapture?
+    var presentationSession: PresentationSession?
+    var isPresenting: Bool { presentationSession != nil }
     private var stillCaptureActive = false
-    private var pendingShortcut: ShortcutAction?
+    private var pendingShortcut: (action: ShortcutAction, selection: MenuRecordingTarget)?
     var pendingRecordingUpdates = 0
     var pendingStillExports = 0
     let imageText: HistoryImageText
@@ -293,6 +295,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        stopPresentation()
         pendingShortcut = nil
         closeHistory(animated: false)
         assistant?.hide()
@@ -403,7 +406,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // Size the actual set of commands, including the short recording menu.
         defer {
             StatusMenuLayout.apply(to: menu, availableHeight: screen?.visibleFrame.height ?? .infinity,
-                                   fullMenu: prefs.onboarded && advancedCapture == nil)
+                                   fullMenu: prefs.onboarded && advancedCapture == nil && !isPresenting)
         }
         @discardableResult
         func add(_ name: String, _ icon: String, _ action: Selector?, localKey: String = "") -> NSMenuItem {
@@ -416,15 +419,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             menu.addItem(item)
             return item
         }
-        func shortcut(_ action: ShortcutAction, enabled: Bool = true) {
-            let item = add(action.title, action.icon, #selector(menuShortcut(_:)))
-            item.isEnabled = enabled
-            item.representedObject = action.rawValue
-            keys.configureMenuShortcut(item, for: action)
-        }
-
         if !prefs.onboarded {
-            add("开始使用…", "hand.wave", #selector(openSettings))
+            add(menuText("start"), "hand.wave", #selector(openSettings))
+            menu.addItem(.separator())
+        } else if let session = presentationSession {
+            add(RecordingStrings.text("presentationStop"), "xmark.circle", #selector(endPresentation(_:)))
+                .representedObject = session.id
+            menu.addItem(.separator())
         } else if let session = advancedCapture {
             if let pause = session.pauseTitle {
                 add(pause, pause == "暂停录制" ? "pause.circle" : "play.circle", #selector(pauseAdvanced(_:)))
@@ -435,46 +436,50 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             item.isEnabled = session.canEnd
             return
         } else {
-            add("设置…", "gearshape", #selector(openSettings), localKey: ",")
-            menu.addItem(.separator())
-            shortcut(.allInOne)
-            shortcut(.area)
-            shortcut(.window)
-            shortcut(.screen)
-            shortcut(.scroll)
-            if screenText.active {
-                add("取消屏幕取字", "xmark.circle", #selector(cancelScreenText))
-            } else { shortcut(.screenText) }
-            menu.addItem(.separator())
-            shortcut(.video)
-            shortcut(.restorePreview)
-            menu.addItem(.separator())
-            shortcut(.history)
-            if prefs.fileTray || prefs.musicControls {
-                let playback = prefs.playbackSource == .system ? "播放控制" : "Apple Music 控制"
-                add(prefs.fileTray ? "打开文件托盘" : playback, prefs.fileTray ? "tray" : "play.circle", #selector(openShelf))
+            let layout = prefs.menu
+            for group in MenuGroup.allCases {
+                let start = menu.numberOfItems
+                for command in layout.commands(in: group) where layout.visible.contains(command) {
+                    switch command {
+                    case .screenText where screenText.active:
+                        add(menuText("cancelScreenText"), "xmark.circle", #selector(cancelScreenText))
+                    case .pauseHistory where prefs.history:
+                        let item = add(prefs.historyPause.menuTitle, prefs.recording ? "pause.circle" : "play.circle", nil)
+                        item.submenu = historyPauseMenu()
+                    case .pauseHistory:
+                        add(menuText("enableHistory"), "play.circle", #selector(enableHistory))
+                    case .shelf:
+                        guard prefs.fileTray || prefs.musicControls else { continue }
+                        let playback = prefs.playbackSource == .system ? "playback" : "music"
+                        add(menuText(prefs.fileTray ? "files" : playback), prefs.fileTray ? "tray" : "play.circle", #selector(openShelf))
+                    case .help:
+                        add(command.title, command.icon, #selector(help))
+                    case .closePins:
+                        add(command.title, command.icon, #selector(closePins)).isEnabled = panels.hasPins
+                    default:
+                        let item = add(command.title, command.icon, #selector(menuShortcut(_:)))
+                        item.representedObject = command.rawValue
+                        if command == .collapsePins { item.isEnabled = panels.hasVisiblePins }
+                        if command == .restorePins { item.isEnabled = panels.hasCollapsedPins }
+                        if let shortcut = command.shortcut { keys.configureMenuShortcut(item, for: shortcut) }
+                        if command == .videoWindow { item.toolTip = menuText("windowHint") }
+                    }
+                }
+                if menu.numberOfItems > start { menu.addItem(.separator()) }
             }
-            if prefs.history {
-                let item = add(prefs.historyPause.menuTitle, prefs.recording ? "pause.circle" : "play.circle", nil)
-                item.submenu = historyPauseMenu()
-            } else {
-                add("开启历史记录", "play.circle", #selector(enableHistory))
-            }
-            menu.addItem(.separator())
-            shortcut(.collapsePins, enabled: panels.hasVisiblePins)
-            shortcut(.restorePins, enabled: panels.hasCollapsedPins)
-            if panels.hasCollapsedPins {
-                add("已收起的贴图", "pin", nil).submenu = panels.collapsedPinMenu()
-            }
-            add("关闭全部贴图", "pin.slash", #selector(closePins)).isEnabled = panels.hasPins
-            menu.addItem(.separator())
-            let update = updates.menuUpdate
-            add(update?.title ?? "检查更新…", update == nil ? "arrow.triangle.2.circlepath" : "arrow.down.circle.fill",
-                #selector(showUpdate(_:))).representedObject = update
-            add("使用帮助", "questionmark.circle", #selector(help))
         }
-        menu.addItem(.separator())
-        add("退出 KitPetch", "power", #selector(quit), localKey: "q")
+        if prefs.onboarded {
+            add(menuText("settings"), "gearshape", #selector(openSettings), localKey: ",")
+            let update = updates.menuUpdate
+            add(update?.title ?? menuText("check"), update == nil ? "arrow.triangle.2.circlepath" : "arrow.down.circle.fill",
+                #selector(showUpdate(_:))).representedObject = update
+        }
+        add(menuText("quit"), "power", #selector(quit), localKey: "q")
+    }
+
+    @objc private func endPresentation(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID, id == presentationSession?.id else { return }
+        stopPresentation()
     }
 
     @objc private func pauseAdvanced(_ sender: NSMenuItem) {
@@ -492,10 +497,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     @objc private func menuShortcut(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let action = ShortcutAction(rawValue: raw) else { return }
-        requestShortcut(action)
+        guard let raw = sender.representedObject as? String, let command = MenuCommand(rawValue: raw) else { return }
+        switch command {
+        case .videoWindow: requestShortcut(.video, selection: .window)
+        case .videoScreen: requestShortcut(.video, selection: .screen)
+        default:
+            if let shortcut = command.shortcut { requestShortcut(shortcut) }
+        }
     }
     @objc private func showUpdate(_ sender: NSMenuItem) {
+        presentationSession?.hud.usePointer()
         // The menu is frozen during tracking. Only request the version the user actually saw.
         let update = sender.representedObject as? AppUpdates.MenuUpdate
         DispatchQueue.main.async { [weak self] in self?.updates.check(requesting: update) }
@@ -522,14 +533,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
 
-    private func requestShortcut(_ action: ShortcutAction) {
+    private func requestShortcut(_ action: ShortcutAction, selection: MenuRecordingTarget = .region) {
         guard prefs.onboarded else { return }
         statusMenuSession?.dismiss()
         if action == .plainText {
             pasteAsPlainText()
             return
         }
-        pendingShortcut = action
+        pendingShortcut = (action, selection)
         resumeShortcut()
     }
 
@@ -539,8 +550,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard pendingShortcut != nil else { return }
         RunLoop.main.perform(inModes: [.default, .modalPanel]) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, let action = self.pendingShortcut else { return }
-                self.handle(action)
+                guard let self, let pending = self.pendingShortcut else { return }
+                self.handle(pending.action, selection: pending.selection)
             }
         }
     }
@@ -566,25 +577,38 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         resumeShortcut()
     }
 
-    func handle(_ action: ShortcutAction) {
+    func handle(_ action: ShortcutAction, selection: MenuRecordingTarget = .region) {
         pendingShortcut = nil
         guard prefs.onboarded else { return }
+        if isPresenting && ShortcutAction.captureCommands.contains(action) && action != .restorePreview {
+            if action == .presentation { presentationSession?.reveal() }
+            else { toast(RecordingStrings.text("presentationBusy"), warning: true) }
+            return
+        }
+        if [.history, .restorePreview, .restorePins, .plainText].contains(action) {
+            presentationSession?.hud.usePointer()
+        }
+        // Never stop a recording or queue an unexpected presentation after it ends.
+        if action == .presentation && (advancedCapture != nil || screenText.active || stillCaptureActive) {
+            toast(RecordingStrings.text("captureBusy"), warning: true)
+            return
+        }
         let route = ShortcutRoute.resolve(action, stillActive: stillCaptureActive,
                                           session: advancedCapture.map { ($0.tool, $0.phase) })
         switch route {
         case .replaceStill:
-            pendingShortcut = action
+            pendingShortcut = (action, selection)
             captureService.cancelSelectionForShortcut()
             return
         case .replaceSelection:
-            pendingShortcut = action
+            pendingShortcut = (action, selection)
             advancedCapture?.cancelSelectionForShortcut()
             return
         case .wait:
-            pendingShortcut = action
+            pendingShortcut = (action, selection)
             return
         case .finish, .finishAndSwitch:
-            if route == .finishAndSwitch { pendingShortcut = action }
+            if route == .finishAndSwitch { pendingShortcut = (action, selection) }
             advancedCapture?.finishIfRunning()
             return
         case .invoke: break
@@ -602,6 +626,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             capturePalette.present(on: screen, select: { [weak self] tool in
                 if let selected = ShortcutAction(rawValue: tool.rawValue) { self?.requestShortcut(selected) }
             }, dismiss: { [weak self] in self?.refreshAssistant() })
+        case .presentation: startPresentation()
         case .screenText: captureScreenText()
         case .restorePreview: showRecentPreviews()
         case .collapsePins:
@@ -621,7 +646,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             panels.suspendForCapture()
             let session = AdvancedCapture(owner: self, tool: action == .scroll ? .scroll : .video)
             advancedCapture = session
-            session.choose()
+            session.choose(selection: selection)
         }
     }
 }

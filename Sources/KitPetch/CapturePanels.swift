@@ -187,7 +187,7 @@ final class ImagePanels {
     var assistantAnchor: (() -> CGPoint?)?
     var statusItemAnchor: (() -> CGPoint?)?
     var onCollapsedPinsChanged: (() -> Void)?
-    private var collapsedPins: [AssistantPin] = []
+    @Published private(set) var collapsedPins: [AssistantPin] = []
     private var interruptedFlights: Set<CGWindowID> = []
     var hasCollapsedPins: Bool { !collapsedPins.isEmpty }
     var hasPendingPreview: Bool { previews.contains { $0.state.outcome.needsOutput } }

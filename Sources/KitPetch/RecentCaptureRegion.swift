@@ -48,13 +48,13 @@ struct RecentCaptureRegion: Codable {
         defaults.set(data, forKey: Self.key)
     }
 
-    @MainActor static func remember(_ rect: CGRect, on screen: NSScreen) {
+    @MainActor static func remember(_ rect: CGRect, on screen: NSScreen, defaults: UserDefaults = .standard) {
         guard let display = Display.current(screen) else {
             // The new selection supersedes the old one even if a virtual
             // display cannot provide a stable identity for next time.
-            UserDefaults.standard.removeObject(forKey: key)
+            defaults.removeObject(forKey: key)
             return
         }
-        Self(display: display, rect: rect).save()
+        Self(display: display, rect: rect).save(to: defaults)
     }
 }

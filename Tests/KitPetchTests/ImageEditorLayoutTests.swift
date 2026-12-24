@@ -16,7 +16,7 @@ final class ImageEditorLayoutTests: XCTestCase {
             let controls = rows.flatMap { $0 }
             XCTAssertEqual(controls.filter { $0 == .pickColor }.count, 1)
             XCTAssertEqual(controls.filter { $0 != .pickColor }, allTools.map(ImageEditorLayout.Control.tool))
-            XCTAssertEqual(rows.count, height < 620 ? 6 : 12)
+            XCTAssertEqual(rows.count, height < 620 ? 7 : 13)
             let railHeight = CGFloat(rows.count) * layout.buttonSize + 24 + 2 * 11
             XCTAssertLessThan(railHeight, layout.viewport.height + layout.styleHeight)
             XCTAssertGreaterThan(layout.viewport.width, 600)
@@ -89,5 +89,25 @@ final class ImageEditorLayoutTests: XCTestCase {
                 try snapshot("EditorMask" + name + (compact ? "Compact" : ""))
             }
         }
+    }
+}
+
+// Centre of a control in the non-compact, one-column rail of a private
+// test window. The spacing includes the two group dividers.
+extension ImageEditorLayout {
+    func controlPoint(_ control: Control) -> CGPoint? {
+        guard !compact else { return nil }
+        let groups = Self.groups.map { rows($0) }
+        let count = groups.reduce(0) { $0 + $1.count }
+        let total = CGFloat(count) * buttonSize + CGFloat(groups.count - 1) * 11
+        var y = footerHeight + (viewport.height + styleHeight + total - buttonSize) / 2
+        for group in groups {
+            for row in group {
+                if row.contains(control) { return CGPoint(x: 10 + viewport.width + railWidth / 2, y: y) }
+                y -= buttonSize
+            }
+            y -= 11
+        }
+        return nil
     }
 }

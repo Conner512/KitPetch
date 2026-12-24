@@ -34,6 +34,46 @@ private final class TestHotKeys: HotKeyRegistry {
 
 final class HotKeysTests: XCTestCase {
     @MainActor
+    func testPresentationOptionalShortcutRejectsConflictAndCanBeRebound() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = TestHotKeys()
+        let keys = HotKeys(defaults: defaults, registry: registry)
+        keys.start()
+        let before = registry.installed
+        XCTAssertNil(before[.presentation])
+        XCTAssertEqual(AssistantAction.presentation.shortcut, .presentation)
+        XCTAssertEqual(AssistantPreferences.home, [.area, .window, .palette, .clipboard])
+        keys.assign(try XCTUnwrap(before[.area]), to: .presentation)
+        XCTAssertEqual(registry.installed, before)
+        let chord = KeyChord(keyCode: 35, flags: [.control, .option, .shift])
+        keys.assign(chord, to: .presentation)
+        XCTAssertEqual(registry.installed[.presentation], chord)
+        keys.stop()
+        let restored = HotKeys(defaults: defaults, registry: registry)
+        var received = [ShortcutAction]()
+        restored.onAction = { received.append($0) }
+        restored.start()
+        defer { restored.stop() }
+        XCTAssertEqual(registry.installed[.presentation], chord)
+        registry.fire?(.presentation)
+        XCTAssertEqual(received, [.presentation])
+        restored.clearOptionalShortcut(.presentation)
+        XCTAssertEqual(registry.installed, before)
+
+        guard let screen = NSScreen.screens.first, screen.visibleFrame.width >= 600 else { return }
+        var session: PresentationSession?
+        session = PresentationSession(screen: screen, keys: restored) { _ in session?.close() }
+        try XCTUnwrap(registry.escape)()
+        XCTAssertTrue(session?.closed == true)
+        XCTAssertNil(registry.escape)
+        XCTAssertEqual(registry.installed, before)
+        session = nil
+    }
+
+    @MainActor
     func testPinShortcutsStartEmptyAndSaveClearAndResetIndependently() throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
@@ -372,6 +412,40 @@ final class ForegroundShortcutTests: XCTestCase {
                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window?.windowNumber ?? 0,
                                       context: nil, characters: "文", charactersIgnoringModifiers: "文",
                                       isARepeat: repeatKey, keyCode: UInt16(chord.code)))
+    }
+
+    func testAreaCountdownHandlesLocalEscapeOnlyDuringSelectionAndUnregisters() async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = TestHotKeys()
+        let keys = HotKeys(defaults: defaults, registry: registry)
+        keys.start()
+        keys.appActivationChanged(true)
+        defer { keys.stop() }
+        let plain = KeyChord(keyCode: UInt16(kVK_Escape), flags: [])
+        let escape = try event(plain)
+        let timer = AreaCountdown()
+        defer { timer.finish() }
+        var aborts = 0
+        XCTAssertFalse(keys.consumeLocal(escape))
+        do {
+            try await timer.wait(.ten, bind: { keys.setScreenTextCancel($0) }, abort: { aborts += 1 },
+                                 update: { _ in }, sleep: { _ in
+                XCTAssertFalse(keys.consumeLocal(try self.event(KeyChord(keyCode: UInt16(kVK_Escape), flags: [.option]))))
+                XCTAssertFalse(keys.consumeLocal(try self.event(KeyChord(keyCode: 0, flags: []))))
+                XCTAssertTrue(keys.consumeLocal(try self.event(plain, repeatKey: true)))
+                XCTAssertEqual(aborts, 0)
+                XCTAssertTrue(keys.consumeLocal(escape))
+            })
+            XCTFail("Local Escape must cancel the pending capture")
+        } catch is CancellationError {}
+        XCTAssertEqual(timer.phase, .finished)
+        XCTAssertEqual(aborts, 1)
+        XCTAssertNil(registry.escape)
+        XCTAssertFalse(keys.consumeLocal(escape))
+        XCTAssertThrowsError(try timer.beginCapture())
     }
 
     func testLongTextAndPasteDoNotAccumulateScrollModifiers() throws {

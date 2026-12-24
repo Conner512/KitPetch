@@ -95,6 +95,7 @@ extension ShortcutAction {
         case .screen: return "display"
         case .scroll: return CaptureTool.scroll.icon
         case .video: return CaptureTool.video.icon
+        case .presentation: return "person.and.background.dotted"
         case .screenText: return "text.viewfinder"
         case .history: return "list.clipboard"
         case .restorePreview: return "clock.arrow.circlepath"

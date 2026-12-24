@@ -57,6 +57,21 @@ extension AppController {
                secondary: "继续编辑", destructive: true)
     }
 
+    // A warning can appear between confirmation and delayed acquisition.
+    // Treat it like the other transient controls when filtering our process.
+    static func makeToastPanel(_ rect: CGRect, interactive: Bool) -> NSPanel {
+        let panel = CaptureOverlayPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel],
+                                        backing: .buffered, defer: false)
+        panel.level = .popUpMenu
+        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.ignoresMouseEvents = !interactive
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        return panel
+    }
+
     func toast(_ text: String, warning: Bool = false, reveal file: URL? = nil) {
         if let onToast { onToast(text); return }
         hideToast?.cancel()
@@ -73,14 +88,7 @@ extension AppController {
         let view = NSHostingView(rootView: content)
         let size = view.fittingSize
         let rect = NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height - 30, width: size.width, height: size.height)
-        let panel = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = .popUpMenu
-        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.ignoresMouseEvents = file == nil
-        panel.hasShadow = true
-        panel.hidesOnDeactivate = false
+        let panel = Self.makeToastPanel(rect, interactive: file != nil)
         panel.contentView = view
         panel.orderFrontRegardless()
         toastPanel = panel

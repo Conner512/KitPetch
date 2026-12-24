@@ -13,6 +13,9 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertEqual(SettingsSection.results(for: "本机存储 上限"), [.clipboard])
         XCTAssertEqual(SettingsSection.results(for: "截图工具栏"), [.general, .hotkeys])
         XCTAssertEqual(SettingsSection.results(for: "All-in-One"), [.general, .hotkeys])
+        XCTAssertEqual(SettingsSection.results(for: "菜单栏").first, .menuBar)
+        XCTAssertEqual(SettingsSection.results(for: "菜单栏 排序"), [.menuBar])
+        XCTAssertEqual(SettingsSection.results(for: "Menu Bar"), [.menuBar])
         for term in ["灵动岛", "文件托盘", "apple music", "音乐控制", "主屏顶部", "屏幕顶部", "刘海", "复制文件名",
                      "播放来源", "播放控制", "系统播放", "跟随系统 播放", "仅 Apple Music", "Now Playing", "自动化", "随机播放", "声音输出"] {
             XCTAssertEqual(SettingsSection.results(for: term), [.island], term)
@@ -155,8 +158,8 @@ extension SettingsNavigationTests {
         XCTAssertEqual(toolbar.displayMode, .iconAndLabel)
         let items = toolbar.items.filter { $0.itemIdentifier != .space }
         XCTAssertEqual(items.map(\.label), SettingsSection.allCases.map(\.title))
-        XCTAssertEqual(Set(items.map(\.itemIdentifier)).count, 8)
-        XCTAssertEqual(toolbar.visibleItems?.filter { $0.itemIdentifier != .space }.count, 8)
+        XCTAssertEqual(Set(items.map(\.itemIdentifier)).count, SettingsSection.allCases.count)
+        XCTAssertEqual(toolbar.visibleItems?.filter { $0.itemIdentifier != .space }.count, SettingsSection.allCases.count)
         XCTAssertEqual(window.title, "通用")
         let accessory = try XCTUnwrap(window.titlebarAccessoryViewControllers.compactMap { $0 as? SettingsTitlebar }.first)
         let search = try XCTUnwrap(accessory.view.subviews.compactMap { $0 as? NSSearchField }.first)
@@ -199,6 +202,11 @@ extension SettingsNavigationTests {
         XCTAssertEqual(app.section, .assistant)
         XCTAssertEqual(window.title, "助手")
         XCTAssertEqual(toolbar.selectedItemIdentifier, assistant.itemIdentifier)
+        let menuBar = try XCTUnwrap(items.first { $0.itemIdentifier == SettingsSection.menuBar.toolbarID })
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(menuBar.action), to: menuBar.target, from: menuBar))
+        XCTAssertEqual(app.section, .menuBar)
+        XCTAssertEqual(window.title, menuText("menuBar"))
+        XCTAssertEqual(toolbar.selectedItemIdentifier, menuBar.itemIdentifier)
         app.section = .general
         app.settingsSearch = "文件托盘"
         XCTAssertTrue(accessory.control(search, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))

@@ -25,9 +25,9 @@ enum RecordingStrings {
         return bundle
     }
 
-    static func text(_ key: String, language: String? = nil, _ arguments: CVarArg...) -> String {
+    static func text(_ key: String, table: String = "Recording", language: String? = nil, _ arguments: CVarArg...) -> String {
         let bundle = language.map { localizedBundle(for: [$0]) } ?? current
-        let format = bundle.localizedString(forKey: key, value: nil, table: "Recording")
+        let format = bundle.localizedString(forKey: key, value: nil, table: table)
         return arguments.isEmpty ? format : String(format: format, arguments: arguments)
     }
 }

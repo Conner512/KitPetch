@@ -59,3 +59,18 @@
 "duration" = "Duration of new annotations · %@";
 "permanent" = "Keep until cleared";
 "seconds" = "%ld seconds";
+
+/* Presentation */
+"presentation" = "Presentation Mode";
+"presenting" = "Presenting";
+"presentationStop" = "End presentation";
+"presentationExpand" = "Expand presentation controls";
+"presentationFold" = "Collapse presentation controls";
+"presentationDrag" = "Move presentation controls";
+"presentationBusy" = "End the presentation before starting a capture.";
+"captureBusy" = "Finish the current capture or text recognition before presenting.";
+"presentationInterrupted" = "Presentation ended because the display changed.";
+"presentationEscape" = "Esc is unavailable. Use the exit button to end the presentation.";
+"presentationSmall" = "This display is too small for presentation controls. Change the resolution or use another display.";
+"redo" = "Redo annotation";
+"presentationPixels" = "Existing Screen Recording access is required to display this tool. Presenting never records or saves images.";

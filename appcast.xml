@@ -5,21 +5,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.5 Beta 13 · 录屏橡皮擦大小与工具栏布局</title>
-      <sparkle:version>69</sparkle:version>
-      <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
+      <title>KitPetch 0.7.6 Beta 1 · 演示模式、菜单栏自定义、区域延时与局部放大</title>
+      <sparkle:version>70</sparkle:version>
+      <sparkle:shortVersionString>0.7.6</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.5 Beta 13（构建 69）
+      <description sparkle:format="plain-text"><![CDATA[0.7.6 Beta 1（构建 70）
 
-• 橡皮擦移到批注主工具栏的荧光笔旁边。选中后，原来的颜色和时长区域会显示四个圆点，点一下就能调整擦除范围。
-• 橡皮擦直径可选 8、14、22、32 pt，默认 14 pt。圆形光标与实际擦除范围同步，切换画笔或荧光笔后再回来，仍保留本次录制选定的大小。
-• 「更多」面板重新居中排列。切换工具时，撤销和清空按钮位置保持不变。
+• 演示模式可在当前桌面直接画框、标注与聚焦。按 Esc 退出，不启动录屏，不生成文件或历史。可从「设置 › 菜单栏」勾选，也可添加到助手或设置快捷键。
+• 菜单栏可按组隐藏和排序，保留「截图工具栏」原名。隐藏菜单项不影响快捷键和助手。
+• 区域截图框选后点时钟，选择 3、5 或 10 秒，再按回车确认。倒计时内可以打开菜单或悬停提示，下次默认立即截图。
+• 图片编辑新增「局部放大」。拖动框选，默认放大两倍，可移动放大框、调整源区域和倍率。复制与导出保留当前遮挡。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5-beta.13/KitPetch-0.7.5-beta.13.dmg" type="application/octet-stream" length="7589060" sparkle:edSignature="88wXQv4MrSw8OBbMKnPqZxiKRwBXN9YVm1iyFFKw08Anoj8oKp/7GEfVhdVCf37GjokL2FiKbr7YOmGxjOhPBw=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.6-beta.1/KitPetch-0.7.6-beta.1.dmg" type="application/octet-stream" length="7754149" sparkle:edSignature="s67SvuXBmYM2Hmv/6D4CjPFTUSlYihSqkFyWRNCCmFpB3iGY8Ev4zRroYwjTUaU1RkhG3p3Hkm8FPeAvk+cCCQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: f3C7TJ1YLqLFSWf8tvI/qkpCSldYBzKrIQcsd0//JTd77gH9VgCk60zP6I30+IlIWvozj8TuJpihhnTA5kOFCg==
-length: 1703
+edSignature: iyxAz65AsVoWq+HdkvyJGOFTXiOfqvjxAdf7NakscVP6FTWmY65e+BYOWD+uEawrK8mPrHcdOT3HqqTUz/OvDg==
+length: 1933
 -->

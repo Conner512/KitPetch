@@ -1,0 +1,4 @@
+"magnifier.name" = "局部放大";
+"magnifier.hint" = "局部放大 · 拖出源区域，拖动放大框可移动，拖动源框四角可调整大小。\n按住 ⌥ 可在标注上继续绘制。";
+"magnifier.factor" = "放大倍数";
+"magnifier.fit" = "倍率受画布大小限制。可缩小源区域，或增加背景留白。";
