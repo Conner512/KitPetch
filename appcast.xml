@@ -5,22 +5,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.6 Beta 1 · 演示模式、菜单栏自定义、区域延时与局部放大</title>
-      <sparkle:version>70</sparkle:version>
+      <title>KitPetch 0.7.6 Beta 2 · 演示马赛克固定位置提醒与采样修复</title>
+      <sparkle:version>71</sparkle:version>
       <sparkle:shortVersionString>0.7.6</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.6 Beta 1（构建 70）
+      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.6 Beta 2（构建 71）
 
-• 演示模式可在当前桌面直接画框、标注与聚焦。按 Esc 退出，不启动录屏，不生成文件或历史。可从「设置 › 菜单栏」勾选，也可添加到助手或设置快捷键。
-• 菜单栏可按组隐藏和排序，保留「截图工具栏」原名。隐藏菜单项不影响快捷键和助手。
-• 区域截图框选后点时钟，选择 3、5 或 10 秒，再按回车确认。倒计时内可以打开菜单或悬停提示，下次默认立即截图。
-• 图片编辑新增「局部放大」。拖动框选，默认放大两倍，可移动放大框、调整源区域和倍率。复制与导出保留当前遮挡。
+• 演示模式下，选中马赛克或画面中仍有马赛克时，会持续提示它固定在屏幕上。收起工具栏后，提示仍然可见。
+• 切回指针时停止取样，清除旧画面，原位置改为实色块。调整马赛克范围后，旧区域的采样不会再覆盖新区域。
+
+滚动页面或移动窗口可能露出原文，请勿依靠演示马赛克保护隐私。共享单个窗口时，会议软件可能不显示批注层。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.6-beta.1/KitPetch-0.7.6-beta.1.dmg" type="application/octet-stream" length="7754149" sparkle:edSignature="s67SvuXBmYM2Hmv/6D4CjPFTUSlYihSqkFyWRNCCmFpB3iGY8Ev4zRroYwjTUaU1RkhG3p3Hkm8FPeAvk+cCCQ=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.6-beta.2/KitPetch-0.7.6-beta.2.dmg" type="application/octet-stream" length="7725577" sparkle:edSignature="LOKqwbSkabXNGPoniyi6ADpLWCJ+8hWtomys9on1FQundWJjdYIXfEEza8sPROku2kLt7jOtRO4kKkJagr3eCw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: iyxAz65AsVoWq+HdkvyJGOFTXiOfqvjxAdf7NakscVP6FTWmY65e+BYOWD+uEawrK8mPrHcdOT3HqqTUz/OvDg==
-length: 1933
+edSignature: /jE6/8jSjozKQCVFsHZEIhwun3/87CXPnxGfbZrZZJqKWIhXc7CjeqRsxN9gvfiGF/5tjBluNlyfeuraJtOvDQ==
+length: 1727
 -->

@@ -279,6 +279,10 @@ final class RecordingHUD {
         let color = pens && brush
         detail.display(more ? frames.detail : nil, above: frames.above, animated: animated && !color)
         style.display(color ? frames.detail : nil, above: frames.above, animated: animated && !more)
+        if ink.isPresentation {
+            let occupied = [main, tools, detail, style].filter(\.presented).reduce(CGRect.null) { $0.union($1.frame) }
+            ink.avoidPresentationControls(occupied)
+        }
         if menu && show {
             if timer == nil {
                 fold = RecordingFoldDeadline()

@@ -137,9 +137,71 @@ private extension RecordingEraserSize {
     }
 }
 
+/// Part of the canvas so the warning stays visible after the toolbar folds,
+/// without a new window, event monitor or hit target.
+private final class PresentationMosaicWarning: NSView {
+    private let visible: CGRect
+
+    init(in visible: CGRect) {
+        self.visible = visible
+        let message = RecordingStrings.text("presentationMosaicWarning")
+        let label = NSTextField(wrappingLabelWithString: message)
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.textColor = .white
+        let labelWidth = min(max(1, visible.width - 64), ceil(label.intrinsicContentSize.width) + 12)
+        label.preferredMaxLayoutWidth = labelWidth
+        label.setFrameSize(CGSize(width: labelWidth, height: ceil(label.intrinsicContentSize.height) + 2))
+        label.setFrameOrigin(CGPoint(x: 38, y: 9))
+        let width = label.frame.maxX + 14
+        super.init(frame: CGRect(x: (visible.midX - width / 2).rounded(), y: visible.minY + 12,
+                                 width: width, height: label.frame.height + 18))
+        wantsLayer = true
+        layer?.backgroundColor = NSColor(white: 0.09, alpha: 0.97).cgColor
+        layer?.cornerRadius = 13
+        let icon = NSImageView(frame: CGRect(x: 13, y: bounds.midY - 9, width: 18, height: 18))
+        icon.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+        icon.contentTintColor = .systemYellow
+        icon.setAccessibilityElement(false)
+        label.setAccessibilityElement(false)
+        addSubview(icon)
+        addSubview(label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(message)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func place(avoiding controls: CGRect, showKeys: Bool) {
+        var target = frame
+        // The shortcut cue is centered 42 points above the bottom edge.
+        target.origin.y = max(visible.minY + 12, showKeys ? 78 : 0)
+        if controls.intersects(target) { target.origin.y = visible.maxY - target.height - 12 }
+        if target != frame { setFrameOrigin(target.origin) }
+    }
+}
+
 private final class RecordingInkCanvas: NSView {
     weak var owner: RecordingInkController?
     var drawing: RecordingInkDrawing?
+    private(set) var warning: PresentationMosaicWarning?
+
+    func showMosaicWarning(_ show: Bool) {
+        guard show != (warning != nil) else { return }
+        if !show {
+            warning?.removeFromSuperview()
+            warning = nil
+            return
+        }
+        let visible = window.flatMap { panel in
+            panel.screen.map { panel.convertFromScreen($0.visibleFrame).intersection(bounds) }
+        } ?? bounds
+        let notice = PresentationMosaicWarning(in: visible.isEmpty ? bounds : visible)
+        addSubview(notice)
+        warning = notice
+    }
+
     override var acceptsFirstResponder: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -210,6 +272,7 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
         didSet {
             guard oldValue != enabled else { return }
             if !enabled { endGesture() }
+            if isPresentation { refresh() }
             updatePanel()
         }
     }
@@ -217,6 +280,7 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
         didSet {
             if oldValue != tool {
                 endGesture()
+                if isPresentation && (oldValue == .mosaic || tool == .mosaic) { refresh() }
                 panel.invalidateCursorRects(for: canvas)
             }
         }
@@ -261,6 +325,12 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
     var canClear: Bool { history.canClear }
     var onChange: (() -> Void)?
     var onExit: (() -> Void)?
+    private var controlsFrame: CGRect = .null
+
+    func avoidPresentationControls(_ frame: CGRect) {
+        controlsFrame = frame.isNull ? .null : panel.convertFromScreen(frame)
+        canvas.warning?.place(avoiding: controlsFrame, showKeys: showKeys)
+    }
 
     init(frame: CGRect, output: RecordingInkOutput?, pixels: PresentationPixels? = nil) {
         self.pixels = pixels
@@ -332,6 +402,7 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
         monitors.removeAll()
         endText(commit: false)
         pixels?.stop()
+        canvas.showMosaicWarning(false)
         canvas.drawing = nil
         panel.ignoresMouseEvents = true
         panel.orderOut(nil)
@@ -495,7 +566,15 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
         timer = nil
         guard active else { return }
         let snapshot = history.drawing(at: now)
-        pixels?.update(interactive && snapshot.needsSource ? snapshot : nil)
+        if isPresentation {
+            // A mark describes a screen rectangle, never the content beneath it.
+            // In pointer mode discard even in-flight samples and draw the existing
+            // opaque fallback. Undo, redo and expiry must not restart sampling.
+            pixels?.update(drawing && snapshot.needsSource ? snapshot : nil)
+            let hasMosaic = snapshot.marks.contains { $0.tool == .mosaic }
+            canvas.showMosaicWarning(interactive && (hasMosaic || (enabled && tool == .mosaic)))
+            canvas.warning?.place(avoiding: controlsFrame, showKeys: showKeys)
+        }
         canvas.drawing = snapshot
         canvas.needsDisplay = true
         if snapshot.visible {

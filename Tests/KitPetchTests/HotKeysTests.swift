@@ -448,6 +448,46 @@ final class ForegroundShortcutTests: XCTestCase {
         XCTAssertThrowsError(try timer.beginCapture())
     }
 
+    func testTenSecondEscapeRejectsLateFinalWakeAndDuplicateCallback() async throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = TestHotKeys()
+        let keys = HotKeys(defaults: defaults, registry: registry)
+        keys.start()
+        keys.appActivationChanged(true)
+        defer { keys.stop() }
+        let escape = try event(KeyChord(keyCode: UInt16(kVK_Escape), flags: []))
+        let timer = AreaCountdown()
+        defer { timer.finish() }
+        var aborts = 0, remaining = 0
+        var queuedEscape: (() -> Void)?
+        let realtime = ProcessInfo.processInfo.environment["KITPETCH_DELAY_REALTIME"] == "1"
+        let start = ContinuousClock.now
+        do {
+            try await timer.wait(.ten, bind: { keys.setScreenTextCancel($0) }, abort: { aborts += 1 },
+                                 update: { remaining = $0 }, sleep: { deadline in
+                if remaining == 1 {
+                    queuedEscape = try XCTUnwrap(registry.escape)
+                    XCTAssertTrue(keys.consumeLocal(escape))
+                    XCTAssertNil(registry.escape)
+                }
+                // Let the final wake arrive even though Esc already fired.
+                // Opt in to wall-clock time without slowing down normal CI.
+                if realtime { try await Task.sleep(until: deadline + .milliseconds(20), clock: .continuous) }
+                else { await Task.yield() }
+            })
+            XCTFail("Cancelled countdown reached screenshot handoff")
+        } catch is CancellationError {}
+        if realtime { XCTAssertGreaterThan(ContinuousClock.now - start, .seconds(10)) }
+        try XCTUnwrap(queuedEscape)()
+        XCTAssertEqual(timer.phase, .finished)
+        XCTAssertEqual(aborts, 1)
+        XCTAssertFalse(keys.consumeLocal(escape))
+        XCTAssertThrowsError(try timer.beginCapture())
+    }
+
     func testLongTextAndPasteDoNotAccumulateScrollModifiers() throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString

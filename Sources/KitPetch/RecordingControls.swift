@@ -454,7 +454,8 @@ final class RecordingControls: NSObject {
         for tool in [RecordingInkTool.magnifier, .mosaic] {
             let button = toolButtons[tool]
             button?.isEnabled = enabled
-            let hint = RecordingStrings.text(enabled ? tool.rawValue : "presentationPixels")
+            let help = tool == .mosaic ? "presentationMosaicWarning" : tool.rawValue
+            let hint = RecordingStrings.text(enabled ? help : "presentationPixels")
             button?.toolTip = hint
             button?.setAccessibilityHelp(hint)
         }
@@ -493,7 +494,8 @@ final class RecordingControls: NSObject {
         for (i, button) in weights.enumerated() { button.picked = ink.weight == Self.sizes[i].1 }
         let transient: (symbol: String, key: String)?
         switch tool {
-        case .mosaic: transient = ("infinity", "mosaicHint")
+        case .mosaic: transient = presenting ? ("exclamationmark.triangle", "presentationMosaicWarning")
+                                             : ("infinity", "mosaicHint")
         case .magnifier: transient = ("hand.draw", "magnifierHint")
         case .laser, .spotlight: transient = ("hand.draw", "dragHint")
         default: transient = nil

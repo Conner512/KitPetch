@@ -13,6 +13,13 @@ final class PresentationPixels {
         func source(in size: CGSize) -> CGRect {
             CGRect(x: area.minX, y: size.height - area.maxY, width: area.width, height: area.height)
         }
+
+        // A drag keeps the same sequence even as its mosaic rectangle changes.
+        // Keep the moving lens responsive, but never stretch an old mosaic tile
+        // over a new area while waiting for a matching sample.
+        func accepts(_ sample: Request) -> Bool {
+            self == sample || (lens && sample.lens && sequence == sample.sequence)
+        }
     }
 
     let allowed: () -> Bool
@@ -89,7 +96,9 @@ final class PresentationPixels {
         guard snapshot != nil || task != nil else { return }
         let requests = snapshot.map(Self.requests) ?? []
         guard !requests.isEmpty, allowed() else { stop(); return }
-        images = images.filter { key, _ in requests.contains { $0.sequence == key } }
+        for old in pending where !requests.contains(where: { $0.accepts(old) }) {
+            images.removeValue(forKey: old.sequence)
+        }
         pending = requests
         guard task == nil else { return }
         task = Task { @MainActor [weak self] in
@@ -100,7 +109,7 @@ final class PresentationPixels {
                 let image = await sample(request)
                 guard !Task.isCancelled else { return }
                 guard allowed() else { stop(); onChange?(); return }
-                if pending.contains(where: { $0.sequence == request.sequence }) {
+                if pending.contains(where: { $0.accepts(request) }) {
                     images[request.sequence] = image
                     onChange?()
                 }
