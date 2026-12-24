@@ -9,6 +9,7 @@ extension SettingsSection {
         case .screenshot: .init("settings.capture")
         case .clipboard: .init("settings.clipboard")
         case .island: .init("settings.island")
+        case .assistant: .init("settings.assistant")
         case .hotkeys: .init("settings.shortcuts")
         case .privacy: .init("settings.privacy")
         case .updates: .init("settings.updates")

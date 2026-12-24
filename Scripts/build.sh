@@ -14,6 +14,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/KitPetch.app"
 mkdir -p "$app/Contents/"{MacOS,Resources,Frameworks}
 cp -RX "$sdk/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$app/Contents/Frameworks/"
+cp -RX "$bin/KitPetch_KitPetch.bundle" "$app/Contents/Resources/"
 install -m 644 LICENSE "$app/Contents/Resources/KitPetch-LICENSE.txt"
 install -m 644 "$sdk/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
 install -m 755 "$bin/KitPetch" "$app/Contents/MacOS/KitPetch"

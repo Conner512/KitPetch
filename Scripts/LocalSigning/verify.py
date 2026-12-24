@@ -185,8 +185,14 @@ def verify(app, certificate):
     for name in names:
         require(name.startswith("Resources/"), "unexpected bundle file")
         data = (root / name).read_bytes()
-        require(manifest["files"][name] == hashlib.sha1(data).digest()
-                and manifest["files2"][name] == {"hash2": hashlib.sha256(data).digest()},
+        legacy = hashlib.sha1(data).digest()
+        modern = {"hash2": hashlib.sha256(data).digest()}
+        # macOS marks localized files as optional in both resource seals.
+        # Still require every signed file to be present and match both hashes.
+        if Path(name).parent.suffix == ".lproj":
+            legacy = {"hash": legacy, "optional": True}
+            modern["optional"] = True
+        require(manifest["files"][name] == legacy and manifest["files2"][name] == modern,
                 "resource hash mismatch: " + name)
     return pages, len(names)
 

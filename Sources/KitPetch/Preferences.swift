@@ -92,6 +92,11 @@ struct Preferences: Codable, Equatable {
         }
     }
     var autoCopy = true
+    private var storedAssistant: AssistantPreferences?
+    var assistant: AssistantPreferences {
+        get { storedAssistant ?? AssistantPreferences() }
+        set { storedAssistant = newValue }
+    }
     private var storedComparison: ComparisonPolicy?
     var comparison: ComparisonPolicy {
         get { storedComparison ?? ComparisonPolicy() }
@@ -111,6 +116,11 @@ struct Preferences: Codable, Equatable {
     var folder: String?
     private var storedStillFormat: StillFormat?
     private var storedVideoFormat: RecordingFormat?
+    private var storedRecordingPlacement: String?
+    var recordingPlacement: RecordingPlacement {
+        get { storedRecordingPlacement.flatMap(RecordingPlacement.init(rawValue:)) ?? .automatic }
+        set { storedRecordingPlacement = newValue.rawValue }
+    }
     // Earlier preferences have no window styling. Keep the new group optional
     // so upgrades preserve capture, clipboard and exclusion preferences.
     private var storedWindowCaptureStyle: WindowCaptureStyle?

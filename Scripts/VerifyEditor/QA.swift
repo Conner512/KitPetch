@@ -57,6 +57,15 @@ final class FakeBoard: ClipboardBoard {
 }
 
 final class FakePanel {
+    final class Recent {
+        var savedImages = [UUID: PreviewAttachment.SavedImage]()
+        func forget(_ reference: ShotReference) { savedImages[reference.sessionID] = nil }
+        func remember(_ reference: ShotReference, record: ClipRecord?, saved: PreviewAttachment.SavedImage) {
+            savedImages[reference.sessionID] = saved
+        }
+    }
+    let recent = Recent()
+    var previewIDs = Set<UUID>()
     var pins = [(UUID, NSImage)]()
     var updates = 0
     var closes = 0
@@ -193,6 +202,7 @@ final class Clock { var now = Date(timeIntervalSince1970: 1800000000) }
             require(isCovered(image.outputPNG(), expected:true), "returned preview must show redacted pixels")
             require(next.sessionID == ref.sessionID && next.excluded == ref.excluded, "shot identity")
             require((status != nil) == (action == .copy), "correct preview outcome")
+            controller.panels.previewIDs.insert(next.sessionID)
             if let id = next.recordID {
                 require(store.content(id) == .image(png), "returned preview history must be current")
             }
@@ -211,6 +221,8 @@ final class Clock { var now = Date(timeIntervalSince1970: 1800000000) }
         let wrote = FileManager.default.fileExists(atPath:fileURL.path)
         require(wrote == (action == .save && ok),"file presence")
         if wrote { require(try Data(contentsOf:fileURL) == png,"save contents") }
+        let recentSave = controller.panels.recent.savedImages[ref.sessionID]
+        require(recentSave?.current == (wrote && id == nil ? fileURL : nil), "saved preview reference")
         if action == .save && ![Origin.saveCancelled,.expireDuringSave].contains(origin) {
             require(TestDialog.calls == ((ok || origin == .overLimit) ? 1 : 0),"unavailable images should never reach dialog")
         }

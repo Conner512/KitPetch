@@ -40,6 +40,14 @@ private final class UpdateUserDriver: SPUStandardUserDriver {
                                   reply: @escaping (SPUUserUpdateChoice) -> Void) {
         if !state.userInitiated && state.stage == .notDownloaded {
             reply(.dismiss)
+        } else if state.userInitiated, let request = app?.updates.takeMenuUpdate(),
+                  request.matches(build: item.versionString, version: item.displayVersionString,
+                                  channel: item.channel, stage: state.stage),
+                  item.signingValidationStatus == .succeeded, !item.isInformationOnlyUpdate, !item.isMajorUpgrade {
+            // The standard showUpdateFound normally closes the checking panel. Dismiss
+            // that UI before Sparkle takes over download, verification and final confirmation.
+            super.dismissUpdateInstallation()
+            reply(.install)
         } else {
             super.showUpdateFound(with: item, state: state, reply: reply)
         }
@@ -67,6 +75,27 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         let build: Int
         let version: String
     }
+
+    struct MenuUpdate: Equatable {
+        let channel: UpdateChannel
+        let offer: Offer
+
+        var title: String {
+            let version = offer.version.trimmingCharacters(in: .whitespacesAndNewlines)
+            let number = version.first == "v" || version.first == "V" ? String(version.dropFirst()) : version
+            return "更新到 v" + (number.isEmpty ? String(offer.build) : number) + "…"
+        }
+
+        func matches(build: String, version: String, channel itemChannel: String?, stage: SPUUserUpdateStage) -> Bool {
+            // Replying .install at the installing stage could immediately quit the app.
+            (stage == .notDownloaded || stage == .downloaded) &&
+                itemChannel == (channel == .beta ? UpdateChannel.beta.rawValue : nil) &&
+                Int(build) == offer.build && (version.isEmpty ? build : version) == offer.version
+        }
+    }
+
+    var menuUpdate: MenuUpdate? { offer.map { MenuUpdate(channel: channel, offer: $0) } }
+    private var requestedUpdate: MenuUpdate?
 
     private static let betaKey = "updates.betaEnabled"
     @Published private(set) var betaEnabled: Bool
@@ -153,7 +182,10 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         updater.publisher(for: \.sessionInProgress).removeDuplicates()
             .sink { [weak self] in
                 self?.channelLocked = $0
-                if !$0 { self?.restart.reset() }
+                if !$0 {
+                    self?.requestedUpdate = nil
+                    self?.restart.reset()
+                }
             }.store(in: &subscriptions)
         updater.publisher(for: \.canCheckForUpdates).sink { [weak self] in self?.canCheck = $0 }
             .store(in: &subscriptions)
@@ -245,11 +277,21 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
         }
     }
 
-    func check() {
+    func check(requesting update: MenuUpdate? = nil) {
         guard canCheck, let updater else { return }
+        // An active session can only be brought forward. Never turn a previous
+        // manual check into an implicit download by clicking the menu again.
+        if !updater.sessionInProgress {
+            requestedUpdate = update == menuUpdate ? update : nil
+        }
         NSApp.activate()
         windowPlacement.prepareForCheck()
         updater.checkForUpdates()
+    }
+
+    fileprivate func takeMenuUpdate() -> MenuUpdate? {
+        defer { requestedUpdate = nil }
+        return requestedUpdate == menuUpdate ? requestedUpdate : nil
     }
 
     func standardUserDriverWillShowModalAlert() { windowPlacement.willShowModalAlert() }

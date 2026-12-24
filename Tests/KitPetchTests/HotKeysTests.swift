@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import XCTest
 @testable import KitPetch
 
@@ -32,6 +33,47 @@ private final class TestHotKeys: HotKeyRegistry {
 }
 
 final class HotKeysTests: XCTestCase {
+    @MainActor
+    func testPinShortcutsStartEmptyAndSaveClearAndResetIndependently() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = TestHotKeys()
+        let keys = HotKeys(defaults: defaults, registry: registry)
+        keys.start()
+        let initial = registry.installed
+        for action in ShortcutAction.pinCommands {
+            XCTAssertNil(action.standard)
+            XCTAssertFalse(keys.isAssigned(action))
+            XCTAssertEqual(keys.label(action), "未设置")
+            XCTAssertNil(initial[action])
+            XCTAssertTrue(SettingsSection.results(for: action.title).contains(.hotkeys))
+        }
+        let down = KeyChord(keyCode: 2, flags: [.control, .option])
+        let up = KeyChord(keyCode: 32, flags: [.control, .option])
+        keys.assign(down, to: .collapsePins)
+        keys.assign(down, to: .restorePins)
+        XCTAssertFalse(keys.isAssigned(.restorePins))
+        keys.assign(up, to: .restorePins)
+        keys.stop()
+        let reloaded = HotKeys(defaults: defaults, registry: registry)
+        var commands = [ShortcutAction]()
+        reloaded.onAction = { commands.append($0) }
+        reloaded.start()
+        defer { reloaded.stop() }
+        XCTAssertEqual(registry.installed[.collapsePins], down)
+        XCTAssertEqual(registry.installed[.restorePins], up)
+        registry.fire?(.collapsePins)
+        registry.fire?(.restorePins)
+        XCTAssertEqual(commands, [.collapsePins, .restorePins])
+        reloaded.clearOptionalShortcut(.collapsePins)
+        XCTAssertNil(registry.installed[.collapsePins])
+        XCTAssertEqual(registry.installed[.restorePins], up)
+        reloaded.reset()
+        XCTAssertEqual(registry.installed, initial)
+    }
+
     @MainActor
     func testRestorePreviewShortcutIsOptInPersistsAndCanBeCleared() throws {
         _ = NSApplication.shared
@@ -332,6 +374,78 @@ final class ForegroundShortcutTests: XCTestCase {
                                       isARepeat: repeatKey, keyCode: UInt16(chord.code)))
     }
 
+    func testLongTextAndPasteDoNotAccumulateScrollModifiers() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keys = HotKeys(defaults: defaults, registry: TestHotKeys())
+        var calls: [ShortcutAction] = []
+        keys.onAction = { calls.append($0) }
+        keys.start()
+        defer { keys.stop() }
+        keys.appActivationChanged(true)
+
+        // Feed AppKit events directly. No system keystrokes, pasteboard access
+        // or assumptions about the modifiers emitted by an input tool.
+        func key(_ code: Int, _ flags: NSEvent.ModifierFlags, _ text: String) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                          timestamp: 0, windowNumber: 0, context: nil, characters: text,
+                                          charactersIgnoringModifiers: text.lowercased(), isARepeat: false,
+                                          keyCode: UInt16(code)))
+        }
+        for row in 1...31 {
+            let sequence = [
+                try key(kVK_ANSI_L, [.shift], "L"), try key(kVK_ANSI_L, [], "l"),
+                try key(kVK_ANSI_L, [.option], "¬"), try key(kVK_ANSI_L, [.shift], "L"),
+                try key(0, [], "第\(row)行 Line label"), try key(kVK_Return, [], "\r")
+            ]
+            for stroke in sequence { XCTAssertFalse(keys.consumeLocal(stroke)) }
+        }
+        XCTAssertFalse(keys.consumeLocal(try key(kVK_ANSI_V, [.command], "v")))
+        XCTAssertFalse(keys.consumeLocal(try key(kVK_ANSI_L, [.option, .shift, .command], "L")))
+        XCTAssertFalse(keys.consumeLocal(try key(kVK_ANSI_K, [.option, .shift], "L")))
+        XCTAssertTrue(calls.isEmpty)
+
+        let chord = try XCTUnwrap(ShortcutAction.scroll.standard)
+        XCTAssertEqual(chord, KeyChord(keyCode: UInt16(kVK_ANSI_L), flags: [.option, .shift]))
+        XCTAssertTrue(keys.consumeLocal(try event(chord)))
+        XCTAssertTrue(keys.consumeLocal(try event(chord, repeatKey: true)))
+        XCTAssertFalse(keys.consumeLocal(try key(kVK_ANSI_L, [.shift], "L")))
+        XCTAssertEqual(calls, [.scroll])
+    }
+
+    func testScrollRebindingMovesRegistrationAcrossFocusAndMenuChanges() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = TestHotKeys()
+        let keys = HotKeys(defaults: defaults, registry: registry)
+        var calls: [ShortcutAction] = []
+        keys.onAction = { calls.append($0) }
+        keys.start()
+        defer { keys.stop() }
+        let original = try XCTUnwrap(ShortcutAction.scroll.standard)
+        let custom = KeyChord(keyCode: UInt16(kVK_ANSI_L), flags: [.control, .command])
+        XCTAssertEqual(registry.installed[.scroll], original)
+        let background = try XCTUnwrap(registry.fire)
+        keys.appActivationChanged(true)
+        keys.assign(custom, to: .scroll)
+        keys.menuTrackingChanged(true)
+        keys.appActivationChanged(false)
+        XCTAssertTrue(registry.installed.isEmpty)
+        background(.scroll) // A late global delivery during menu tracking is ignored.
+        XCTAssertFalse(keys.consumeLocal(try event(original)))
+        XCTAssertTrue(keys.consumeLocal(try event(custom)))
+        XCTAssertEqual(calls, [.scroll])
+        keys.menuTrackingChanged(false)
+        XCTAssertEqual(registry.installed[.scroll], custom)
+        XCTAssertFalse(registry.installed.values.contains(original))
+        registry.fire?(.scroll)
+        XCTAssertEqual(calls, [.scroll, .scroll])
+    }
+
     func testAppKitDispatchBeforeFrontWindowConsumesTheCommand() async throws {
         _ = NSApplication.shared
         let suite = UUID().uuidString
@@ -426,7 +540,7 @@ final class ForegroundShortcutTests: XCTestCase {
     func testCaptureStateDoesNotDropShortcutsOrInterruptVideoForStill() async {
         for action in ShortcutAction.allCases {
             XCTAssertEqual(ShortcutRoute.resolve(action, stillActive: false, session: nil), .invoke)
-            if action == .restorePreview {
+            if action == .restorePreview || action == .collapsePins || action == .restorePins {
                 XCTAssertEqual(ShortcutRoute.resolve(action, stillActive: true, session: nil), .wait)
                 for tool in [CaptureTool.scroll, .video] {
                     for phase in [CapturePhase.selecting, .starting, .running, .paused, .saving] {

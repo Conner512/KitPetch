@@ -5,22 +5,24 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.4</title>
-      <sparkle:version>56</sparkle:version>
-      <sparkle:shortVersionString>0.7.4</sparkle:shortVersionString>
+      <title>KitPetch 0.7.5</title>
+      <sparkle:version>69</sparkle:version>
+      <sparkle:shortVersionString>0.7.5</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[截图对照、快捷键与预览恢复
+      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.5（构建 69）
 
-• 不同尺寸的截图可以按共同内容对齐，缩放和拖动时保持联动。可直接复制带标注的对照图。
-• 修复截图工具栏点击穿透。打开菜单、设置或编辑器时也能使用截图和录屏快捷键。
-• 从菜单栏「恢复预览」按日期查找截图和录制，可一次恢复最多 5 项。
-• 剪贴板支持暂停记录，图片卡片可查看和复制识别文字。
-• 优化屏幕取字和更新重启流程。识别错误码时，仍请核对字母 O、I 与数字 0、1。
+• 新增桌面助手，可自定义扇形菜单、大小和外观，快速截图、打开剪贴板或恢复贴图。
+• 支持单独或批量收起、恢复贴图。关闭助手后仍可从菜单栏操作。
+• 视频和 GIF 录制时可直接批注。荧光笔可调粗细，橡皮擦支持四种大小，只擦除经过的部分。
+• 录屏控件会根据选区和可用空间调整位置。批注默认常驻，可改为定时消失。
+• 修复长截图滚动条残影和外接屏重连后助手消失的问题。菜单栏更新入口会直接显示可用版本。
+
+图片取字仍可能混淆字母 O、I 和数字 0、1，请对照原图核对关键字符。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.4/KitPetch-0.7.4.dmg" type="application/octet-stream" length="7247426" sparkle:edSignature="E2vxUvYNfxcuOWCaTd8jhE5PofNxHK3cOxc9yfz0Ty0McxtWDhm7C0nfkDrOTCSnFf2lnHXTIM0jAJIXpYFlCw=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.5/KitPetch-0.7.5.dmg" type="application/octet-stream" length="7589073" sparkle:edSignature="7R8EgA0e66F4d7xzHmwp1b0dE4uvlVij4nOPbKhJ30tP2wRfD8/XfSu2QT7YPchVF9aUkF5SQDCKcQ/hwsLsAw=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Rv+2EI/0Zs7+v9uJzvgxNoAsC250MLx/M3BbTgFY6jC7KPKJAXMUTFruCSA5dxdUrANk0Y3JK/RWLG1mnkY7Bg==
-length: 1685
+edSignature: m8llIwziZCtNLAH4akNLX7TXahigemcHmFUYCT1EUBgSjX/NBUhA/mGPRJoiC7PvJ0Srk/LqLVLw4kkfzvwGCw==
+length: 1814
 -->

@@ -5,9 +5,20 @@ root = Path(__file__).resolve().parent
 src = root.parents[1] / "Sources/KitPetch"
 for name in ["StillFormat", "StillExport", "EditorDocument", "EditorComposition", "EditorPhoto",
              "WindowCaptureStyle", "ShotBackground", "FileReferences", "ManagedRecording", "HistoryStore",
-             "Preferences", "ComparisonPolicy", "ClipboardSource", "ClipboardScreenshot",
+             "Preferences", "AssistantPreferences", "CaptureTools", "ShotRestriction", "PreviewAttachment",
+             "ComparisonPolicy", "ClipboardSource", "ClipboardScreenshot",
              "ClipboardService", "ClipboardServicePaste"]:
     shutil.copyfile(src / f"{name}.swift",root / f"{name}.swift")
+# Keep the preference models, without the app's timers, Carbon registration or settings views.
+pause = (src / "HistoryPause.swift").read_text()
+(root / "HistoryPause.swift").write_text(pause[:pause.index("extension AppController {")])
+keys = (src / "HotKeys.swift").read_text()
+settings = (src / "HotKeysSettings.swift").read_text()
+(root / "Shortcuts.swift").write_text(keys[:keys.index("@MainActor protocol HotKeyRegistry")]
+                                     + settings[settings.index("extension ShortcutAction {"):])
+comparison = (src / "ComparisonService.swift").read_text()
+(root / "ComparisonPixels.swift").write_text("import AppKit\nimport ImageIO\n" +
+    comparison[comparison.index("enum ComparisonPixels {"):comparison.index("private enum ComparisonJob {")])
 limit = (src / "StorageLimitSettings.swift").read_text()
 (root / "StorageInput.swift").write_text(limit[:limit.index("struct StorageLimitButton:")])
 capture = (src / "CaptureService.swift").read_text()

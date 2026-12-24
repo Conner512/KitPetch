@@ -13,6 +13,7 @@ final class ScrollStitcher {
     private var width = 0
     private var pixels = Data()
     private var previous: Profile?
+    private var indicator: ScrollIndicator?
     private var space = CGColorSpaceCreateDeviceRGB()
     private static let format = CGImageAlphaInfo.premultipliedLast.rawValue
     static let maxPixels = 46_000_000
@@ -91,6 +92,22 @@ final class ScrollStitcher {
                 ctx.clip(to: CGRect(x: 0, y: 0, width: w, height: h - seam))
             }
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+            // Process only verified joins. A later frame can confirm a thumb
+            // on both sides of the seam without retaining either full frame.
+            let buffer = bytes.bindMemory(to: ScrollIndicator.Pixel.self)
+            func check(_ frame: CGImage, offset: Int, cut: Int, end: Int) {
+                let current = ScrollIndicator(frame, space: space, offset: offset, cut: cut)
+                if let current, let previous = indicator, current.follows(previous, viewportHeight: h) {
+                    previous.clear(buffer, width: w, until: offset + cut)
+                    current.clear(buffer, width: w, until: end)
+                }
+                indicator = current
+            }
+            if let link = intermediate {
+                check(link.image, offset: nextHeight - h - link.second, cut: link.firstCut, end: nextHeight - h + seam)
+            }
+            check(image, offset: nextHeight - h, cut: seam, end: nextHeight)
             return true
         }
         guard ok else { pixels.count = height * stride; return .noMatch }

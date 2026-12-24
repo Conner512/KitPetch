@@ -25,6 +25,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @Published var prefs: Preferences {
         didSet {
             prefs.save(defaults)
+            if prefs.assistant != oldValue.assistant { refreshAssistant() }
             if prefs.previewOnLeft != oldValue.previewOnLeft { panels.previewOnLeft = prefs.previewOnLeft }
             if prefs.previewSeconds != oldValue.previewSeconds {
                 panels.changeDuration(to: prefs.previewSeconds)
@@ -73,6 +74,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     let shelf: TopShelfController
     private var servicesStarted = false
     let panels: ImagePanels
+    private(set) var assistant: AssistantDesktop?
     let comparisons: ComparisonService
     var comparisonWindow: NSWindow?
     lazy var store = HistoryStore(directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -103,6 +105,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var welcome: NSWindow?
     @Published var isCapturing = false {
         didSet {
+            refreshAssistant()
             if servicesStarted && isCapturing && screenText.active {
                 keys.setScreenTextCancel(nil)
                 screenText.cancel()
@@ -150,15 +153,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         updates.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &events)
         updates.start(for: self)
         installMainMenu()
-        let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        self.status = status
-        if let button = status.button { updateBadge.attach(to: button) }
-        updates.$offer.map { $0 != nil }.removeDuplicates().sink { [weak self] available in
-            self?.refreshStatusIcon(updateAvailable: available)
-        }.store(in: &events)
-        let menu = NSMenu()
-        menu.delegate = self
-        status.menu = menu
+        installStatusItem(NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength))
         keys.onAction = { [weak self] action in self?.requestShortcut(action) }
         clipboard.onNew = { [weak self] clip, source in
             guard let self, self.prefs.recording else { return }
@@ -168,9 +163,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if prefs.onboarded { start() } else { showWelcome() }
     }
 
+    func installStatusItem(_ status: NSStatusItem) {
+        self.status = status
+        if let button = status.button { updateBadge.attach(to: button) }
+        // Resolve the button at click time. macOS can move it between displays
+        // or change its position as other menu bar items appear.
+        panels.statusItemAnchor = { [weak status] in
+            guard let button = status?.button, let window = button.window,
+                  !button.bounds.isEmpty else { return nil }
+            return window.convertToScreen(button.convert(button.bounds, to: nil)).center
+        }
+        updates.$offer.map { $0 != nil }.removeDuplicates().sink { [weak self] available in
+            self?.refreshStatusIcon(updateAvailable: available)
+        }.store(in: &events)
+        let menu = NSMenu()
+        menu.delegate = self
+        status.menu = menu
+    }
+
+    func startAssistant() {
+        guard assistant == nil else { return }
+        let desktop = AssistantDesktop(defaults: defaults, panels: panels)
+        assistant = desktop
+        desktop.onShortcut = { [weak self] action in self?.handle(action) }
+        desktop.onSettings = { [weak self] in
+            self?.showingSettingsHelp = false
+            self?.showSettings(.assistant)
+        }
+        refreshAssistant()
+    }
+
+    private func refreshAssistant() {
+        assistant?.configure(prefs.assistant, capturing: isCapturing || capturePalette.isVisible)
+    }
+
     func start() {
         guard !servicesStarted else { return }
         servicesStarted = true
+        startAssistant()
         comparisons.closeWindow = { [weak self] in self?.comparisonWindow?.close() }
         comparisons.onFailure = { [weak self] message in self?.toast(message, warning: true) }
         comparisons.configure(prefs)
@@ -191,6 +221,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
+                self?.assistant?.reposition()
                 self?.shelf.reposition()
                 self?.panels.arrange()
                 self?.closeHistory(animated: false)
@@ -264,6 +295,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func applicationWillTerminate(_ notification: Notification) {
         pendingShortcut = nil
         closeHistory(animated: false)
+        assistant?.hide()
+        assistant = nil
         capturePalette.close()
         panels.closeAllPreviews()
         statusMenuSession?.dismiss()
@@ -383,8 +416,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             menu.addItem(item)
             return item
         }
-        func shortcut(_ action: ShortcutAction) {
+        func shortcut(_ action: ShortcutAction, enabled: Bool = true) {
             let item = add(action.title, action.icon, #selector(menuShortcut(_:)))
+            item.isEnabled = enabled
             item.representedObject = action.rawValue
             keys.configureMenuShortcut(item, for: action)
         }
@@ -426,12 +460,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             } else {
                 add("开启历史记录", "play.circle", #selector(enableHistory))
             }
+            menu.addItem(.separator())
+            shortcut(.collapsePins, enabled: panels.hasVisiblePins)
+            shortcut(.restorePins, enabled: panels.hasCollapsedPins)
+            if panels.hasCollapsedPins {
+                add("已收起的贴图", "pin", nil).submenu = panels.collapsedPinMenu()
+            }
             add("关闭全部贴图", "pin.slash", #selector(closePins)).isEnabled = panels.hasPins
             menu.addItem(.separator())
-            if updates.reminder {
-                add("发现新版本…", "arrow.down.circle.fill", #selector(showUpdate))
-            }
-            add("检查更新…", "arrow.triangle.2.circlepath", #selector(showUpdate))
+            let update = updates.menuUpdate
+            add(update?.title ?? "检查更新…", update == nil ? "arrow.triangle.2.circlepath" : "arrow.down.circle.fill",
+                #selector(showUpdate(_:))).representedObject = update
             add("使用帮助", "questionmark.circle", #selector(help))
         }
         menu.addItem(.separator())
@@ -456,8 +495,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         guard let raw = sender.representedObject as? String, let action = ShortcutAction(rawValue: raw) else { return }
         requestShortcut(action)
     }
-    @objc private func showUpdate() {
-        DispatchQueue.main.async { [weak self] in self?.updates.check() }
+    @objc private func showUpdate(_ sender: NSMenuItem) {
+        // The menu is frozen during tracking. Only request the version the user actually saw.
+        let update = sender.representedObject as? AppUpdates.MenuUpdate
+        DispatchQueue.main.async { [weak self] in self?.updates.check(requesting: update) }
     }
 
     @objc func openSettings() {
@@ -549,6 +590,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case .invoke: break
         }
         let isOpen = capturePalette.isVisible
+        // A tool chosen in the palette takes over its suppression through
+        // isCapturing. If it cannot start (e.g. permission denied), restore here.
+        defer { refreshAssistant() }
         capturePalette.close()
         switch action {
         case .allInOne:
@@ -557,9 +601,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             toastPanel?.orderOut(nil)
             capturePalette.present(on: screen, select: { [weak self] tool in
                 if let selected = ShortcutAction(rawValue: tool.rawValue) { self?.requestShortcut(selected) }
-            }, dismiss: {})
+            }, dismiss: { [weak self] in self?.refreshAssistant() })
         case .screenText: captureScreenText()
         case .restorePreview: showRecentPreviews()
+        case .collapsePins:
+            refreshAssistant()
+            panels.collapseAllPins()
+        case .restorePins: panels.restoreAllPins()
         case .history: togglePanel()
         case .plainText: pasteAsPlainText()
         case .area: capture(.area)

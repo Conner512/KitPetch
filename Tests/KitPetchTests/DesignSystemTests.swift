@@ -64,7 +64,16 @@ final class DesignSystemTests: XCTestCase {
         XCTAssertEqual(area.keyEquivalentModifierMask, [.control, .command, .option])
         XCTAssertEqual(menu.item(withTitle: "设置…")?.keyEquivalent, ",")
         XCTAssertEqual(menu.item(withTitle: "退出 KitPetch")?.keyEquivalent, "q")
-        XCTAssertEqual(menu.items.filter(\.isSeparatorItem).count, 5)
+        // The three desktop pin actions occupy their own group.
+        XCTAssertEqual(menu.items.filter(\.isSeparatorItem).count, 6)
+        controller.keys.assign(KeyChord(keyCode: 2, flags: [.control, .option]), to: .collapsePins)
+        controller.keys.assign(KeyChord(keyCode: 32, flags: [.control, .option]), to: .restorePins)
+        controller.menuNeedsUpdate(menu)
+        for (action, key) in [(ShortcutAction.collapsePins, "d"), (.restorePins, "u")] {
+            let item = try XCTUnwrap(menu.item(withTitle: action.title))
+            XCTAssertEqual(item.keyEquivalent, key)
+            XCTAssertEqual(item.keyEquivalentModifierMask, [.control, .option])
+        }
         for item in menu.items where !item.isSeparatorItem {
             XCTAssertNotNil(item.image, item.title)
             XCTAssertNil(item.view, item.title)

@@ -43,11 +43,92 @@ final class UpdateReminderTests: XCTestCase {
         app.updates.skipped(build: "123")
         app.menuNeedsUpdate(menu)
         XCTAssertEqual(app.updates.offer?.version, "1.2.4")
-        XCTAssertNotNil(menu.item(withTitle: "发现新版本…"))
+        XCTAssertNotNil(menu.item(withTitle: "更新到 v1.2.4…"))
+        XCTAssertNil(menu.item(withTitle: "检查更新…"))
         app.updates.skipped(build: "124")
         app.menuNeedsUpdate(menu)
         XCTAssertFalse(app.updates.reminder)
         XCTAssertNil(menu.item(withTitle: "发现新版本…"))
         XCTAssertFalse(AppUpdates(defaults: defaults, installedBuild: 122).reminder)
+    }
+
+    @MainActor func testBetaMenuKeepsOneUpdateRowThroughTrackingAndRelaunch() async throws {
+        _ = NSApplication.shared
+        let name = "KitPetch.Test.BetaUpdateMenu." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var preferences = Preferences()
+        preferences.completeOnboarding(history: false)
+        preferences.save(defaults)
+        func launch(_ build: Int) -> AppController {
+            AppController(defaults: defaults, updates: AppUpdates(defaults: defaults, installedBuild: build))
+        }
+        let app = launch(56)
+        app.updates.setBetaEnabled(true)
+        let menu = NSMenu()
+        app.menuNeedsUpdate(menu)
+        let baseline = menu.items.map(\.title)
+        let index = try XCTUnwrap(baseline.firstIndex(of: "检查更新…"))
+        XCTAssertEqual(index + 1, baseline.firstIndex(of: "使用帮助"))
+        XCTAssertTrue(menu.items.prefix(index).last?.isSeparatorItem == true)
+        let action = try XCTUnwrap(menu.item(at: index)?.action)
+
+        func check(_ controller: AppController, _ title: String, build: Int?) throws {
+            controller.menuNeedsUpdate(menu)
+            var expected = baseline
+            expected[index] = title
+            XCTAssertEqual(menu.items.map(\.title), expected)
+            XCTAssertEqual(menu.items.filter { $0.action == action }.count, 1)
+            XCTAssertNil(menu.item(withTitle: "发现新版本…"))
+            let row = try XCTUnwrap(menu.item(at: index))
+            XCTAssertEqual(row.action, action)
+            XCTAssertTrue(row.target === controller)
+            if let build {
+                let snapshot = try XCTUnwrap(row.representedObject as? AppUpdates.MenuUpdate)
+                XCTAssertEqual(snapshot.channel, .beta)
+                XCTAssertEqual(snapshot.offer.build, build)
+            } else {
+                XCTAssertNil(row.representedObject)
+            }
+        }
+
+        try check(app, "检查更新…", build: nil)
+        app.updates.found(build: "57", version: "v0.7.5-beta.1")
+        try check(app, "更新到 v0.7.5-beta.1…", build: 57)
+        let original = try XCTUnwrap(menu.item(at: index))
+        app.menuWillOpen(menu)
+        app.updates.found(build: "58", version: "0.7.5-beta.2")
+        try check(app, "更新到 v0.7.5-beta.1…", build: 57)
+        XCTAssertTrue(menu.item(at: index) === original)
+        app.menuDidClose(menu)
+        try check(app, "更新到 v0.7.5-beta.2…", build: 58)
+
+        // A restart, or installing only the earlier build, must keep the newer offer.
+        try check(launch(56), "更新到 v0.7.5-beta.2…", build: 58)
+        try check(launch(57), "更新到 v0.7.5-beta.2…", build: 58)
+        try check(launch(58), "检查更新…", build: nil)
+        XCTAssertNil(defaults.data(forKey: UpdateChannel.beta.offerKey))
+    }
+
+    @MainActor func testMenuDownloadRequiresTheExactOfferAndNeverAcceptsARelaunch() async {
+        let update = AppUpdates.MenuUpdate(channel: .beta, offer: .init(build: 57, version: "0.7.5"))
+        XCTAssertTrue(update.matches(build: "57", version: "0.7.5", channel: "beta", stage: .notDownloaded))
+        XCTAssertTrue(update.matches(build: "57", version: "0.7.5", channel: "beta", stage: .downloaded))
+        XCTAssertFalse(update.matches(build: "57", version: "0.7.5", channel: "beta", stage: .installing))
+        XCTAssertFalse(update.matches(build: "58", version: "0.7.5", channel: "beta", stage: .notDownloaded))
+        XCTAssertFalse(update.matches(build: "57", version: "0.7.6", channel: "beta", stage: .notDownloaded))
+        XCTAssertFalse(update.matches(build: "57", version: "0.7.5", channel: nil, stage: .notDownloaded))
+    }
+
+    @MainActor func testBetaMenuVersionHasOnePrefixAndFallsBackToBuild() async {
+        for (version, title) in [
+            ("1.2.3", "更新到 v1.2.3…"),
+            (" V1.2.3 Beta 2\n", "更新到 v1.2.3 Beta 2…"),
+            ("v1.2.3", "更新到 v1.2.3…"),
+            ("", "更新到 v57…")
+        ] {
+            let update = AppUpdates.MenuUpdate(channel: .beta, offer: .init(build: 57, version: version))
+            XCTAssertEqual(update.title, title)
+        }
     }
 }

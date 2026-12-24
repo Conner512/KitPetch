@@ -41,6 +41,7 @@ struct SettingsView: View {
                     case .screenshot: screenshot
                     case .clipboard: clipboard
                     case .island: island
+                    case .assistant: AssistantSettings(preferences: $controller.prefs.assistant)
                     case .hotkeys: ShortcutSettings(keys: controller.keys)
                     case .privacy: privacy
                     case .updates: UpdateSettingsPane(updates: controller.updates, version: version)
@@ -389,6 +390,16 @@ struct SettingsView: View {
             }
         }
         .disabled(!prefs.showPreview)
+        SettingsGroup("屏幕录制") {
+            row("录屏控件显示方式") {
+                Picker("录屏控件显示方式", selection: $controller.prefs.recordingPlacement) {
+                    ForEach(RecordingPlacement.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }.settingsPicker(width: 168)
+            }
+            hint(prefs.recordingPlacement.hint).padding(.bottom, 10)
+        }
         SettingsGroup("保存与格式") {
             toggle("自动保存截图", prefs.autoSave ? "保存编辑前的原图，后续遮盖不会改动已保存的文件。" : "", $controller.prefs.autoSave)
             divider

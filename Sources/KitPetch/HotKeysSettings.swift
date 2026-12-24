@@ -19,6 +19,7 @@ struct ShortcutSettings: View {
             }
             actions("截图与录制", ShortcutAction.captureCommands)
             actions("剪贴板", [.history, .plainText])
+            actions("贴图", ShortcutAction.pinCommands)
 
             if let message = (lastEdited == nil ? keys.feedback : nil) ?? keys.issue {
                 warning(message)
@@ -97,6 +98,8 @@ extension ShortcutAction {
         case .screenText: return "text.viewfinder"
         case .history: return "list.clipboard"
         case .restorePreview: return "clock.arrow.circlepath"
+        case .collapsePins: return "tray.and.arrow.down"
+        case .restorePins: return "tray.and.arrow.up"
         case .allInOne: return "square.grid.2x2"
         case .plainText: return "doc.plaintext"
         }

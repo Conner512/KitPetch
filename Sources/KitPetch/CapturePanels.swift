@@ -183,6 +183,13 @@ final class ImagePanels {
     private var seconds = PreviewTiming.defaultSeconds
     private var pins: [UUID: PinnedImage] = [:]
     var hasPins: Bool { !pins.isEmpty }
+    var hasVisiblePins: Bool { pins.count > collapsedPins.count }
+    var assistantAnchor: (() -> CGPoint?)?
+    var statusItemAnchor: (() -> CGPoint?)?
+    var onCollapsedPinsChanged: (() -> Void)?
+    private var collapsedPins: [AssistantPin] = []
+    private var interruptedFlights: Set<CGWindowID> = []
+    var hasCollapsedPins: Bool { !collapsedPins.isEmpty }
     var hasPendingPreview: Bool { previews.contains { $0.state.outcome.needsOutput } }
     var previewIDs: [UUID] { previews.map(\.reference.sessionID) }
 
@@ -247,6 +254,11 @@ final class ImagePanels {
         recent.dismiss()
         guard !capturing else { return }
         capturing = true
+        interruptedFlights = CaptureWindowID.collect(pins.values.compactMap(\.flight)) { _ in true }
+        for pin in pins.values {
+            pin.hideControls(true)
+            pin.stopFlight()
+        }
         qrPreview.close()
         for item in previews {
             item.dragSource?.finish(.copy)
@@ -257,17 +269,21 @@ final class ImagePanels {
     }
 
     // Fail closed if a callback lost its capture session or AppKit did
-    // not order out a preview. Pinned images are intentionally separate.
+    // not order out a preview. Keep visible pins in the shot, but exclude any
+    // collapsed pins or transient flights still present in a stale snapshot.
     func hiddenPreviews() throws -> Set<CGWindowID> {
-        guard capturing, !qrPreview.isVisible, previews.allSatisfy({ $0.panel?.isVisible != true }) else {
+        let hidden = previews.compactMap(\.panel) + collapsedPins.compactMap { pins[$0.id]?.panel }
+        guard capturing, !qrPreview.isVisible, !hidden.contains(where: \.isVisible) else {
             throw CaptureVisibility.Failure.previews
         }
-        return CaptureWindowID.collect(previews.compactMap(\.panel)) { _ in true }
+        return CaptureWindowID.collect(hidden) { _ in true }.union(interruptedFlights)
     }
 
     func finishCapture() {
         guard capturing else { return }
         capturing = false
+        interruptedFlights.removeAll()
+        for pin in pins.values { pin.hideControls(false) }
         arrange()
         for item in previews { schedule(item) }
     }
@@ -615,22 +631,149 @@ final class ImagePanels {
         if reflow { arrange() }
     }
 
-    func pin(_ image: NSImage, id: UUID?) {
-        let visible = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.visibleFrame
-            ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1024, height: 768)
+    @discardableResult
+    func pin(_ image: NSImage, id: UUID?) -> UUID {
+        let screens = availableScreens()
+        let visible = screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.visibleFrame
+            ?? screens.first?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1024, height: 768)
         let token = UUID()
         let pin = PinnedImage(image: image, record: id, visible: visible, offset: CGFloat(pins.count % 7) * 24)
         pins[token] = pin
-        pin.show { [weak self] in self?.pins.removeValue(forKey: token)?.panel.dispose() }
+        pin.hideControls(capturing)
+        pin.show(collapse: { [weak self] in self?.collapsePin(token) }, close: { [weak self] in
+            guard let self else { return }
+            guard let removed = pins.removeValue(forKey: token) else { return }
+            removed.dispose()
+            collapsedPins.removeAll { $0.id == token }
+            onCollapsedPinsChanged?()
+        })
+        onCollapsedPinsChanged?()
+        return token
+    }
+
+    func collapsePin(_ token: UUID) {
+        guard !capturing, pins[token]?.isPresented == true else { return }
+        collapsePins([token])
+    }
+
+    func collapseAllPins() {
+        guard !capturing, hasVisiblePins else { return }
+        // Store front to back so a batch restore keeps overlapping windows in order.
+        let windows = NSWindow.windowNumbers(options: []) ?? []
+        var rank = [Int: Int]()
+        for (index, number) in windows.enumerated() { rank[number.intValue] = index }
+        let visible = pins.filter { $0.value.isPresented }.sorted {
+            (rank[$0.value.presentedWindowNumber] ?? .max) < (rank[$1.value.presentedWindowNumber] ?? .max)
+        }
+        collapsePins(visible.map(\.key))
+    }
+
+    // Sample the current anchor once per batch. Reversals keep their in-flight
+    // anchor, even if the user has since moved or hidden the assistant.
+    private func pinAnchor(for batch: [AssistantPin]) -> PinAnchor? {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              batch.contains(where: { pins[$0.id]?.flight == nil }) else { return nil }
+        if let point = assistantAnchor?() { return PinAnchor(point: point, menu: false) }
+        guard let point = statusItemAnchor?() else { return nil }
+        return PinAnchor(point: point, menu: true)
+    }
+
+    private func collapsePins(_ tokens: [UUID]) {
+        guard !tokens.isEmpty else { return }
+        // Finish preparing thumbnails before starting the first animation.
+        let batch = tokens.compactMap { token -> AssistantPin? in
+            guard let pin = pins[token] else { return nil }
+            let screen = pin.panel.screen
+            let position = AssistantPinPosition(frame: pin.panel.frame, display: screen.map(displayID),
+                                                visible: screen?.visibleFrame)
+            return AssistantPin(id: token, position: position, image: pin.image)
+        }
+        collapsedPins.insert(contentsOf: batch, at: 0)
+        let target = pinAnchor(for: batch)
+        for item in batch.reversed() { pins[item.id]?.collapse(toward: target) }
+        onCollapsedPinsChanged?()
+    }
+
+    private func restorePin(_ token: UUID) {
+        guard !capturing, let index = collapsedPins.firstIndex(where: { $0.id == token }) else { return }
+        restorePins([collapsedPins.remove(at: index)])
+    }
+
+    func restoreAllPins() {
+        guard !capturing, hasCollapsedPins else { return }
+        let batch = collapsedPins
+        collapsedPins.removeAll()
+        restorePins(batch)
+    }
+
+    private func restorePins(_ batch: [AssistantPin]) {
+        let screens = availableScreens()
+        let anchor = pinAnchor(for: batch)
+        for item in batch.reversed() {
+            let screen = screens.first { displayID($0) == item.position.display } ?? screens.first
+            pins[item.id]?.restore(item.position, in: screen?.visibleFrame, from: anchor)
+        }
+        onCollapsedPinsChanged?()
+    }
+
+    func collapsedPinMenu() -> NSMenu {
+        let menu = NSMenu()
+        for (index, pin) in collapsedPins.enumerated() {
+            let item = menu.addItem(withTitle: pin.title(index + 1), action: #selector(restorePinItem(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = pin.id
+            if let image = pin.thumbnail.copy() as? NSImage {
+                let scale = 32 / max(1, image.size.width, image.size.height)
+                image.size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+                item.image = image
+            }
+        }
+        return menu
+    }
+
+    @objc private func restorePinItem(_ sender: NSMenuItem) {
+        if let token = sender.representedObject as? UUID { restorePin(token) }
+    }
+
+    func pinStrip(scale: CGFloat = 1, onCommand: ((AssistantAction) -> Void)? = nil,
+                  onRestore: @escaping () -> Void) -> NSView {
+        guard hasCollapsedPins || (onCommand != nil && hasVisiblePins) else { return NSView(frame: .zero) }
+        func command(_ action: AssistantAction, available: Bool) -> (() -> Void)? {
+            guard available, let onCommand else { return nil }
+            return { onCommand(action) }
+        }
+        let strip = AssistantPinStrip(
+            pins: collapsedPins, scale: scale,
+            collapseAll: command(.collapsePins, available: hasVisiblePins),
+            restoreAll: command(.restorePins, available: hasCollapsedPins)
+        ) { [weak self] token in
+            onRestore()
+            self?.restorePin(token)
+        }
+        let host = FloatingHost(rootView: strip)
+        host.sizingOptions = []
+        host.frame = CGRect(origin: .zero, size: strip.size)
+        return host
     }
 
     func updatePins(id: UUID, image: NSImage) {
-        for pin in pins.values where pin.record == id { pin.replace(image) }
+        var changed = false
+        for (token, pin) in pins where pin.record == id {
+            pin.replace(image)
+            if let index = collapsedPins.firstIndex(where: { $0.id == token }) {
+                collapsedPins[index] = AssistantPin(id: token, position: collapsedPins[index].position, image: image)
+                changed = true
+            }
+        }
+        if changed { onCollapsedPinsChanged?() }
     }
 
     func closePins() {
-        for pin in pins.values { pin.panel.dispose() }
+        guard hasPins else { return }
+        for pin in pins.values { pin.dispose() }
         pins.removeAll()
+        collapsedPins.removeAll()
+        onCollapsedPinsChanged?()
     }
 }
 
@@ -1150,11 +1293,20 @@ private struct PreviewToolStyle: ButtonStyle {
     }
 }
 
+private struct PinAnchor {
+    let point: CGPoint
+    let menu: Bool
+}
+
 @MainActor
 private final class PinnedImage {
     let record: UUID?
     let panel: FloatingImagePanel
-    private var image: NSImage
+    private(set) var image: NSImage
+    private var onCollapse: (() -> Void)?
+    private(set) var flight: AssistantPinFlight?
+    var isPresented: Bool { panel.isVisible || flight?.restoring == true }
+    var presentedWindowNumber: Int { flight?.windowNumber ?? panel.windowNumber }
     private var zoom: CGFloat
     private let state = PinFocus()
 
@@ -1168,7 +1320,8 @@ private final class PinnedImage {
         resize(zoom, in: visible)
     }
 
-    func show(close: @escaping () -> Void) {
+    func show(collapse: @escaping () -> Void, close: @escaping () -> Void) {
+        onCollapse = collapse
         panel.dismiss = close
         panel.command = { [weak self] key in
             switch key {
@@ -1183,7 +1336,75 @@ private final class PinnedImage {
         panel.orderFrontRegardless()
     }
 
+    func collapse(toward anchor: PinAnchor?) {
+        let animation = nextFlight(anchor, restoring: false)
+        panel.orderOut(nil)
+        stopFlight()
+        state.inside = false
+        if let animation { start(animation) }
+    }
+
+    private func nextFlight(_ anchor: PinAnchor?, restoring: Bool) -> AssistantPinFlight? {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return nil }
+        let target = flight.map { PinAnchor(point: $0.destination, menu: $0.targetsMenu) } ?? anchor
+        guard let target else { return nil }
+        // Before the first frame, the opposite command only needs to cancel.
+        if let progress = flight?.progress, restoring ? progress <= 0.01 : progress >= 0.99 { return nil }
+        return AssistantPinFlight(image: image, from: panel.frame, to: target.point, restoring: restoring,
+                                  menu: target.menu, initialProgress: flight?.progress)
+    }
+
+    private func start(_ animation: AssistantPinFlight) {
+        flight = animation
+        animation.start { [weak self, weak animation] in
+            guard let self, let animation, flight === animation else { return }
+            finishFlight()
+        }
+    }
+
+    private func finishFlight() {
+        guard let finished = flight else { return }
+        flight = nil
+        if finished.restoring {
+            state.inside = panel.frame.contains(NSEvent.mouseLocation)
+            panel.ignoresMouseEvents = false
+            panel.alphaValue = 1
+        }
+    }
+
+    func stopFlight() {
+        flight?.cancel()
+        finishFlight()
+    }
+
+    func hideControls(_ hidden: Bool) {
+        state.capturing = hidden
+    }
+
+    func restore(_ position: AssistantPinPosition, in visible: CGRect?, from anchor: PinAnchor?) {
+        let frame = visible.map(position.restored) ?? position.frame
+        zoom *= min(frame.width / max(1, position.frame.width), frame.height / max(1, position.frame.height))
+        panel.setFrame(frame, display: false)
+        let animation = nextFlight(anchor, restoring: true)
+        stopFlight()
+        state.inside = frame.contains(NSEvent.mouseLocation)
+        // Reserve the pin's original stacking order now. Only the transient
+        // image is visible during travel, regardless of batch completion order.
+        if animation != nil {
+            panel.ignoresMouseEvents = true
+            panel.alphaValue = 0
+        }
+        panel.orderFrontRegardless()
+        if let animation { start(animation) }
+    }
+
+    func dispose() {
+        stopFlight()
+        panel.dispose()
+    }
+
     func replace(_ replacement: NSImage) {
+        stopFlight()
         // Recreate the host so the former image isn't retained by a SwiftUI transition.
         panel.contentView = nil
         image = replacement
@@ -1194,6 +1415,7 @@ private final class PinnedImage {
     private func installImage() {
         let content = PinView(image: image, focus: state,
                               scale: { [weak self] factor in self?.scale(by: factor) },
+                              collapse: { [weak self] in self?.onCollapse?() },
                               close: { [weak self] in self?.panel.dismiss?() })
         let host = FloatingHost(rootView: content)
         host.sizingOptions = []
@@ -1223,12 +1445,14 @@ private final class PinnedImage {
 
 private final class PinFocus: ObservableObject {
     @Published var inside = false
+    @Published var capturing = false
 }
 
 private struct PinView: View {
     let image: NSImage
     @ObservedObject var focus: PinFocus
     let scale: (CGFloat) -> Void
+    let collapse: () -> Void
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
 
@@ -1240,29 +1464,60 @@ private struct PinView: View {
                 .accessibilityLabel("桌面贴图")
                 .accessibilityAction(named: "缩小") { scale(1 / 1.2) }
                 .accessibilityAction(named: "放大") { scale(1.2) }
+                .accessibilityAction(named: "收起贴图", collapse)
                 .accessibilityAction(named: "关闭贴图", close)
             PinGestureSurface(scale: scale)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !focus.capturing {
+                ViewThatFits(in: .horizontal) {
+                    controls(side: 32, labeled: true)
+                    controls(side: 26, labeled: false)
+                }
+                .padding(6)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(KP.line).allowsHitTesting(false))
+        .animation(reducedMotion ? nil : .easeOut(duration: 0.1), value: focus.inside)
+    }
+
+    // Keep the same action under the pointer as the other tools appear.
+    // On the smallest pin four 26 pt targets plus the gap and padding fit exactly.
+    private func controls(side: CGFloat, labeled: Bool) -> some View {
+        HStack(spacing: 4) {
             if focus.inside {
                 HStack(spacing: 0) {
                     control("minus", "缩小") { scale(1 / 1.2) }
                     control("plus", "放大") { scale(1.2) }
                     control("xmark", "关闭贴图", action: close)
                 }
-                .modifier(PreviewPlate()).padding(6)
+                .buttonStyle(PreviewToolStyle(side: side))
+                .modifier(PreviewPlate())
                 .transition(.opacity)
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(KP.line).allowsHitTesting(false))
-        .animation(reducedMotion ? nil : .easeOut(duration: 0.12), value: focus.inside)
+            Button(action: collapse) {
+                HStack(spacing: 0) {
+                    if focus.inside && labeled {
+                        Text("收起").font(.system(size: 12, weight: .medium))
+                            .fixedSize().padding(.leading, 11)
+                    }
+                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
+                        .frame(width: focus.inside ? side : 26, height: focus.inside ? side : 26)
+                }
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .modifier(PreviewPlate())
+            .opacity(focus.inside ? 1 : 0.78)
+            .accessibilityLabel("收起贴图").help("收起贴图")
+        }.fixedSize()
     }
 
     private func control(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 13, weight: .medium))
         }
-        .buttonStyle(PreviewToolStyle()).accessibilityLabel(title).help(title)
+        .accessibilityLabel(title).help(title)
     }
 }
 
