@@ -57,6 +57,21 @@ struct RecordingLayout {
                       width: size.width, height: h)
     }
 
+    // A neighbouring indicator is always a round pill. A physical cutout
+    // affects its position, never the width of its text or the corner shape.
+    func presentationPose(contentWidth: CGFloat, hovering: Bool) -> ShelfPose {
+        let pill = ShelfGeometry(screen: display.screen, menuHeight: display.menuHeight)
+        var pose = pill.pose(.folded, playing: false, count: 0, hovering: hovering)
+        let idle = pill.size(.folded, playing: false, count: 0)
+        pose.size.width += max(0, ceil(contentWidth / 2) * 2 - idle.width)
+        return pose
+    }
+
+    func presentationFrame(size: CGSize, centerX: CGFloat) -> CGRect {
+        CGRect(x: max(display.screen.minX + 4, floor(centerX - size.width / 2)),
+               y: display.screen.maxY - size.height, width: size.width, height: size.height)
+    }
+
     private func clamp(_ rect: CGRect) -> CGRect {
         let x = max(safe.minX, min(rect.minX, safe.maxX - rect.width))
         let y = max(safe.minY, min(rect.minY, safe.maxY - rect.height))

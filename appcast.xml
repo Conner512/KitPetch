@@ -5,22 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.6 Beta 3 · 屏幕取字优化、更新诊断与标注提示</title>
-      <sparkle:version>72</sparkle:version>
+      <title>KitPetch 0.7.6 Beta 4 · 演示胶囊与灵动岛对齐</title>
+      <sparkle:version>73</sparkle:version>
       <sparkle:shortVersionString>0.7.6</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.6 Beta 3（构建 72）
+      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.6 Beta 4（构建 73）
 
-• 屏幕取字改善了拼写红点与字母笔画重叠时的识别，并减少英文冒号后空格丢失。字母 O、I 与数字 0、1 等易混字符仍需核对。
-• 检查更新失败时，能识别的网络错误会显示具体代码，便于重试和反馈。
-• 编辑器新增遮盖操作提示。按住 ⌥ 再拖动，可直接在已有标注上新建遮盖。
-• 演示模式加强马赛克提醒。马赛克固定在屏幕上，不跟随内容。滚动或移动窗口可能露出原文，退出演示会移除马赛克。请勿用于隐私遮挡。
+• 「演示中」胶囊现在与菜单栏等高，上下边缘与旁边收起的灵动岛对齐。
+• 鼠标移入时，胶囊沿用灵动岛的轻微放大动画，顶边保持不动。移开后恢复原尺寸。
+• 切换到画笔或显示较长的英文标题时，胶囊会按内容加宽，图标和文字保持居中。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.6-beta.3/KitPetch-0.7.6-beta.3.dmg" type="application/octet-stream" length="7733549" sparkle:edSignature="gr66L5cQfq/pnH+RL4rxDgIw2sVEkT//VAb6DhT1IC//XhHCacnn9cLiFfj+puIECNxgbrWZaMs9r+HVx83YAg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.6-beta.4/KitPetch-0.7.6-beta.4.dmg" type="application/octet-stream" length="7741426" sparkle:edSignature="MtBvhROdNvhsv8YYPxQEk2ji+fhp0MZ82OV9vkK16WodtKnzaUg/68GDXoAvDzZsDnHsFfQmcHnOfT8AOL2gCA=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: y4CwJTStvsaXQ/Dilgaswru6DnQpozhytUZEo7VhwPiF4kVXRqKfrxMFXSo4hXBQCB1NgoU6dTLy790lQ/RcAw==
-length: 1838
+edSignature: /Jho9134Rnb+5AflkAA+ZKUNh9LTn89EFcD6uw6DDBAE7Co9XBvvKYDxwf0dQSEAmyXSu1d7y6ILk1jH52TLBA==
+length: 1580
 -->

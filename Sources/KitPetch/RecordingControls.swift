@@ -19,6 +19,11 @@ final class RecordingControls: NSObject {
     let style = NSView(frame: CGRect(x: 0, y: 0, width: 236, height: 96))
     private let badge = RecordingButton(frame: CGRect(x: 0, y: 0, width: 82, height: 27))
     var capsule: NSView { badge }
+    var onPresentationHover: ((Bool) -> Void)?
+    func presentationWidth(pencil: Bool) -> CGFloat {
+        // Icon, title, optional pencil and 8 pt of breathing room on each end.
+        16 + 4 + ceil(miniTitle.intrinsicContentSize.width) + (pencil ? 17 : 0) + 16
+    }
     private(set) var detail: Detail?
     var onToggleInk: (() -> Void)?
     var onToggleMenu: (() -> Void)?
@@ -134,11 +139,9 @@ final class RecordingControls: NSObject {
         status.frame = pause.frame
         annotate.picked = annotating
         miniPencil.isHidden = !ink.enabled || lastPhase != .running
-        miniDot.frame.origin.x = miniPencil.isHidden ? 12 : 6
-        miniTimer.frame.origin.x = miniPencil.isHidden ? 26 : 19
-        if presenting {
-            miniDot.frame = CGRect(x: 8, y: 5, width: 17, height: 17)
-            miniPencil.isHidden = !ink.enabled
+        if !presenting {
+            miniDot.frame.origin.x = miniPencil.isHidden ? 12 : 6
+            miniTimer.frame.origin.x = miniPencil.isHidden ? 26 : 19
         }
         let label = RecordingStrings.text(presenting ? (expanded ? "presentationFold" : "presentationExpand")
                                                     : (expanded ? "collapse" : "expand"))
@@ -159,7 +162,6 @@ final class RecordingControls: NSObject {
         grip.toolTip = RecordingStrings.text("presentationDrag")
         presentationTitle.frame = CGRect(x: 30, y: 19, width: 83, height: 20)
         presentationTitle.font = .systemFont(ofSize: 14, weight: .semibold)
-        miniTitle.frame = CGRect(x: 26, y: 6, width: 65, height: 15)
         miniTitle.font = .systemFont(ofSize: 11.5, weight: .medium)
         for field in [presentationTitle, miniTitle] {
             field.stringValue = RecordingStrings.text("presenting")
@@ -175,19 +177,27 @@ final class RecordingControls: NSObject {
         fold.configure(icon: "chevron.up", label: RecordingStrings.text("presentationFold")) { [weak self] in self?.onFold?() }
         badge.appearance = NSAppearance(named: .darkAqua)
         badge.base = .black
-        badge.setFrameSize(CGSize(width: 110, height: 27))
+        badge.pillHover = { [weak self] inside in self?.onPresentationHover?(inside) }
         badge.handler = { [weak self] in self?.onToggleMenu?() }
         badge.setAccessibilityValue(RecordingStrings.text("presenting"))
         miniDot.image = symbol("person.and.background.dotted", size: 13)
         miniDot.contentTintColor = .systemMint
-        miniPencil.frame = CGRect(x: 90, y: 6, width: 13, height: 15)
         miniPencil.contentTintColor = .systemMint
-        miniPencil.image = symbol("pencil")
-        for child in [miniDot, miniTitle, miniPencil] as [NSView] {
-            child.autoresizingMask = [.minYMargin, .maxYMargin]
-            child.setAccessibilityElement(false)
-            badge.addSubview(child)
-        }
+        miniPencil.image = symbol("pencil", size: 12)
+        let group = NSStackView(views: [miniDot, miniTitle, miniPencil])
+        group.orientation = .horizontal
+        group.alignment = .centerY
+        group.spacing = 4
+        group.detachesHiddenViews = true
+        group.translatesAutoresizingMaskIntoConstraints = false
+        for view in group.arrangedSubviews { view.setAccessibilityElement(false) }
+        badge.addSubview(group)
+        NSLayoutConstraint.activate([
+            miniDot.widthAnchor.constraint(equalToConstant: 16),
+            miniPencil.widthAnchor.constraint(equalToConstant: 13),
+            group.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
+            group.centerYAnchor.constraint(equalTo: badge.centerYAnchor)
+        ])
     }
 
     private func buildMain(_ strip: CaptureStrip) {
@@ -655,6 +665,7 @@ private final class RecordingSwitch: NSSwitch {
 }
 
 private final class RecordingButton: NSButton {
+    var pillHover: ((Bool) -> Void)?
     var handler: (() -> Void)?
     var base: NSColor = .clear { didSet { updateFill() } }
     var picked = false {
@@ -691,7 +702,7 @@ private final class RecordingButton: NSButton {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = min(17, bounds.height / 2)
+        layer?.cornerRadius = pillHover == nil ? min(17, bounds.height / 2) : bounds.height / 2
     }
 
     override var isEnabled: Bool {
@@ -729,11 +740,13 @@ private final class RecordingButton: NSButton {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        if let pillHover { pillHover(true); return }
         hovering = true
         updateFill()
     }
 
     override func mouseExited(with event: NSEvent) {
+        if let pillHover { pillHover(false); return }
         hovering = false
         updateFill()
     }

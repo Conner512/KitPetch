@@ -165,6 +165,116 @@ final class PresentationTests: XCTestCase {
         }
     }
 
+    // Check the painted edges, not just the panel frame. Only render our own
+    // button layer. This doesn't require a second screen sharing session.
+    @MainActor private func verifyPillEdges(_ panel: NSWindow, on screen: NSScreen) throws {
+        panel.display()
+        let scale = screen.backingScaleFactor
+        let size = CaptureGeometry.pixels(panel.frame.size, scale: scale)
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width), height: Int(size.height),
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let button = try XCTUnwrap(panel.contentView)
+        if button.isFlipped {
+            context.translateBy(x: 0, y: size.height)
+            context.scaleBy(x: 1, y: -1)
+        }
+        context.scaleBy(x: scale, y: scale)
+        try XCTUnwrap(button.layer).render(in: context)
+        let shot = try XCTUnwrap(context.makeImage())
+        let bitmap = NSBitmapImageRep(cgImage: shot)
+        for y in [0, shot.height - 1] {
+            let edge = try XCTUnwrap(bitmap.colorAt(x: shot.width / 2, y: y)?.usingColorSpace(.sRGB))
+            XCTAssertGreaterThan(edge.alphaComponent, 0.95)
+            XCTAssertLessThan(max(edge.redComponent, edge.greenComponent, edge.blueComponent), 0.1)
+        }
+        if let path = ProcessInfo.processInfo.environment["KITPETCH_LAYOUT_DIR"] {
+            let folder = URL(fileURLWithPath: path)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                .write(to: folder.appendingPathComponent("PresentationPill.png"))
+        }
+    }
+
+    @MainActor func testPresentationPillTracksMenuAndHoverEvenAfterFolding() async throws {
+        _ = NSApplication.shared
+        guard let screen = NSScreen.screens.first else { throw XCTSkip("Needs a WindowServer desktop") }
+        let display = ShelfGeometry(screen)
+        let shelf = TopShelfController()
+        shelf.configure(files: true, music: false)
+        defer { shelf.stop() }
+        shelf.setCapturing(true, hide: false) // Hold the neighbour at rest regardless of the user's pointer.
+        let island = try XCTUnwrap(NSApp.windows.first { $0 is ShelfPanel && $0.isVisible && $0.screen == screen })
+        let hud = RecordingHUD(screen: screen, selection: screen.frame, strip: nil, placement: .menu)
+        defer { hud.close() }
+        let pill = hud.controls.capsule
+        let panel = try XCTUnwrap(pill.window)
+        let group = try XCTUnwrap(pill.subviews.compactMap { $0 as? NSStackView }.first)
+        let rest = panel.frame
+        func hover(_ inside: Bool) throws {
+            let event = try XCTUnwrap(NSEvent.enterExitEvent(with: inside ? .mouseEntered : .mouseExited,
+                location: CGPoint(x: rest.width / 2, y: rest.height / 2), modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 1, trackingNumber: 1, userData: nil))
+            if inside { pill.mouseEntered(with: event) } else { pill.mouseExited(with: event) }
+        }
+        func check(hovering: Bool, pencil: Bool = false) throws {
+            pill.layoutSubtreeIfNeeded()
+            XCTAssertEqual(panel.frame.maxY, screen.frame.maxY)
+            XCTAssertEqual(panel.frame.maxY, island.frame.maxY)
+            XCTAssertLessThan(panel.frame.maxX, island.frame.minX)
+            XCTAssertEqual(panel.frame.height, island.frame.height + (hovering ? 3 : 0))
+            XCTAssertEqual(panel.frame.height, display.menuHeight + (hovering ? 3 : 0))
+            if !hovering { XCTAssertEqual(panel.frame.minY, island.frame.minY) }
+            XCTAssertEqual(panel.frame.midX, rest.midX, accuracy: 0.5)
+            XCTAssertEqual(pill.bounds.size, panel.frame.size)
+            XCTAssertEqual(try XCTUnwrap(pill.layer).cornerRadius, panel.frame.height / 2, accuracy: 0.01)
+            XCTAssertEqual(group.frame.midX, pill.bounds.midX, accuracy: 0.5)
+            XCTAssertEqual(group.frame.midY, pill.bounds.midY, accuracy: 0.5)
+            XCTAssertTrue(pill.bounds.contains(group.frame))
+            XCTAssertEqual(group.arrangedSubviews.filter { !$0.isHidden }.count, pencil ? 3 : 2)
+            let label = try XCTUnwrap(group.arrangedSubviews.compactMap { $0 as? NSTextField }.first)
+            XCTAssertGreaterThanOrEqual(label.frame.width + 0.5, label.intrinsicContentSize.width)
+            if !display.hasNotch && !pencil && label.stringValue == "演示中" && display.menuHeight == 30 {
+                XCTAssertEqual(panel.frame.width, island.frame.width + (hovering ? 8 : 0))
+            }
+            XCTAssertTrue(pill.hitTest(CGPoint(x: pill.bounds.midX, y: pill.bounds.midY)) === pill)
+            XCTAssertFalse(panel.canBecomeKey)
+            print("Presentation pill", panel.frame, "menu", display.menuHeight, "hover", hovering, "pen", pencil)
+        }
+        try check(hovering: false)
+        try verifyPillEdges(panel, on: screen)
+        print("Neighbouring island", island.frame)
+        try press("presentationFold", hud.controls.main)
+        try hover(true)
+        try await Task.sleep(for: .milliseconds(360))
+        try check(hovering: true)
+        XCTAssertEqual(panel.frame.width, rest.width + 8)
+        XCTAssertTrue(hud.controls.main.window?.ignoresMouseEvents == true)
+        try press("presentationExpand", pill)
+        try hover(false)
+        try await Task.sleep(for: .milliseconds(360))
+        XCTAssertEqual(panel.frame, rest)
+        try press("pen", hud.controls.tools)
+        try await Task.sleep(for: .milliseconds(360))
+        try check(hovering: false, pencil: true)
+        try press("pointer", hud.controls.tools)
+        try hover(true)
+        try await Task.sleep(for: .milliseconds(45))
+        try hover(false)
+        try await Task.sleep(for: .milliseconds(360))
+        XCTAssertEqual(panel.frame, rest)
+        try check(hovering: false)
+        try hover(true)
+        hud.setHidden(true)
+        XCTAssertFalse(panel.isVisible)
+        hud.setHidden(false)
+        XCTAssertEqual(panel.frame, rest)
+        try hover(true)
+        hud.close()
+        try await Task.sleep(for: .milliseconds(340))
+        XCTAssertFalse(panel.isVisible)
+    }
+
     @MainActor func testPresentationWindowsOnEveryDisplayAndInterruption() throws {
         _ = NSApplication.shared
         let screens = NSScreen.screens.filter { $0.visibleFrame.width >= 600 }

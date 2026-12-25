@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 
 enum ShelfPage: String, Equatable { case folded, files, music }
 
@@ -169,5 +170,47 @@ struct ShelfMotion {
                          shoulder: mix(from.shoulder, to.shoulder),
                          expansion: min(1, max(0, mix(from.expansion, to.expansion))),
                          music: music, elevation: min(1, mix(from.elevation, to.elevation)))
+    }
+}
+
+/// The island and its neighbouring presentation indicator use the same
+/// display clock, damping and interruption behaviour, with separate anchors.
+@MainActor
+final class ShelfAnimator {
+    private var flight: (motion: ShelfMotion, began: CFTimeInterval, link: CADisplayLink,
+                         apply: (ShelfPose) -> Void)?
+
+    func windowSize(_ pose: ShelfPose) -> CGSize {
+        flight == nil ? pose.size : CGSize(width: ceil(pose.size.width / 2) * 2, height: ceil(pose.size.height))
+    }
+
+    func move(_ panel: NSWindow, from current: ShelfPose, to target: ShelfPose,
+              geometry: ShelfGeometry, apply: @escaping (ShelfPose) -> Void) {
+        guard flight?.motion.to != target else { return }
+        stop()
+        let motion = ShelfMotion(from: current, to: target, geometry: geometry,
+                                 reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        guard motion.duration > 0 else { apply(target); return }
+        let link = panel.screen?.displayLink(target: self, selector: #selector(tick(_:)))
+            ?? panel.displayLink(target: self, selector: #selector(tick(_:)))
+        flight = (motion, CACurrentMediaTime(), link, apply)
+        link.add(to: .main, forMode: .common)
+        DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration + 0.08) { [weak self, weak link] in
+            guard let self, let link, flight?.link === link else { return }
+            stop()
+            apply(target)
+        }
+    }
+
+    func stop() {
+        flight?.link.invalidate()
+        flight = nil
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        guard let flight, flight.link === link else { return }
+        let elapsed = link.targetTimestamp - flight.began
+        if elapsed >= flight.motion.duration { stop() }
+        flight.apply(flight.motion.sample(elapsed))
     }
 }

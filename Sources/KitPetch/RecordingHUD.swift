@@ -122,6 +122,9 @@ final class RecordingHUD {
     private let layout: RecordingLayout
     private let anchor: RecordingLayout.Anchor
     private let capsuleFrame: CGRect
+    private let pillAnimator = ShelfAnimator()
+    private var pillPose: ShelfPose?
+    private var pillHovered = false
     private var menu: Bool { anchor.host == .menu }
     private var manualFrame: CGRect?
     private var above: Bool?
@@ -152,7 +155,11 @@ final class RecordingHUD {
         expanded = host.host != .menu || strip == nil
         toolsOpen = strip == nil
         let shelfVisible = NSApp.windows.contains { $0 is ShelfPanel && $0.isVisible && $0.screen == screen }
-        capsuleFrame = geometry.capsule(size: bars.capsule.frame.size, shelfVisible: shelfVisible)
+        // Keep the same centre even when switching between pointer and pen.
+        let reserveSize = strip == nil
+            ? geometry.presentationPose(contentWidth: bars.presentationWidth(pencil: true), hovering: false).size
+            : bars.capsule.frame.size
+        capsuleFrame = geometry.capsule(size: reserveSize, shelfVisible: shelfVisible)
         main = RecordingControlPanel(bars.main)
         tools = RecordingControlPanel(bars.tools)
         detail = RecordingControlPanel(bars.details)
@@ -174,6 +181,11 @@ final class RecordingHUD {
         bars.onTracking = { [weak self] active in
             self?.trackingMenu = active
             self?.fold = RecordingFoldDeadline()
+        }
+        bars.onPresentationHover = { [weak self] inside in
+            guard let self, !self.hidden, !self.closed, self.pillHovered != inside else { return }
+            self.pillHovered = inside
+            self.updatePresentationPill()
         }
         bars.onToggleMenu = { [weak self] in self?.toggleMenu() }
         bars.onFold = { [weak self] in self?.collapse() }
@@ -259,6 +271,27 @@ final class RecordingHUD {
                          draggable: anchor.draggable)
     }
 
+    private func updatePresentationPill() {
+        let width = controls.presentationWidth(pencil: ink.enabled)
+        let target = layout.presentationPose(contentWidth: width, hovering: pillHovered)
+        pillAnimator.move(capsule, from: pillPose ?? target, to: target, geometry: layout.display) { [weak self] pose in
+            guard let self, !hidden, !closed else { return }
+            pillPose = pose
+            let frame = layout.presentationFrame(size: pillAnimator.windowSize(pose), centerX: capsuleFrame.midX)
+            capsule.display(frame, animated: false)
+            let shadow = pose.elevation > 0.12
+            if capsule.hasShadow != shadow { capsule.hasShadow = shadow }
+            if shadow { capsule.invalidateShadow() }
+        }
+    }
+
+    private func resetPresentationPill() {
+        pillAnimator.stop()
+        pillHovered = false
+        pillPose = nil
+        capsule.hasShadow = false
+    }
+
     private func redraw(animated: Bool = true) {
         guard !closed else { return }
         let show = !hidden && expanded
@@ -271,7 +304,12 @@ final class RecordingHUD {
                                   detail: size, reserve: reserve, annotating: pens, previous: above)
         above = frames.above
         refreshTools()
-        capsule.display(menu && !hidden ? capsuleFrame : nil, animated: animated)
+        if menu && !hidden && ink.isPresentation {
+            updatePresentationPill()
+        } else {
+            if ink.isPresentation { resetPresentationPill() }
+            capsule.display(menu && !hidden ? capsuleFrame : nil, animated: animated)
+        }
         main.display(show ? frames.main : nil, animated: animated)
         tools.display(pens ? frames.tools : nil, above: frames.above, animated: animated)
         // Switching palettes replaces one panel immediately instead of briefly stacking both.
@@ -315,6 +353,7 @@ final class RecordingHUD {
     func close() {
         guard !closed else { return }
         closed = true
+        resetPresentationPill()
         controls.cancelTracking()
         timer?.invalidate()
         timer = nil
