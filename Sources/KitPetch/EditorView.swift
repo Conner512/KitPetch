@@ -432,7 +432,7 @@ struct ImageEditorView: View {
         }
         .buttonStyle(EditorIconStyle(chosen: chosen))
         .frame(width: size, height: size)
-        .accessibilityLabel(tool == .magnifier ? RecordingStrings.text("magnifier.name", table: "Editor") : tool.rawValue)
+        .accessibilityLabel(toolName(tool))
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .help(toolHint(tool))
     }
@@ -473,13 +473,21 @@ struct ImageEditorView: View {
         }
     }
 
+    private func toolName(_ tool: EditorTool) -> String {
+        switch tool {
+        case .mask: RecordingStrings.text("mask.name", table: "Editor")
+        case .magnifier: RecordingStrings.text("magnifier.name", table: "Editor")
+        default: tool.rawValue
+        }
+    }
+
     private func toolHint(_ tool: EditorTool) -> String {
         let hint: String
         switch tool {
         case .magnifier: return RecordingStrings.text("magnifier.hint", table: "Editor")
         case .crop: return "裁剪 · 拖出需要保留的区域"
         case .select: return "选择 · 绘制时也能直接拖动标注，双击修改文字"
-        case .mask: hint = "遮盖 · 不透明遮盖、马赛克或模糊"
+        case .mask: return RecordingStrings.text("mask.hint", table: "Editor")
         case .number: hint = "编号 · 单击放置连续编号"
         case .text: hint = "文字 · 在图上输入，拖动边框调整区域，回车换行，⌘↩ 完成"
         default: hint = tool.rawValue
@@ -563,7 +571,7 @@ struct ImageEditorView: View {
                               delete: deleteSelection)
         } else {
             HStack(spacing: tool == .text ? (compact ? 8 : 10) : (compact ? 10 : 14)) {
-                Text(tool == .magnifier ? RecordingStrings.text("magnifier.name", table: "Editor") : tool.rawValue)
+                Text(toolName(tool))
                 Divider().frame(height: 22)
                 EditorPalette(selection: inkBinding)
                 sizeControl(for: tool)
@@ -645,6 +653,12 @@ struct ImageEditorView: View {
             HStack(spacing: 8) {
                 zoomControls(level)
                 Spacer()
+                // Moving a mark changes the style bar, but the next drag still uses the chosen tool.
+                if brush.tool == .mask, !document.state.marks.isEmpty, !colorPicking, editing == nil {
+                    Text(RecordingStrings.text("mask.overlayHint", table: "Editor"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(KP.muted)
+                }
                 Button {
                     submit(.pin)
                 } label: {

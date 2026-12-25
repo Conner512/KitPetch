@@ -77,6 +77,13 @@ final class PresentationMosaicTests: XCTestCase {
             let cover = try color(on: canvas, at: center)
             XCTAssertEqual(cover.alphaComponent, 1, accuracy: 0.01, action)
             XCTAssertLessThan(cover.redComponent, 0.5, action)
+            // The old position stays opaque even though the moved text is
+            // visible. Check the actual overlay at the new position as well.
+            let current = textBox()
+            if !original.intersects(current) {
+                let moved = CGPoint(x: current.midX, y: current.midY)
+                XCTAssertEqual(try color(on: canvas, at: moved).alphaComponent, 0, accuracy: 0.01, action)
+            }
             XCTAssertTrue(canvas.subviews.contains { !$0.isHidden && $0.accessibilityLabel() ==
                 RecordingStrings.text("presentationMosaicWarning") }, action)
         }
@@ -250,8 +257,23 @@ final class PresentationMosaicTests: XCTestCase {
         let key = "presentationMosaicWarning"
         let zh = RecordingStrings.text(key, language: "zh-Hans")
         let en = RecordingStrings.text(key, language: "en")
-        for word in ["固定", "滚动", "移动窗口", "隐私"] { XCTAssertTrue(zh.contains(word)) }
-        for word in ["fixed", "scrolling", "moving a window", "privacy"] { XCTAssertTrue(en.lowercased().contains(word)) }
+        for word in ["固定", "不跟随内容", "滚动", "移动窗口", "请勿用于隐私遮挡", "退出演示"] {
+            XCTAssertTrue(zh.contains(word))
+        }
+        for word in ["fixed", "won’t follow", "scrolling", "moving a window", "privacy", "exit"] {
+            XCTAssertTrue(en.lowercased().contains(word))
+        }
+        // The persistent notice should fit in two lines even on the
+        // narrowest supported presentation screen, in both localizations.
+        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        for message in [zh, en] {
+            let lines = message.components(separatedBy: "\n")
+            XCTAssertEqual(lines.count, 2)
+            for line in lines {
+                XCTAssertLessThanOrEqual((line as NSString).size(withAttributes: [.font: font]).width + 4,
+                                         RecordingControls.presentationToolsSize.width - 64, line)
+            }
+        }
         let ink = RecordingInkController(frame: frame, output: RecordingInkOutput())
         ink.show()
         defer { ink.close() }

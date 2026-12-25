@@ -48,7 +48,9 @@ enum ScreenTextPixels {
                 let low = min(p[0], p[1], p[2]), high = max(p[0], p[1], p[2])
                 if low >= 242 { paper += 1; continue }
                 if high - low > 18 {
-                    guard p[0] > 125, Int(p[0]) - Int(max(p[1], p[2])) > 18,
+                    // A translucent dot over a descender can be nearly black.
+                    // Defer classification until the complete pattern is known.
+                    guard Int(p[0]) - Int(max(p[1], p[2])) > 18,
                           abs(Int(p[1]) - Int(p[2])) < 36, redCount < 8192 else { return nil }
                     redRows[y, default: []].append(x)
                     redCount += 1
@@ -63,19 +65,30 @@ enum ScreenTextPixels {
             }
         }
         guard paper * 10 >= (w - left) * (h - top) * 6, x1 - x0 >= 10, y1 - y0 >= 7 else { return nil }
-        // If there is also a lighter glyph outside the ink box, retain the full selection.
-        guard x0 - lightLeft <= 2, lightRight - x1 <= 2,
-              y0 - lightTop <= 2, lightBottom - y1 <= 2 else { return nil }
         // Leave colored text, markup and ambiguous graphics on the original path.
         if !redRows.isEmpty {
-            guard isSpellingLine(redRows, beneath: y0) else { return nil }
+            guard isSpellingLine(redRows, beneath: y0, pixels: bytes, width: w) else { return nil }
             for (y, xs) in redRows {
                 for x in xs {
                     let p = bytes + (y * w + x) * 4
-                    p[0] = 255; p[1] = 255; p[2] = 255
+                    // AppKit's translucent spelling red is roughly (1, .23, .19)
+                    // over gray ink. R-B estimates its opacity independently of
+                    // the ink. Unblend the ink instead of punching holes in "y".
+                    let red = Int(p[0])
+                    let remaining = 255 - (red - Int(p[2])) * 5 / 4
+                    let gray = red >= 240 || remaining <= 0 ? 255
+                        : max(0, 255 - (255 - red) * 255 / remaining)
+                    p[0] = UInt8(gray); p[1] = UInt8(gray); p[2] = UInt8(gray)
+                    if gray < 160 {
+                        x0 = min(x0, x); x1 = max(x1, x)
+                        y1 = max(y1, y)
+                    }
                 }
             }
         }
+        // If there is also a lighter glyph outside the ink box, retain the full selection.
+        guard x0 - lightLeft <= 2, lightRight - x1 <= 2,
+              y0 - lightTop <= 2, lightBottom - y1 <= 2 else { return nil }
         let padding = 16
         let width = x1 - x0 + 1 + 2 * padding
         let height = y1 - y0 + 1 + 2 * padding
@@ -88,6 +101,26 @@ enum ScreenTextPixels {
             memcpy(destination + 4 * offset, bytes + 4 * (y * w + start), (end - start) * 4)
         }
         return result.makeImage()
+    }
+
+    // Called only on our own 1:1 RGBA paper bitmap. Vision returns word
+    // boxes, not exact ink bounds. Require visible paper between the words.
+    static func hasWordGap(_ page: CGImage, at x: CGFloat, line: CGRect) -> Bool {
+        let minimum = max(4, Int(line.height * 0.22))
+        let center = Int(x)
+        let top = max(0, Int(line.minY)), end = min(page.height, Int(line.maxY.rounded(.up)))
+        guard center >= minimum, center + minimum <= page.width, top < end,
+              page.bitsPerPixel == 32, let data = page.dataProvider?.data,
+              let bytes = CFDataGetBytePtr(data) else { return false }
+        defer { withExtendedLifetime(data) {} }
+        func blank(_ column: Int) -> Bool {
+            (top..<end).allSatisfy { bytes[$0 * page.bytesPerRow + column * 4] >= 200 }
+        }
+        guard blank(center) else { return false }
+        var start = center, stop = center + 1
+        while center - start < minimum - 1 && blank(start - 1) { start -= 1 }
+        while stop - start < minimum && blank(stop) { stop += 1 }
+        return stop - start >= minimum
     }
 
     // When the top of the selection clips a ruler there are short, evenly
@@ -123,21 +156,44 @@ enum ScreenTextPixels {
                   space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 
-    private static func isSpellingLine(_ rows: [Int: [Int]], beneath top: Int) -> Bool {
+    private static func isSpellingLine(_ rows: [Int: [Int]], beneath top: Int,
+                                       pixels: UnsafePointer<UInt8>, width: Int) -> Bool {
         guard let first = rows.keys.min(), let last = rows.keys.max(),
-              first >= top + 6, last - first < 12,
+              first >= top + 6, last - first < 12, rows.count == last - first + 1,
               let xs = rows.values.max(by: { $0.count < $1.count }), let start = xs.first else { return false }
-        var runs = [(x: start, width: 1)]
-        for x in xs.dropFirst() {
-            let i = runs.count - 1
-            if x == runs[i].x + runs[i].width { runs[i].width += 1 }
-            else { runs.append((x, 1)) }
+        // Check every row, including the narrow caps of round dots. Unrelated
+        // color beside a regular row of dots must not be silently erased.
+        func runs(_ xs: [Int]) -> [Range<Int>] {
+            var result = [Range<Int>]()
+            for x in xs {
+                if let previous = result.last, previous.upperBound == x {
+                    result[result.count - 1] = previous.lowerBound..<(x + 1)
+                } else {
+                    result.append(x..<(x + 1))
+                }
+            }
+            return result
         }
-        guard runs.count >= 5, (2...14).contains(runs[0].width) else { return false }
-        let step = runs[1].x - start
-        guard (3...20).contains(step), step > runs[0].width else { return false }
-        return runs.enumerated().allSatisfy { i, run in
-            abs(run.x - start - i * step) <= 1 && abs(run.width - runs[0].width) <= 1
+        let dots = runs(xs)
+        guard dots.count >= 5, (2...14).contains(dots[0].count) else { return false }
+        let step = dots[1].lowerBound - start
+        guard (3...20).contains(step), step > dots[0].count, rows.count <= step,
+              dots.enumerated().allSatisfy({ i, dot in
+                  abs(dot.lowerBound - start - i * step) <= 1 && abs(dot.count - dots[0].count) <= 1
+              }) else { return false }
+        // Require nearby ink above the marks, not a dotted rule on blank paper.
+        let above = max(top, first - 2 * step)..<first
+        guard xs.contains(where: { x in
+            above.contains { y in pixels[(y * width + x) * 4] < 160 }
+        }) else { return false }
+        for (y, columns) in rows {
+            let row = runs(columns)
+            guard row.count == dots.count, zip(row, dots).allSatisfy({ run, dot in
+                dot.lowerBound <= run.lowerBound && run.upperBound <= dot.upperBound
+                    && abs(run.count - row[0].count) <= 1
+            }), columns.lazy.filter({ pixels[(y * width + $0) * 4] >= 240 }).count * 3 >= columns.count
+            else { return false }
         }
+        return true
     }
 }

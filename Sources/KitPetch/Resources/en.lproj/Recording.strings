@@ -74,4 +74,4 @@
 "presentationSmall" = "This display is too small for presentation controls. Change the resolution or use another display.";
 "redo" = "Redo annotation";
 "presentationPixels" = "Existing Screen Recording access is required to display this tool. Presenting never records or saves images.";
-"presentationMosaicWarning" = "Pixelation is fixed on screen. Don’t rely on it for privacy.\nScrolling or moving a window can reveal the content.";
+"presentationMosaicWarning" = "The fixed mask won’t follow content. Don’t rely on it for privacy.\nScrolling or moving a window can expose text. Exit clears the mask.";

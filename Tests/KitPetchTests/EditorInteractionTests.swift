@@ -91,6 +91,70 @@ final class EditorInteractionTests: XCTestCase {
         XCTAssertEqual(stage.document.state.marks, [original])
     }
 
+    func testMaskGuidanceExplainsOptionDragInBothLanguages() {
+        for (language, name, hand) in [("zh-Hans", "遮盖", "手形"), ("en", "Mask", "hand")] {
+            XCTAssertEqual(RecordingStrings.text("mask.name", table: "Editor", language: language), name)
+            let hint = RecordingStrings.text("mask.hint", table: "Editor", language: language)
+            XCTAssertTrue(hint.contains(hand))
+            XCTAssertTrue(hint.contains("⌥"))
+            let footer = RecordingStrings.text("mask.overlayHint", table: "Editor", language: language)
+            XCTAssertTrue(footer.contains("⌥"))
+            // In the 760 pt editor, leave room between the centered drag target and the pin button.
+            XCTAssertLessThan((footer as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width, 240)
+        }
+    }
+
+    func testMaskDrawsInsideHollowRectangleButMovesItWithinStrokeTolerance() throws {
+        let view = surface(.mask)
+        let stage = try XCTUnwrap(view.stage)
+        let rect = EditorMark(kind: .rect, a: CGPoint(x: 40, y: 60), b: CGPoint(x: 320, y: 220),
+                              ink: .red, weight: 3)
+        stage.document.put(rect)
+        let start = CGPoint(x: 120, y: 76)
+        XCTAssertEqual(view.cursor(at: start), .crosshair)
+        try drag(view, start, CGPoint(x: 160, y: 116))
+        XCTAssertEqual(stage.document.state.marks.map(\.kind), [.rect, .solid])
+        XCTAssertEqual(stage.document.state.marks.first, rect)
+        stage.document.undo()
+        stage.selected = nil
+
+        // The same image point at 1/4 scale is now just 4 view points inside the stroke.
+        view.setFrameSize(CGSize(width: view.bounds.width / 4, height: view.bounds.height / 4))
+        let nearEdge = CGPoint(x: start.x / 4, y: start.y / 4)
+        XCTAssertEqual(view.cursor(at: nearEdge), .openHand)
+        try drag(view, nearEdge, CGPoint(x: nearEdge.x + 10, y: nearEdge.y + 10))
+        var moved = rect
+        moved.move(by: CGPoint(x: 40, y: 40))
+        XCTAssertEqual(stage.document.state.marks, [moved])
+        XCTAssertEqual(stage.selected, moved.id)
+        XCTAssertEqual(view.stage?.brush.tool, .mask)
+    }
+
+    func testMaskOptionDragOverFilledRectangleDoesNotRequireReselectingTool() throws {
+        let view = surface(.mask)
+        let stage = try XCTUnwrap(view.stage)
+        let rect = EditorMark(kind: .filledRect, a: CGPoint(x: 40, y: 60), b: CGPoint(x: 320, y: 220),
+                              ink: .red, weight: 3)
+        stage.document.put(rect)
+        let start = CGPoint(x: 160, y: 120), end = CGPoint(x: 180, y: 140)
+        XCTAssertEqual(view.cursor(at: start), .openHand)
+        try drag(view, start, end)
+        var moved = rect
+        moved.move(by: CGPoint(x: 20, y: 20))
+        XCTAssertEqual(stage.document.state.marks, [moved])
+        XCTAssertEqual(stage.selected, moved.id)
+        XCTAssertEqual(view.cursor(at: end, modifiers: .option), .crosshair)
+        view.mouseDown(with: try mouse(.leftMouseDown, end, modifiers: .option))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, start))
+        view.mouseUp(with: try mouse(.leftMouseUp, start))
+        XCTAssertEqual(stage.document.state.marks.map(\.kind), [.filledRect, .solid])
+        XCTAssertEqual(stage.document.state.marks.first, moved)
+        stage.document.undo()
+        XCTAssertEqual(stage.document.state.marks, [moved])
+        stage.document.redo()
+        XCTAssertEqual(stage.document.state.marks.map(\.kind), [.filledRect, .solid])
+    }
+
     func testSelectedCornerResizesBackwardsRectangleAtMultipleZoomLevels() throws {
         let view = surface(.rect)
         let stage = try XCTUnwrap(view.stage)

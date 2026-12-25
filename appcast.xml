@@ -5,22 +5,22 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.6 Beta 2 · 演示马赛克固定位置提醒与采样修复</title>
-      <sparkle:version>71</sparkle:version>
+      <title>KitPetch 0.7.6 Beta 3 · 屏幕取字优化、更新诊断与标注提示</title>
+      <sparkle:version>72</sparkle:version>
       <sparkle:shortVersionString>0.7.6</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.6 Beta 2（构建 71）
+      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.6 Beta 3（构建 72）
 
-• 演示模式下，选中马赛克或画面中仍有马赛克时，会持续提示它固定在屏幕上。收起工具栏后，提示仍然可见。
-• 切回指针时停止取样，清除旧画面，原位置改为实色块。调整马赛克范围后，旧区域的采样不会再覆盖新区域。
-
-滚动页面或移动窗口可能露出原文，请勿依靠演示马赛克保护隐私。共享单个窗口时，会议软件可能不显示批注层。
+• 屏幕取字改善了拼写红点与字母笔画重叠时的识别，并减少英文冒号后空格丢失。字母 O、I 与数字 0、1 等易混字符仍需核对。
+• 检查更新失败时，能识别的网络错误会显示具体代码，便于重试和反馈。
+• 编辑器新增遮盖操作提示。按住 ⌥ 再拖动，可直接在已有标注上新建遮盖。
+• 演示模式加强马赛克提醒。马赛克固定在屏幕上，不跟随内容。滚动或移动窗口可能露出原文，退出演示会移除马赛克。请勿用于隐私遮挡。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.6-beta.2/KitPetch-0.7.6-beta.2.dmg" type="application/octet-stream" length="7725577" sparkle:edSignature="LOKqwbSkabXNGPoniyi6ADpLWCJ+8hWtomys9on1FQundWJjdYIXfEEza8sPROku2kLt7jOtRO4kKkJagr3eCw=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.6-beta.3/KitPetch-0.7.6-beta.3.dmg" type="application/octet-stream" length="7733549" sparkle:edSignature="gr66L5cQfq/pnH+RL4rxDgIw2sVEkT//VAb6DhT1IC//XhHCacnn9cLiFfj+puIECNxgbrWZaMs9r+HVx83YAg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: /jE6/8jSjozKQCVFsHZEIhwun3/87CXPnxGfbZrZZJqKWIhXc7CjeqRsxN9gvfiGF/5tjBluNlyfeuraJtOvDQ==
-length: 1727
+edSignature: y4CwJTStvsaXQ/Dilgaswru6DnQpozhytUZEo7VhwPiF4kVXRqKfrxMFXSo4hXBQCB1NgoU6dTLy790lQ/RcAw==
+length: 1838
 -->

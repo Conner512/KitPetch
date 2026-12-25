@@ -1,3 +1,6 @@
+"mask.name" = "Mask";
+"mask.hint" = "Mask · Solid, mosaic, or blur\nDrag with the crosshair to add a mask. Drag with the hand to move a mark.\nHold ⌥ before dragging to add a mask over a mark.";
+"mask.overlayHint" = "⌥-drag to add a mask over a mark";
 "magnifier.name" = "Magnify";
 "magnifier.hint" = "Magnify · Select an area, then drag the inset or a source corner to adjust it.\nHold ⌥ to draw over a mark.";
 "magnifier.factor" = "Magnification";

@@ -53,4 +53,7 @@
 "settings" = "Settings…";
 "check" = "Check for Updates…";
 "update" = "Update to v%@…";
+"updateHTTPError" = "The update request returned %@. If this persists, please report this code.";
+"updateTimeout" = "The update request timed out (%@). Check your network connection.";
+"updateNetworkError" = "Could not reach the update service (%@). Check your network connection.";
 "quit" = "Quit KitPetch";

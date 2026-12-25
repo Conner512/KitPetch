@@ -23,7 +23,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.7.6</string>
 	<key>CFBundleVersion</key>
-	<string>71</string>
+	<string>72</string>
 	<key>SUFeedURL</key>
 	<string>https://raw.githubusercontent.com/Conner512/KitPetch/main/appcast.xml</string>
 	<key>SUPublicEDKey</key>

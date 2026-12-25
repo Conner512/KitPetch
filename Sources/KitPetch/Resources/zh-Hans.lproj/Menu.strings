@@ -53,4 +53,7 @@
 "settings" = "设置…";
 "check" = "检查更新…";
 "update" = "更新到 v%@…";
+"updateHTTPError" = "更新请求返回 %@。若问题持续，请反馈此代码。";
+"updateTimeout" = "更新请求超时（%@）。请检查网络连接。";
+"updateNetworkError" = "无法连接更新服务（%@）。请检查网络连接。";
 "quit" = "退出 KitPetch";

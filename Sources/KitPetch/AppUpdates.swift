@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import OSLog
 import Sparkle
 
 enum UpdateChannel: String {
@@ -17,12 +18,78 @@ enum UpdateChannel: String {
     var dateKey: String { "updates.lastCheck." + rawValue }
 }
 
+/// Sparkle 2.11 wraps a failed feed request in the appcast, download and
+/// temporary-data drivers. Package downloads do not have this three-level chain.
+/// Use it only to explain a failed check, never to retry or authorize an update.
+enum UpdateCheckFailure: Equatable {
+    case http(Int), network(Int)
+
+    init?(_ error: Error) {
+        func download(_ value: Any?) -> NSError? {
+            guard let error = value as? NSError, error.domain == SUSparkleErrorDomain,
+                  error.code == Int(SUError.downloadError.rawValue) else { return nil }
+            return error
+        }
+        guard let feed = download(error as NSError),
+              let request = download(feed.userInfo[NSUnderlyingErrorKey]),
+              let response = download(request.userInfo[NSUnderlyingErrorKey]) else { return nil }
+
+        if let cause = response.userInfo[NSUnderlyingErrorKey] as? NSError {
+            guard cause.domain == NSURLErrorDomain else { return nil }
+            switch URLError.Code(rawValue: cause.code) {
+            case .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost,
+                 .dnsLookupFailed, .notConnectedToInternet:
+                self = .network(cause.code)
+            default: return nil
+            }
+            return
+        }
+
+        // SPUDownloader reports HTTP status only in this message. Reject
+        // unrecognized formats and never display or log the embedded URL.
+        guard let message = response.userInfo[NSLocalizedDescriptionKey] as? String,
+              message.hasPrefix("A network error occurred while downloading "),
+              let status = Int(message.dropLast().suffix(3)), (400...599).contains(status),
+              message.hasSuffix(". \(HTTPURLResponse.localizedString(forStatusCode: status)) (\(status))") else { return nil }
+        self = .http(status)
+    }
+
+    var code: String {
+        switch self {
+        case let .http(status): return "HTTP \(status)"
+        case let .network(number): return "NSURLError \(number)"
+        }
+    }
+
+    func suggestion(language: String? = nil) -> String {
+        let key: String
+        switch self {
+        case .http: key = "updateHTTPError"
+        case .network(NSURLErrorTimedOut): key = "updateTimeout"
+        case .network: key = "updateNetworkError"
+        }
+        return RecordingStrings.text(key, table: "Menu", language: language, code)
+    }
+
+    static func presentationError(_ error: Error) -> Error {
+        let original = error as NSError
+        guard original.localizedRecoverySuggestion == nil, let failure = Self(error) else { return error }
+        var details = original.userInfo
+        details[NSLocalizedRecoverySuggestionErrorKey] = failure.suggestion()
+        return NSError(domain: original.domain, code: original.code, userInfo: details)
+    }
+}
+
 /// A scheduled alert kept in the background would leave a live session
 /// pointing at the previous branch. The badge already holds the validated
 /// offer. Finish this cycle so the next check always reads the selected feed.
 @MainActor
 private final class UpdateUserDriver: SPUStandardUserDriver {
     weak var app: AppController?
+
+    override func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        super.showUpdaterError(UpdateCheckFailure.presentationError(error), acknowledgement: acknowledgement)
+    }
 
     override func showInstallingUpdate(withApplicationTerminated terminated: Bool,
                                        retryTerminatingApplication retry: @escaping () -> Void) {
@@ -57,6 +124,7 @@ private final class UpdateUserDriver: SPUStandardUserDriver {
 /// Keep a single update session alive when the settings window closes.
 @MainActor
 final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconcurrency SPUStandardUserDriverDelegate {
+    private static let log = Logger(subsystem: "com.conner.kitpetch", category: "UpdateCheck")
     static let releases = URL(string: "https://github.com/Conner512/KitPetch/releases")!
     let restart = UpdateRestart()
     private let windowPlacement = UpdateWindowPlacement()
@@ -312,6 +380,11 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
     func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate item: SUAppcastItem,
                  state: SPUUserUpdateState) {
         if choice == .skip { skipped(build: item.versionString) }
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        guard let error, let failure = UpdateCheckFailure(error) else { return }
+        Self.log.error("Feed request failed channel=\(self.channel.rawValue, privacy: .public) check=\(updateCheck.rawValue, privacy: .public) code=\(failure.code, privacy: .public)")
     }
 
     func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: Error) {

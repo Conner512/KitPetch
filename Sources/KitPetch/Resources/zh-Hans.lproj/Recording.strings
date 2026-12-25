@@ -74,4 +74,4 @@
 "presentationSmall" = "这块屏幕的可用空间不足，请切换显示器或调整分辨率。";
 "redo" = "重做上一笔";
 "presentationPixels" = "需已有屏幕录制权限才能在本地显示此工具的内容。演示不会启动录屏或保存图像。";
-"presentationMosaicWarning" = "马赛克固定在屏幕上，请勿用于隐私遮挡。\n滚动页面或移动窗口时，内容可能露出。";
+"presentationMosaicWarning" = "马赛克固定在屏幕上，不跟随内容。请勿用于隐私遮挡。\n滚动页面或移动窗口可能露出原文。退出演示会移除马赛克。";
