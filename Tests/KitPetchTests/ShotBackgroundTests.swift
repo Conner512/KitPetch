@@ -97,6 +97,99 @@ final class ShotBackgroundTests: XCTestCase {
         XCTAssertEqual(shaded[4 * (70 * 140 + 70) + 3], 0)
     }
 
+    // Emulate ScreenCaptureKit: the window already has transparent corners.
+    // Only the top left is rounded so a flipped or mirrored mask fails too.
+    private func window(scale: Int) throws -> NSImage {
+        let ctx = try bitmap(160 * scale, 104 * scale)
+        ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        ctx.setFillColor(CGColor(gray: 1, alpha: 1))
+        ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 160, height: 104),
+                           cornerWidth: 24, cornerHeight: 24, transform: nil))
+        ctx.fillPath()
+        ctx.fill(CGRect(x: 32, y: 0, width: 128, height: 104))
+        ctx.fill(CGRect(x: 0, y: 0, width: 160, height: 52))
+        ctx.clear(CGRect(x: 56, y: 32, width: 48, height: 40))
+        return StillFormat.image(try XCTUnwrap(ctx.makeImage()), logicalSize: CGSize(width: 160, height: 104))
+    }
+
+    func testNativeWindowCornerShadowIsContinuousAcrossBothEdges() throws {
+        for scale in [1, 2] {
+            let image = try window(scale: scale)
+            let style = ShotBackground(style: .transparent, padding: 32, cornerRadius: 0, shadow: 22)
+            let result = try XCTUnwrap(StillFormat.pixels(of: XCTUnwrap(style.applying(to: image))))
+            let data = try pixels(result)
+            func opacity(_ x: Int, _ y: Int) -> Int {
+                Int(data[4 * ((32 * scale + y) * result.width + 32 * scale + x) + 3])
+            }
+            // All three samples are outside the actual window. Crossing the
+            // bitmap bounds must not suddenly turn off the shadow.
+            let corner = opacity(1, 1)
+            XCTAssertGreaterThan(corner, 0)
+            XCTAssertEqual(corner, opacity(-1, 1), accuracy: 5)
+            XCTAssertEqual(corner, opacity(1, -1), accuracy: 5)
+            XCTAssertEqual(opacity(160 * scale - 1, 0), 255)
+            XCTAssertEqual(opacity(0, 104 * scale - 1), 255)
+            XCTAssertEqual(opacity(80 * scale, 52 * scale), 0)
+            XCTAssertGreaterThan(opacity(-1, 52 * scale), corner)
+        }
+    }
+
+    func testLargeRoundedWindowCastsShadowInsideAllFourEmptyCorners() throws {
+        let source = try bitmap(840, 480)
+        source.setFillColor(CGColor(gray: 1, alpha: 1))
+        source.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 840, height: 480),
+                              cornerWidth: 192, cornerHeight: 192, transform: nil))
+        source.fillPath()
+        let image = StillFormat.image(try XCTUnwrap(source.makeImage()), logicalSize: CGSize(width: 420, height: 240))
+        let style = ShotBackground(style: .transparent, padding: 72, cornerRadius: 0, shadow: 60)
+        let result = try XCTUnwrap(StillFormat.pixels(of: XCTUnwrap(style.applying(to: image))))
+        let data = try pixels(result)
+        let inset = 144 + 32
+        for x in [inset, result.width - 1 - inset] {
+            for y in [inset, result.height - 1 - inset] {
+                let opacity = data[(y * result.width + x) * 4 + 3]
+                XCTAssertGreaterThan(opacity, 0)
+                XCTAssertLessThan(opacity, 100)
+            }
+        }
+    }
+
+    func testWindowShadowMatchesInZoomedEditorAndPNGAfterCrop() throws {
+        let image = try window(scale: 2)
+        var style = ShotBackground(style: .solid(0xFFFFFF), padding: 32, cornerRadius: 0, shadow: 22)
+        let output = try XCTUnwrap(style.applying(to: image))
+        let capture = try pixels(XCTUnwrap(StillFormat.pixels(of: output)))
+        var document = EditorDocument(image: image, background: style)
+        func exported() throws -> Data {
+            let png = try XCTUnwrap(StillFormat.losslessPNG(from: XCTUnwrap(document.flattened())))
+            return try pixels(EditorPhoto.read(png).pixels)
+        }
+        XCTAssertEqual(try exported(), capture)
+
+        // Only render the visible corner of a 4× zoom, like a scrolled viewport.
+        let tile = try bitmap(128, 128)
+        tile.interpolationQuality = .none
+        tile.translateBy(x: 64 - 4 * 64, y: 64 - 4 * document.layout.content.maxY)
+        tile.scaleBy(x: 4, y: 4)
+        document.draw(in: tile, state: document.state)
+        let zoom = try pixels(XCTUnwrap(tile.makeImage()))
+        let inside = Int(zoom[(65 * 128 + 65) * 4])
+        XCTAssertLessThan(inside, 255)
+        XCTAssertEqual(inside, Int(zoom[(65 * 128 + 62) * 4]), accuracy: 3)
+        XCTAssertEqual(inside, Int(zoom[(62 * 128 + 65) * 4]), accuracy: 3)
+
+        // A user-defined radius may be smaller than the native rounding.
+        style.cornerRadius = 4
+        document.setBackground(style)
+        XCTAssertLessThan(try exported()[(68 * 448 + 68) * 4], 255)
+        style.cornerRadius = 0
+        document.setBackground(style)
+        document.crop(to: CGRect(x: 64, y: 24, width: 240, height: 128))
+        XCTAssertEqual(try exported()[(64 * 368 + 64) * 4], 255)
+        document.undo()
+        XCTAssertEqual(try exported(), capture)
+    }
+
     func testUnresolvedWallpaperDoesNotImpersonateAGradient() throws {
         let samples = try ShotBackground.gradientNames.indices.map { index in
             try pixels(XCTUnwrap(ShotBackground(style: .gradient(index)).thumbnail(side: 45)))

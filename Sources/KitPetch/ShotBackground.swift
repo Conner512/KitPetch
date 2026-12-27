@@ -117,9 +117,10 @@ struct ShotBackground: Equatable, Sendable {
                       scale: scale, isValid: true)
     }
 
-    /// Both the editor and the encoder supply the same foreground closure,
-    /// with the origin already moved to the lower left of the screenshot.
-    func draw(in ctx: CGContext, layout: Layout, content: (CGContext) -> Void) {
+    /// The base artwork also supplies the window silhouette. Draw annotations
+    /// only on the final canvas so they cannot cast shadows into the margin.
+    func draw(in ctx: CGContext, layout: Layout, base: (CGContext) -> Void,
+              annotations: (CGContext) -> Void = { _ in }) {
         let rect = layout.content
         let canvas = CGRect(origin: .zero, size: layout.size)
         ctx.saveGState()
@@ -131,17 +132,20 @@ struct ShotBackground: Equatable, Sendable {
             let radius = min(rect.width / 2, rect.height / 2, max(0, cornerRadius * layout.scale))
             let shape = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
             if shadow > 0 && rect != canvas {
-                // Keep the shadow out of transparent areas of the original.
+                // Use the same outline for the caster and its knockout. Keep
+                // the original alpha for the image itself, including soft edges.
+                let outline = Self.shadowOutline(in: rect, clippedTo: shape, base: base)
                 ctx.saveGState()
+                ctx.setShouldAntialias(false)
                 ctx.addRect(canvas)
-                ctx.addPath(shape)
+                ctx.addPath(outline)
                 ctx.clip(using: .evenOdd)
                 let unit = ctx.convertToDeviceSpace(CGSize(width: 1, height: 0))
                 let spread = min(512, shadow * layout.scale * hypot(unit.width, unit.height))
                 ctx.setShadow(offset: CGSize(width: 0, height: -spread * 0.22), blur: spread,
                               color: CGColor(gray: 0, alpha: 0.38))
                 ctx.setFillColor(CGColor(gray: 0, alpha: 1))
-                ctx.addPath(shape)
+                ctx.addPath(outline)
                 ctx.fillPath()
                 ctx.restoreGState()
             }
@@ -149,7 +153,73 @@ struct ShotBackground: Equatable, Sendable {
             ctx.clip()
         }
         ctx.translateBy(x: rect.minX, y: rect.minY)
-        content(ctx)
+        base(ctx)
+        annotations(ctx)
+    }
+
+    /// Probe in source pixels, independent of editor zoom. Keep the tile
+    /// bounded even for a very large window, zooming out only if necessary.
+    private static func shadowOutline(in rect: CGRect, clippedTo shape: CGPath,
+                                      base: (CGContext) -> Void) -> CGPath {
+        let extent = min(rect.width, rect.height) / 2
+        let side = min(128, floor(extent))
+        let tile = CGRect(x: 0, y: 0, width: side, height: side)
+        guard side > 1, let probe = bitmap(tile.size, space: nil) else { return shape }
+        probe.interpolationQuality = .none
+        let cuts = CGMutablePath()
+        for dx: CGFloat in [1, -1] {
+            for dy: CGFloat in [1, -1] {
+                var reach = side
+                while true {
+                    // Map distances from this corner into the canvas. Mirror
+                    // the probe so its first bitmap row always faces the edge.
+                    let corner = CGAffineTransform(a: dx * reach / side, b: 0, c: 0, d: dy * reach / side,
+                        tx: dx > 0 ? rect.minX : rect.maxX, ty: dy > 0 ? rect.minY : rect.maxY)
+                    probe.clear(tile)
+                    probe.saveGState()
+                    probe.translateBy(x: 0, y: side)
+                    probe.scaleBy(x: 1, y: -1)
+                    probe.concatenate(corner.inverted())
+                    probe.translateBy(x: rect.minX, y: rect.minY)
+                    base(probe)
+                    probe.restoreGState()
+
+                    if let cut = cornerCut(probe) {
+                        if !cut.isEmpty { cuts.addPath(cut, transform: corner) }
+                        break
+                    }
+                    guard reach < extent else { break }
+                    reach = min(extent, 2 * reach)
+                }
+            }
+        }
+        return cuts.isEmpty ? shape : shape.subtracting(cuts)
+    }
+
+    /// Only remove transparent runs connected to both outer edges. Each
+    /// row can narrow the run, never widen it into an interior hole. A nil
+    /// result means the arc did not reach both edges within this tile.
+    private static func cornerCut(_ probe: CGContext) -> CGPath? {
+        guard let buffer = probe.data else { return nil }
+        defer { withExtendedLifetime(probe) {} }
+        let cut = CGMutablePath()
+        guard buffer.load(fromByteOffset: 3, as: UInt8.self) == 0 else { return cut }
+        cut.move(to: .zero)
+        var span = probe.width
+        for y in 0..<probe.height {
+            let row = buffer.advanced(by: y * probe.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+            var x = 0
+            while x < span && row[4 * x + 3] == 0 { x += 1 }
+            guard x < probe.width else { return nil }
+            cut.addLine(to: CGPoint(x: x, y: y))
+            if x == 0 {
+                cut.closeSubpath()
+                return cut
+            }
+            cut.addLine(to: CGPoint(x: x, y: y + 1))
+            span = x
+        }
+        return nil
     }
 
     func applying(to image: NSImage) -> NSImage? {

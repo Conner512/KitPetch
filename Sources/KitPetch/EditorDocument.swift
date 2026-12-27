@@ -397,6 +397,7 @@ struct EditorDocument {
                 body.translateBy(x: -state.crop.minX, y: -state.crop.minY)
                 body.clip(to: state.crop)
                 drawBase(in: body, state: state, original: original, photos: photos)
+            } annotations: { body in
                 drawMarks(ordinary, in: body, state: state, original: original, photos: photos, area: state.crop)
             }
         }
