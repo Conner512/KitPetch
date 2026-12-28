@@ -5,20 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.6 Beta 5 · 修复圆角窗口截图的直角阴影</title>
-      <sparkle:version>74</sparkle:version>
+      <title>KitPetch 0.7.6 Beta 6 · 截图编辑器支持拖动画布</title>
+      <sparkle:version>75</sparkle:version>
       <sparkle:shortVersionString>0.7.6</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.6 Beta 5（构建 74）
+      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.6 Beta 6（构建 75）
 
-• 修复圆角窗口截图添加背景后，放大时能看到直角阴影的问题。阴影现在沿窗口的实际圆角自然过渡。
-• 窗口截图、编辑器预览和导出共用同一套投影逻辑，保留直角和图片内部的透明区域。
+• 放大截图后，切换到「选择」工具，在没有标注的地方按住鼠标左键拖动即可平移画布。
+• 使用绘图工具时，按住空格再用左键拖动，或直接按住鼠标中键拖动。松开后可继续绘制。
+• 平移只改变查看位置，保留缩放比例、标注和撤销记录。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.6-beta.5/KitPetch-0.7.6-beta.5.dmg" type="application/octet-stream" length="7745452" sparkle:edSignature="t53DNMZYxc23RqF00R1PhnWViR3XU9Ow2XzFs4ZEaMBC2CTkATueTBLdpR5HBBo4qkZkNAZXSLMe94WU7p0sAg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.6-beta.6/KitPetch-0.7.6-beta.6.dmg" type="application/octet-stream" length="7751675" sparkle:edSignature="OxvYUV/PZM7TCh7cLkoRaLJQvsYLxlNqOERkQO8N196DMDvkN3O//DPguWYr5ziIrA0yk9r/hVnr/kt67QGFDQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: gU4OPMjCdk5dPTXt4IP4Dxd/g54SDY9nOKPDqHAczXJyot4SIrmZlUQ1tqV7VhrK3zBpurCmvMmnB0eKpJy9BA==
-length: 1518
+edSignature: bkHeeuyaQ9/z44/TPm8WUDCJj8lPwo6Dm4ARpV9EJ1DXpi+5deQmmGAdF+3S1/fVAwIlnoYF8/ujGfe4aYAeCg==
+length: 1580
 -->

@@ -104,6 +104,7 @@ final class EditorSurface: NSView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    private var viewport: EditorViewport? { enclosingScrollView as? EditorViewport }
     private var pointerTracking: NSTrackingArea?
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -195,6 +196,10 @@ final class EditorSurface: NSView {
             }
             return inlineText?.frame.contains(point) == true ? .iBeam : .arrow
         }
+        if let viewport {
+            if viewport.isPanning { return .closedHand }
+            if viewport.spaceHeld { return .openHand }
+        }
         if let moving {
             guard let handle else { return .closedHand }
             return EditorSelection(moving, crop: stage.document.state.crop, frame: contentFrame, canvas: bounds)
@@ -209,7 +214,7 @@ final class EditorSurface: NSView {
            stage.document.state.hasCanvasOverlays { return .crosshair }
         guard contentFrame.contains(point) else { return .arrow }
         switch stage.brush.tool {
-        case .select: return .arrow
+        case .select: return viewport?.canPan == true ? .openHand : .arrow
         case .text: return .iBeam
         default: return .crosshair
         }
@@ -218,7 +223,7 @@ final class EditorSurface: NSView {
     func refreshCursor(at windowPoint: CGPoint? = nil) {
         guard let window, window.isKeyWindow else { return }
         let point = convert(windowPoint ?? window.mouseLocationOutsideOfEventStream, from: nil)
-        guard isDraggingMark || visibleRect.contains(point) else { return }
+        guard isDraggingMark || viewport?.isPanning == true || visibleRect.contains(point) else { return }
         cursor(at: point, modifiers: NSEvent.modifierFlags).set()
     }
 
@@ -331,8 +336,32 @@ final class EditorSurface: NSView {
         colorLoupe.hide()
     }
 
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2, viewport?.beginPan(event) == true else {
+            super.otherMouseDown(with: event)
+            return
+        }
+        window?.makeFirstResponder(self)
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        guard event.buttonNumber == 2, let viewport, viewport.isPanning else {
+            super.otherMouseDragged(with: event)
+            return
+        }
+        viewport.dragPan(event)
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2, let viewport, viewport.isPanning else {
+            super.otherMouseUp(with: event)
+            return
+        }
+        viewport.endPan(event)
+    }
+
     override func mouseDown(with event: NSEvent) {
-        guard let stage else { return }
+        guard let stage, viewport?.isPanning != true else { return }
         if stage.colorPicking.wrappedValue {
             pickColor(at: event.locationInWindow)
             return
@@ -356,6 +385,10 @@ final class EditorSurface: NSView {
         window?.makeFirstResponder(self)
         resetDrag()
         defer { refreshCursor(at: event.locationInWindow) }
+        if let viewport, viewport.spaceHeld {
+            viewport.beginPan(event)
+            return
+        }
         let p = location(hit, in: crop, frame: contentFrame)
         if let target = target(at: hit, stage: stage, modifiers: event.modifierFlags) {
             stage.selected = target.mark.id
@@ -372,9 +405,13 @@ final class EditorSurface: NSView {
             }
         } else {
             stage.selected = nil
+            if stage.brush.tool == .select {
+                viewport?.beginPan(event)
+                return
+            }
             let maskInMargin = stage.brush.tool == .mask && bounds.contains(hit) &&
                 stage.document.state.hasCanvasOverlays
-            guard contentFrame.contains(hit) || maskInMargin, stage.brush.tool != .select else { return }
+            guard contentFrame.contains(hit) || maskInMargin else { return }
             if stage.brush.tool == .text, let mark = stage.brush.mark(at: p, scale: stage.document.scale) {
                 stage.editText(mark)
                 return
@@ -385,8 +422,9 @@ final class EditorSurface: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let viewport, viewport.isPanning { viewport.dragPan(event); return }
         guard let stage, start != nil else { return }
-        autoscroll(with: event)
+        if window != nil { autoscroll(with: event) }
         let point = convert(event.locationInWindow, from: nil)
         advance(to: dragPoint(point, stage: stage), tool: stage.brush.tool)
         if inlineResizeFrame != nil { updateDraftSize(stage) }
@@ -409,6 +447,7 @@ final class EditorSurface: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let viewport, viewport.isPanning { viewport.endPan(event); return }
         defer {
             resetDrag()
             if window?.isKeyWindow == true, !visibleRect.contains(convert(event.locationInWindow, from: nil)) {
@@ -459,7 +498,12 @@ final class EditorSurface: NSView {
         needsDisplay = true
     }
 
+    override func keyUp(with event: NSEvent) {
+        if viewport?.handlePanKey(event) != true { super.keyUp(with: event) }
+    }
+
     override func keyDown(with event: NSEvent) {
+        if viewport?.handlePanKey(event) == true { return }
         guard let stage else { return }
         if stage.colorPicking.wrappedValue, event.keyCode == 53 {
             stopColorPicking()

@@ -78,6 +78,13 @@ final class EditorViewport: NSScrollView {
     private var geometry: EditorZoomLayout?
     private var pinch: (level: CGFloat, anchor: CGPoint)?
     private var crop: CGRect = .zero
+    private var keyMonitor: Any?
+    private(set) var spaceHeld = false
+    private var pan: (button: Int, point: CGPoint)?
+    var isPanning: Bool { pan != nil }
+    var canPan: Bool {
+        page.bounds.width > contentView.bounds.width || page.bounds.height > contentView.bounds.height
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -94,6 +101,89 @@ final class EditorViewport: NSScrollView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    // The zoom menu or a toolbar button may still have focus when Space
+    // goes down. Keep this shortcut local to the active screenshot editor.
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
+        cancelPan()
+        super.viewWillMove(toWindow: newWindow)
+        guard let newWindow else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey(_:)),
+                                               name: NSWindow.didResignKeyNotification, object: newWindow)
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            guard let self, let window, window.isKeyWindow, event.window === window,
+                  !isHiddenOrHasHiddenAncestor else { return event }
+            return handlePanKey(event) ? nil : event
+        }
+    }
+
+    deinit { if let keyMonitor { NSEvent.removeMonitor(keyMonitor) } }
+
+    @objc private func windowResignedKey(_ notification: Notification) { cancelPan() }
+
+    private func cancelPan() {
+        pan = nil
+        spaceHeld = false
+        surface.refreshCursor()
+    }
+
+    private var acceptsPan: Bool {
+        guard let stage = surface.stage, !surface.isDraggingMark, pinch == nil,
+              window?.attachedSheet == nil, stage.textDraft.wrappedValue == nil,
+              !stage.colorPicking.wrappedValue else { return false }
+        return canPan
+    }
+
+    func handlePanKey(_ event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.keyCode == 53, isPanning || spaceHeld {
+            cancelPan()
+            return true
+        }
+        guard event.keyCode == 49 else { return false }
+        if event.type == .keyUp {
+            guard spaceHeld else { return false }
+            spaceHeld = false
+        } else {
+            if spaceHeld { return true }
+            guard !event.isARepeat, event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+                  !(window?.firstResponder is NSText), acceptsPan else { return false }
+            spaceHeld = true
+        }
+        surface.refreshCursor()
+        return true
+    }
+
+    @discardableResult
+    func beginPan(_ event: NSEvent) -> Bool {
+        guard acceptsPan, !isPanning else { return false }
+        pan = (event.buttonNumber, event.locationInWindow)
+        surface.refreshCursor(at: event.locationInWindow)
+        return true
+    }
+
+    func dragPan(_ event: NSEvent) {
+        guard let pan, event.buttonNumber == pan.button else { return }
+        // Track deltas in window points. The document moves under the mouse,
+        // and reversing at an edge should move immediately, even at 800%.
+        let point = event.locationInWindow
+        let proposed = contentView.bounds.offsetBy(dx: pan.point.x - point.x, dy: pan.point.y - point.y)
+        self.pan = (pan.button, point)
+        contentView.scroll(to: contentView.constrainBoundsRect(proposed).origin)
+        reflectScrolledClipView(contentView)
+    }
+
+    func endPan(_ event: NSEvent) {
+        guard pan?.button == event.buttonNumber else { return }
+        dragPan(event)
+        pan = nil
+        if window?.isKeyWindow == true, !surface.visibleRect.contains(surface.convert(event.locationInWindow, from: nil)) {
+            NSCursor.arrow.set()
+        } else {
+            surface.refreshCursor(at: event.locationInWindow)
+        }
+    }
+
     func update(_ stage: EditorCanvas) {
         let previous = surface.stage?.brush
         surface.stage = stage
@@ -107,6 +197,7 @@ final class EditorViewport: NSScrollView {
             pinch = nil
         }
         if pinch == nil { position(level: stage.zoom.wrappedValue ?? stage.fit) }
+        if (spaceHeld || isPanning) && !acceptsPan { cancelPan() }
         surface.syncInlineText()
         surface.syncColorPicking()
         surface.refreshCursor()
@@ -154,7 +245,7 @@ final class EditorViewport: NSScrollView {
         // Only live updates carry a useful cumulative magnification. A
         // terminal event may have already reset its value to zero.
         guard phase == .began || phase == .changed, let stage = surface.stage,
-              let geometry, !surface.isDraggingMark, window?.attachedSheet == nil
+              let geometry, !surface.isDraggingMark, !isPanning, window?.attachedSheet == nil
         else { pinch = nil; return }
         if phase == .began {
             let origin = contentView.bounds.origin

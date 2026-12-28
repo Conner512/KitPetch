@@ -5,3 +5,5 @@
 "magnifier.hint" = "Magnify · Select an area, then drag the inset or a source corner to adjust it.\nHold ⌥ to draw over a mark.";
 "magnifier.factor" = "Magnification";
 "magnifier.fit" = "Magnification is limited by the canvas. Select a smaller source or add background space.";
+"select.hint" = "Select · Drag an unmarked area to pan the canvas.\nYou can also move marks while drawing. Double-click text to edit it.";
+"zoom.hint" = "Pinch to zoom · ⌘1 for actual pixels\nTo pan, hold Space and drag with the left mouse button, or drag with the middle button.";

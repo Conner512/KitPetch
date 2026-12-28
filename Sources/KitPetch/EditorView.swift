@@ -486,7 +486,7 @@ struct ImageEditorView: View {
         switch tool {
         case .magnifier: return RecordingStrings.text("magnifier.hint", table: "Editor")
         case .crop: return "裁剪 · 拖出需要保留的区域"
-        case .select: return "选择 · 绘制时也能直接拖动标注，双击修改文字"
+        case .select: return RecordingStrings.text("select.hint", table: "Editor")
         case .mask: return RecordingStrings.text("mask.hint", table: "Editor")
         case .number: hint = "编号 · 单击放置连续编号"
         case .text: hint = "文字 · 在图上输入，拖动边框调整区域，回车换行，⌘↩ 完成"
@@ -706,7 +706,8 @@ struct ImageEditorView: View {
                     .frame(minWidth: 37)
             }
             .menuStyle(.borderlessButton).frame(width: 92)
-            .accessibilityLabel("缩放比例").help("在画布上双指捏合缩放 · ⌘1 查看实际像素")
+            .accessibilityLabel("缩放比例")
+            .help(RecordingStrings.text("zoom.hint", table: "Editor"))
             Button { zoom = zoomSteps.first { $0 > level + 0.001 } } label: {
                 Image(systemName: "plus").frame(width: 27, height: 27).contentShape(Rectangle())
             }
