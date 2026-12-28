@@ -1,5 +1,5 @@
 enum AssistantAction: String, CaseIterable, Hashable, Codable {
-    case area, window, palette, clipboard, screen, scroll, recording, text, restore, plain, collapsePins, restorePins, more
+    case area, window, palette, clipboard, screen, scroll, recording, text, restore, plain, collapsePins, restorePins, presentation, more
 
     var shortcut: ShortcutAction? {
         switch self {
@@ -10,6 +10,7 @@ enum AssistantAction: String, CaseIterable, Hashable, Codable {
         case .screen: .screen
         case .scroll: .scroll
         case .recording: .video
+        case .presentation: .presentation
         case .text: .screenText
         case .restore: .restorePreview
         case .plain: .plainText

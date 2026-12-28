@@ -60,7 +60,9 @@ struct CaptureWindowExceptions {
 extension AppController {
     var captureVisibility: CaptureVisibility {
         CaptureVisibility(panels: panels, showDesktopIcons: prefs.showDesktopIconsDuringCapture,
-                          assistantWindows: assistant?.windowIDs ?? [])
+                          assistantWindows: assistant?.windowIDs ?? [],
+                          currentExclusions: { [weak self] in self?.prefs.excluded ?? [] },
+                          currentDesktopIcons: { [weak self] in self?.prefs.showDesktopIconsDuringCapture ?? false })
     }
 }
 
@@ -82,10 +84,21 @@ struct CaptureVisibility {
     }
 
     let panels: ImagePanels
-    let showDesktopIcons: Bool
+    private(set) var showDesktopIcons: Bool
     // The launcher is already ordered out. Exclude its windows from the
     // captured frame too, even if ScreenCaptureKit reports a stale snapshot.
     var assistantWindows: Set<CGWindowID> = []
+    // A delayed selection allows interacting with Settings before acquisition.
+    var currentExclusions: () -> Set<String> = { [] }
+    var currentDesktopIcons: () -> Bool = { true }
+
+    // Never loosen an earlier privacy choice while the user is preparing
+    // the desktop. Immediate captures and recordings retain their snapshot.
+    func forDelayedAcquisition() -> Self {
+        var result = self
+        result.showDesktopIcons = showDesktopIcons && currentDesktopIcons()
+        return result
+    }
 
     /// A single-window filter never contains the desktop or its icons.
     func checkWindow(_ id: CGWindowID) throws {
@@ -125,7 +138,8 @@ struct CaptureVisibility {
                 content.windows.compactMap(\.owningApplication).first(where: { $0.processID == pid })
             else { throw Failure.controls }
             excluded.append(app)
-            visible = CaptureWindowID.collect(NSApp.windows) { $0.isVisible && !($0 is RegionPanel) }
+            // Never add back a countdown panel, its veil or a transient toast.
+            visible = CaptureWindowID.collect(NSApp.windows) { $0.isVisible && !($0 is CaptureOverlayPanel) }
         }
         let windows = CaptureWindowExceptions(previews: hidden, desktop: desktop, keptAppWindows: visible)
         let exceptions = content.windows.filter {

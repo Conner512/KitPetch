@@ -98,12 +98,17 @@ struct CaptureWindowSource {
 
 @MainActor
 final class CaptureService {
+    private let defaults: UserDefaults
     private var captureTask: Task<Void, Never>?
     private var activePicker: CapturePicker?
+    private var countdown: AreaCountdown?
     private(set) var privacy = CapturePrivacy()
+
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
     var canCancelSelectionForShortcut: Bool {
         guard let captureTask, !captureTask.isCancelled else { return false }
+        if let countdown { return countdown.phase == .counting }
         // A nil picker means preparation. Keep the picker after confirmation
         // so a shortcut cannot interrupt a requested screenshot or composition.
         return activePicker?.isSelecting ?? true
@@ -112,7 +117,8 @@ final class CaptureService {
     @discardableResult
     func cancelSelectionForShortcut() -> Bool {
         guard canCancelSelectionForShortcut else { return false }
-        if let activePicker { activePicker.cancel() }
+        if let countdown { countdown.cancel() }
+        else if let activePicker { activePicker.cancel() }
         else { captureTask?.cancel() }
         return true
     }
@@ -122,7 +128,8 @@ final class CaptureService {
     private(set) var windowComposition: WindowComposition?
 
     func capture(_ mode: CaptureMode, visibility: CaptureVisibility, windowStyle: WindowCaptureStyle = .transparent,
-                 excluding excluded: Set<String> = [], completion: @escaping (NSImage?, NSScreen?, String?) -> Void) {
+                 excluding excluded: Set<String> = [], delayKeys: HotKeys? = nil,
+                 completion: @escaping (NSImage?, NSScreen?, String?) -> Void) {
         guard captureTask == nil else {
             completion(nil, nil, "正在截图，请先完成或取消当前选区。")
             return
@@ -158,12 +165,20 @@ final class CaptureService {
                 let picker = CapturePicker()
                 activePicker = picker
                 guard let choice = await picker.choose(mode, screens: screens, windows: candidates,
+                                                       recent: mode == .area ? RecentCaptureRegion.load(from: defaults) : nil,
                                                        includesBackground: windowStyle.mode != .transparent) else {
                     completion(nil, nil, nil)
                     return
                 }
                 if mode == .area, let rect = choice.area {
-                    RecentCaptureRegion.remember(rect, on: choice.target.screen)
+                    if choice.delay != .immediate {
+                        let image = try await delayedScreenshot(choice, area: rect, visibility: visibility,
+                                                                excluding: excluded, keys: delayKeys)
+                        RecentCaptureRegion.remember(rect, on: choice.target.screen, defaults: defaults)
+                        completion(image, choice.target.screen, nil)
+                        return
+                    }
+                    RecentCaptureRegion.remember(rect, on: choice.target.screen, defaults: defaults)
                 }
                 // The selection panels must be gone before requesting a display frame.
                 try await Task.sleep(for: .milliseconds(75))
@@ -204,6 +219,8 @@ final class CaptureService {
                 }
                 windowComposition = WindowComposition(original: image, background: background)
                 completion(result, screen, nil)
+            } catch let failure as AreaCountdown.Failure {
+                completion(nil, nil, failure.localizedDescription)
             } catch let failure as CaptureVisibility.Failure {
                 completion(nil, nil, Task.isCancelled ? nil : failure.localizedDescription)
             } catch {
@@ -238,6 +255,45 @@ final class CaptureService {
         }
     }
 
+    private func delayedScreenshot(_ choice: CaptureChoice, area: CGRect, visibility: CaptureVisibility,
+                                   excluding excluded: Set<String>, keys: HotKeys?) async throws -> NSImage {
+        let screen = choice.target.screen
+        guard let mode = RecentCaptureRegion.Display.current(screen) else { throw AreaCountdown.Failure.changed }
+        let target = DelayedSelection(id: choice.target.display.displayID, frame: screen.frame,
+                                      region: RecentCaptureRegion(display: mode, rect: area))
+        try target.validate()
+        let timer = AreaCountdown()
+        countdown = timer
+        defer { timer.finish(); countdown = nil }
+        do {
+            let global = area.offsetBy(dx: target.frame.minX, dy: target.frame.minY)
+            try await timer.present(choice.delay, around: global, visible: screen.visibleFrame, keys: keys,
+                                    abort: { [weak self] in self?.captureTask?.cancel() })
+            try target.validate()
+            guard CGPreflightScreenCaptureAccess() else { throw CocoaError(.fileReadNoPermission) }
+            // Discard the picker's metadata. New windows, popovers, protected
+            // apps and Finder surfaces may all have appeared during the delay.
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            try Task.checkCancellation()
+            guard let display = content.displays.first(where: { $0.displayID == target.id }),
+                  display.frame == choice.target.display.frame else { throw AreaCountdown.Failure.changed }
+            try target.validate()
+            let visibility = visibility.forDelayedAcquisition()
+            let rules = excluded.union(visibility.currentExclusions())
+            let (mask, check) = try displayFilter(choice, display: display, content: content,
+                                                  excluding: rules, visibility: visibility, excludeControls: true)
+            try timer.beginCapture()
+            let image = try await screenshot(choice, mask: mask, check: check)
+            try Task.checkCancellation()
+            try target.validate()
+            if let check { privacy.record(check.result, for: check.candidates) }
+            return image
+        } catch {
+            if timer.invalidated { throw AreaCountdown.Failure.changed }
+            throw error
+        }
+    }
+
     private func prepareDisplayCapture(_ choice: CaptureChoice, initial: SCShareableContent,
                                        excluding excluded: Set<String>, visibility: CaptureVisibility)
         async throws -> (CaptureVisibility.Mask, OcclusionCheck?) {
@@ -262,7 +318,14 @@ final class CaptureService {
             }
             content = current
         }
-        let mask = try visibility.mask(display: display, content: content, excludeControls: false)
+        return try displayFilter(choice, display: display, content: content,
+                                 excluding: excluded, visibility: visibility, excludeControls: false)
+    }
+
+    private func displayFilter(_ choice: CaptureChoice, display: SCDisplay, content: SCShareableContent,
+                               excluding excluded: Set<String>, visibility: CaptureVisibility, excludeControls: Bool)
+        throws -> (CaptureVisibility.Mask, OcclusionCheck?) {
+        let mask = try visibility.mask(display: display, content: content, excludeControls: excludeControls)
         let owners = CaptureWindowSource.owners(
             mode: choice.area == nil ? .screen : .area, selected: nil, display: display.frame,
             screenSize: choice.target.screen.frame.size, area: choice.area, protecting: excluded,
@@ -320,6 +383,7 @@ private struct CaptureChoice {
     let window: SCWindow?
     let area: CGRect?
     let modifiers: NSEvent.ModifierFlags
+    var delay: AreaDelay = .immediate
 }
 
 // Nonactivating panels accept Esc while leaving the original application active.
@@ -333,7 +397,7 @@ private final class CapturePicker: NSObject {
     func cancel() { finish(nil) }
 
     func choose(_ mode: CaptureMode, screens: [CaptureDisplay], windows: [SCWindow],
-                includesBackground: Bool) async -> CaptureChoice? {
+                recent: RecentCaptureRegion?, includesBackground: Bool) async -> CaptureChoice? {
         await withCheckedContinuation { continuation in
             pending = continuation
             NotificationCenter.default.addObserver(self, selector: #selector(screenChanged),
@@ -342,7 +406,7 @@ private final class CapturePicker: NSObject {
                 NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screenChanged),
                                                                   name: event, object: nil)
             }
-            var recent = mode == .area ? RecentCaptureRegion.load() : nil
+            var recent = recent
             for output in screens {
                 let screen = output.screen
                 if mode == .area {
@@ -356,8 +420,10 @@ private final class CapturePicker: NSObject {
                         }
                     }
                     overlay.onCancel = { [weak self] in self?.finish(nil) }
-                    overlay.onConfirm = { [weak self] rect, _ in
-                        self?.finish(CaptureChoice(target: output, window: nil, area: rect, modifiers: []))
+                    overlay.onConfirm = { [weak self, weak overlay] rect, _ in
+                        guard let overlay else { return }
+                        self?.finish(CaptureChoice(target: output, window: nil, area: rect, modifiers: [],
+                                                   delay: overlay.captureDelay))
                     }
                     panels.append(panel)
                     panel.present(overlay)

@@ -6,6 +6,7 @@ struct EditorSelection {
     let outline: CGPath?
     let handles: [CGPoint]
     private var textFrame: CGRect?
+    private var insetFrame: CGRect?
 
     // Text has a one-point temporary guide, or its already drawn permanent
     // border. The whole of each edge resizes, with dots only in the corners.
@@ -40,6 +41,10 @@ struct EditorSelection {
         if case .text = mark.kind {
             self = Self(textFrame: artwork, bordered: mark.textBorder, canvas: canvas)
             return
+        }
+        if let inset = mark.magnifiedFrame {
+            insetFrame = CGRect(origin: viewPoint(inset.origin),
+                                size: CGSize(width: inset.width * sx, height: inset.height * sy))
         }
         var box = artwork.insetBy(dx: -3 - stroke * sx, dy: -3 - stroke * sy)
         // Keep the handles of an edge-aligned layer reachable in the canvas.
@@ -113,6 +118,12 @@ struct EditorSelection {
             ctx.setStrokeColor(accent.withAlphaComponent(0.88).cgColor)
             ctx.setLineWidth(1)
             ctx.strokePath()
+        }
+        if let insetFrame {
+            ctx.saveGState()
+            ctx.setLineDash(phase: 0, lengths: [4, 3])
+            ctx.stroke(insetFrame.insetBy(dx: -2, dy: -2), width: 1)
+            ctx.restoreGState()
         }
         if textFrame == nil {
             ctx.setShadow(offset: CGSize(width: 0, height: -0.5), blur: 1.5,

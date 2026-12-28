@@ -8,6 +8,7 @@ enum TextRecognizer {
         let bounds: CGRect  // Pixel coordinates, origin at the top left.
         var leadingSpace = false
         var trailingSpace = false
+        var visibleColonGap = false
     }
 
     /// Long screenshots are processed at the source resolution. Include context
@@ -54,9 +55,9 @@ enum TextRecognizer {
             return try await unmodified(image, preserveBoundarySpaces: true)
         }
         let resolved: [Fragment]
-        if primary.contains(where: { widthAlternative(for: $0.text) != nil }) {
+        if primary.contains(where: { punctuationAlternative(for: $0.text) != nil }) {
             // English-only Vision can corrupt Chinese and identifiers. Its
-            // only vote here is on punctuation width in the same Latin line.
+            // vote is limited to punctuation in an otherwise identical Latin line.
             let english = try? await worker.read(page, band: band, latin: true)
             try Task.checkCancellation()
             resolved = checkedPunctuation(primary, against: english ?? [])
@@ -66,7 +67,17 @@ enum TextRecognizer {
         return orderedText(resolved, preserveBoundarySpaces: true)
     }
 
-    private static func widthAlternative(for text: String) -> String? {
+    private static func punctuationAlternative(for text: String) -> String? {
+        // Multilingual Vision can join the next word to a colon even on
+        // clean paper. Never infer a space from syntax alone, or change
+        // standalone identifiers, addresses, times or paths.
+        if let colon = text.firstIndex(of: ":"), text.contains(" "),
+           text.lastIndex(of: ":") == colon,
+           let before = text[..<colon].last, before.isLetter || before.isNumber,
+           text[text.index(after: colon)...].first?.isLetter == true,
+           text.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || " :-.,!".contains($0)) }) {
+            return text.replacingOccurrences(of: ":", with: ": ")
+        }
         guard text.contains(where: { "！，？：；".contains($0) }),
               text.allSatisfy({ $0.isASCII || "！，？：；".contains($0) }),
               text.filter({ $0.isLetter }).count >= 3 else { return nil }
@@ -75,8 +86,8 @@ enum TextRecognizer {
 
     static func checkedPunctuation(_ parts: [Fragment], against english: [Fragment]) -> [Fragment] {
         parts.map { part in
-            guard let alternate = widthAlternative(for: part.text), english.contains(where: { other in
-                guard other.text == alternate else { return false }
+            guard let alternate = punctuationAlternative(for: part.text), english.contains(where: { other in
+                guard other.text == alternate, !part.text.contains(":") || other.visibleColonGap else { return false }
                 let intersection = part.bounds.intersection(other.bounds)
                 let union = part.bounds.union(other.bounds)
                 return !intersection.isNull && intersection.width * intersection.height >
@@ -131,7 +142,10 @@ enum TextRecognizer {
     private final class Job: @unchecked Sendable {
         private let request = VNRecognizeTextRequest()
 
+        private let latin: Bool
+
         init(latin: Bool) {
+            self.latin = latin
             request.recognitionLevel = .accurate
             request.recognitionLanguages = latin ? ["en-US"] : ["zh-Hans", "en-US", "zh-Hant"]
             // Dictionary corrections can turn host names, commands and IDs into words.
@@ -148,8 +162,17 @@ enum TextRecognizer {
             else { throw CocoaError(.fileReadCorruptFile) }
             try VNImageRequestHandler(cgImage: pixels, orientation: .up).perform([request])
             return (request.results ?? []).compactMap { item in
-                guard let candidate = item.topCandidates(1).first else { return nil }
-                return band.fragment(candidate.string, normalized: item.boundingBox)
+                guard let candidate = item.topCandidates(1).first,
+                      var part = band.fragment(candidate.string, normalized: item.boundingBox) else { return nil }
+                if latin, let range = candidate.string.range(of: ": "),
+                   range.upperBound < candidate.string.endIndex,
+                   let left = try? candidate.boundingBox(for: range.lowerBound..<candidate.string.index(after: range.lowerBound)),
+                   let right = try? candidate.boundingBox(for: range.upperBound..<candidate.string.index(after: range.upperBound)),
+                   left.boundingBox.maxX < right.boundingBox.minX {
+                    let x = (left.boundingBox.maxX + right.boundingBox.minX) * 0.5 * CGFloat(pixels.width)
+                    part.visibleColonGap = ScreenTextPixels.hasWordGap(pixels, at: x, line: part.bounds)
+                }
+                return part
             }
         }
     }

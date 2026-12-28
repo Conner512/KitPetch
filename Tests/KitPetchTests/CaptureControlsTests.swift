@@ -75,16 +75,17 @@ final class CaptureControlsTests: XCTestCase {
         let controller = AppController(defaults: defaults)
         let menu = NSMenu()
         controller.menuNeedsUpdate(menu)
-        XCTAssertEqual(menu.items.first?.title, "设置…")
+        XCTAssertEqual(menu.items.first?.title, MenuCommand.area.title)
         XCTAssertNil(menu.item(withTitle: "GIF 录制"))
-        XCTAssertEqual(menu.items.filter { $0.title == "屏幕录制" }.count, 1)
-        let palette = try XCTUnwrap(menu.item(withTitle: "截图工具栏"))
-        XCTAssertEqual(menu.items.filter { CaptureTool.allCases.map(\.title).contains($0.title) }.map(\.title),
-                       CaptureTool.allCases.map(\.title))
+        XCTAssertNil(menu.item(withTitle: MenuCommand.scroll.title))
+        let palette = try XCTUnwrap(menu.item(withTitle: MenuCommand.allInOne.title))
+        let tools: [MenuCommand] = [.area, .window, .screen, .allInOne, .screenText, .video, .videoWindow, .videoScreen]
+        XCTAssertEqual(menu.items.prefix(while: { !$0.isSeparatorItem }).map(\.title), tools.map(\.title))
         XCTAssertEqual(palette.keyEquivalent, "s")
         XCTAssertEqual(palette.keyEquivalentModifierMask, [.option, .shift])
-        for tool in CaptureTool.allCases {
+        for tool in tools {
             let item = try XCTUnwrap(menu.item(withTitle: tool.title))
+            XCTAssertEqual(item.representedObject as? String, tool.rawValue)
             XCTAssertNotNil(item.action)
             XCTAssertNotNil(item.image)
         }

@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import XCTest
 @testable import KitPetch
 
@@ -83,6 +84,62 @@ final class WindowCaptureStyleTests: XCTestCase {
         XCTAssertEqual(StillFormat.pixels(of: output)?.width, 157)
         XCTAssertEqual(StillFormat.pixels(of: output)?.height, 123)
         XCTAssertEqual(output.size, CGSize(width: 78.5, height: 61.5))
+    }
+
+    @MainActor func testSystemWindowShadowFollowsNativeCorners() async throws {
+        _ = NSApplication.shared
+        guard #available(macOS 14.4, *), let screen = NSScreen.main else {
+            throw XCTSkip("Requires a desktop and current-process capture")
+        }
+        // Only this test window, with the normal macOS title bar and corners.
+        let rect = CGRect(x: screen.visibleFrame.midX - 160, y: screen.visibleFrame.midY - 90,
+                          width: 320, height: 180)
+        let window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.title = "KitPetch"
+        window.backgroundColor = .white
+        window.orderFrontRegardless()
+        window.display()
+        try await Task.sleep(for: .milliseconds(180))
+        let own = try await SCShareableContent.currentProcess
+        let target = try XCTUnwrap(own.windows.first { $0.windowID == window.windowNumber })
+        let filter = SCContentFilter(desktopIndependentWindow: target)
+        let config = SCStreamConfiguration()
+        config.ignoreShadowsSingleWindow = true
+        config.shouldBeOpaque = false
+        config.backgroundColor = CGColor.clear
+        let scale = CGFloat(filter.pointPixelScale)
+        let grid = StillCaptureGrid(size: filter.contentRect.size, area: nil, scale: scale)
+        grid.configure(config, wideGamut: screen.canRepresent(.p3))
+        let shot = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        let raw = StillFormat.image(try XCTUnwrap(grid.extract(shot)), logicalSize: filter.contentRect.size)
+        var style = try XCTUnwrap(WindowCaptureStyle(mode: .gradient).background(
+            for: .window, modifiers: [], desktop: { .wallpaper }))
+        let input = NSBitmapImageRep(cgImage: shot)
+        let shaded = try XCTUnwrap(StillFormat.pixels(of: XCTUnwrap(style.applying(to: raw))))
+        let offset = (shaded.width - shot.width) / 2
+        let output = NSBitmapImageRep(cgImage: shaded)
+        style.shadow = 0
+        let plain = NSBitmapImageRep(cgImage: try XCTUnwrap(StillFormat.pixels(of: XCTUnwrap(style.applying(to: raw)))))
+        var rounded = 0
+        for x in [0, shot.width - 1] {
+            for y in [0, shot.height - 1] {
+                guard try XCTUnwrap(input.colorAt(x: x, y: y)).alphaComponent == 0 else { continue }
+                rounded += 1
+                let a = try XCTUnwrap(output.colorAt(x: x + offset, y: y + offset)?.usingColorSpace(.sRGB))
+                let b = try XCTUnwrap(plain.colorAt(x: x + offset, y: y + offset)?.usingColorSpace(.sRGB))
+                XCTAssertLessThan(a.blueComponent, b.blueComponent - 0.005)
+            }
+        }
+        try XCTSkipUnless(rounded > 0, "System window has no transparent corners")
+        print("Native window", shot.width, shot.height, "scale", scale, "rounded corners", rounded)
+        if let path = ProcessInfo.processInfo.environment["KITPETCH_LAYOUT_DIR"] {
+            let folder = URL(fileURLWithPath: path)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try XCTUnwrap(StillFormat.pngData(shaded, dpi: nil)).write(to: folder.appendingPathComponent("WindowShadow.png"))
+        }
     }
 
     func testWindowCapturePreferencesAreSearchable() {

@@ -143,8 +143,14 @@ struct RecordingInkMark: Sendable {
         return InkBadge(label: label, size: size, darkText: darkText, anchor: start, bounds: bounds, numbered: numbered)
     }
 
+    func lensSource(in bounds: CGRect) -> CGRect {
+        let r = min(72, bounds.width * 0.24, bounds.height * 0.24)
+        return CGRect(x: min(bounds.width - r, max(0, end.x - r / 2)),
+                      y: min(bounds.height - r, max(0, end.y - r / 2)), width: r, height: r)
+    }
+
     func draw(in context: CGContext, bounds: CGRect, source: CGImage?, now: TimeInterval,
-              masks: [CGRect] = []) {
+              masks: [CGRect] = [], sample: CGImage? = nil) {
         context.saveGState()
         defer { context.restoreGState() }
         let alpha = min(1, max(0, (expires - now) / 0.34))
@@ -174,7 +180,7 @@ struct RecordingInkMark: Sendable {
             guard !area.isEmpty else { return }
             context.setFillColor(gray: 0.25, alpha: 1)
             context.fill(area)
-            guard let crop = Self.crop(source, rect: area, bounds: bounds),
+            guard let crop = sample ?? Self.crop(source, rect: area, bounds: bounds),
                   let tile = CGContext(data: nil, width: max(1, Int(area.width / 12)), height: max(1, Int(area.height / 12)),
                                        bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return }
@@ -189,14 +195,13 @@ struct RecordingInkMark: Sendable {
             let x = min(max(end.x, r + 2), bounds.width - r - 2)
             let y = min(max(end.y, r + 2), bounds.height - r - 2)
             let lens = CGRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)
-            let area = CGRect(x: min(bounds.width - r, max(0, end.x - r / 2)),
-                              y: min(bounds.height - r, max(0, end.y - r / 2)), width: r, height: r)
+            let area = lensSource(in: bounds)
             // The source frame is clean. Never reveal a pixelated area by
             // magnifying it again at another position.
             if masks.contains(where: { $0.intersects(area.insetBy(dx: -1, dy: -1)) }) {
                 context.setFillColor(gray: 0.2, alpha: 1)
                 context.fillEllipse(in: lens)
-            } else if let crop = Self.crop(source, rect: area, bounds: bounds) {
+            } else if let crop = sample ?? Self.crop(source, rect: area, bounds: bounds) {
                 context.saveGState()
                 context.addEllipse(in: lens)
                 context.clip()
@@ -314,12 +319,15 @@ struct RecordingInkDrawing: Sendable {
     var visible: Bool { !marks.isEmpty || !cues.isEmpty }
     var needsSource: Bool { marks.contains { $0.tool == .magnifier || $0.tool == .mosaic } }
 
-    func draw(in context: CGContext, source: CGImage?) {
+    func draw(in context: CGContext, source: CGImage?, samples: [Int: CGImage] = [:]) {
         context.saveGState()
         defer { context.restoreGState() }
         context.clip(to: bounds)
         let masks = marks.compactMap { $0.tool == .mosaic ? $0.box : nil }
-        for mark in marks { mark.draw(in: context, bounds: bounds, source: source, now: time, masks: masks) }
+        for mark in marks {
+            mark.draw(in: context, bounds: bounds, source: source, now: time, masks: masks,
+                      sample: samples[mark.sequence])
+        }
         for cue in cues {
             context.saveGState()
             let age = time - cue.time

@@ -123,6 +123,36 @@ final class RecordingPlacementTests: XCTestCase {
         }
     }
 
+    func testPresentationPillUsesTheFullMenuBandAndKeepsItsTopDuringHover() {
+        for band: CGFloat in [22, 24, 30, 33.5, 38, 44] {
+            for notch in [false, true] {
+                let display = ShelfGeometry(screen: screen, cutout: notch ? 193.5 : 0,
+                                            inset: notch ? band : 0, menuHeight: band)
+                let layout = RecordingLayout(display: display, visible: screen, selection: screen)
+                let rest = layout.presentationPose(contentWidth: 76, hovering: false)
+                let over = layout.presentationPose(contentWidth: 76, hovering: true)
+                XCTAssertEqual(rest.size.height, band)
+                XCTAssertEqual(over.size.height, band + 3)
+                XCTAssertEqual(over.size.width, rest.size.width + 8)
+                if band == 30 { XCTAssertEqual(rest.size, CGSize(width: 78, height: 30)) }
+                let wide = layout.presentationPose(contentWidth: 115, hovering: false)
+                XCTAssertGreaterThanOrEqual(wide.size.width, 115)
+                let center = layout.capsule(size: wide.size, shelfVisible: true).midX
+                let island = display.frame(display.size(.folded, playing: true, count: 0, hovering: true))
+                let motion = ShelfMotion(from: rest, to: over, geometry: display)
+                for tick in 0...24 {
+                    let sample = motion.sample(motion.duration * Double(tick) / 24)
+                    let frame = layout.presentationFrame(size: sample.size, centerX: center)
+                    XCTAssertEqual(frame.maxY, screen.maxY)
+                    XCTAssertEqual(frame.midX, center, accuracy: 1)
+                    XCTAssertEqual(sample.radius, frame.height / 2, accuracy: 0.001)
+                    XCTAssertTrue(screen.contains(frame))
+                    XCTAssertLessThan(frame.maxX, island.minX)
+                }
+            }
+        }
+    }
+
     func testFiveSecondsStartsOnExitAndReentryResets() {
         var timer = RecordingFoldDeadline()
         XCTAssertFalse(timer.shouldFold(at: 1, occupied: true))

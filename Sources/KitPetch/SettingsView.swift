@@ -42,6 +42,7 @@ struct SettingsView: View {
                     case .clipboard: clipboard
                     case .island: island
                     case .assistant: AssistantSettings(preferences: $controller.prefs.assistant)
+                    case .menuBar: MenuSettings(controller: controller)
                     case .hotkeys: ShortcutSettings(keys: controller.keys)
                     case .privacy: privacy
                     case .updates: UpdateSettingsPane(updates: controller.updates, version: version)

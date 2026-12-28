@@ -10,6 +10,7 @@ final class RecordingControls: NSObject {
 
     nonisolated static func mainSize(menu: Bool) -> CGSize { CGSize(width: menu ? 312 : 258, height: 58) }
     nonisolated static let toolsSize = CGSize(width: 466, height: 48)
+    nonisolated static let presentationToolsSize = CGSize(width: toolsSize.width + 36, height: toolsSize.height)
     nonisolated static let detailsSize = CGSize(width: 236, height: 146)
 
     let main: NSView = RecordingRow(frame: CGRect(origin: .zero, size: mainSize(menu: false)))
@@ -18,6 +19,11 @@ final class RecordingControls: NSObject {
     let style = NSView(frame: CGRect(x: 0, y: 0, width: 236, height: 96))
     private let badge = RecordingButton(frame: CGRect(x: 0, y: 0, width: 82, height: 27))
     var capsule: NSView { badge }
+    var onPresentationHover: ((Bool) -> Void)?
+    func presentationWidth(pencil: Bool) -> CGFloat {
+        // Icon, title, optional pencil and 8 pt of breathing room on each end.
+        16 + 4 + ceil(miniTitle.intrinsicContentSize.width) + (pencil ? 17 : 0) + 16
+    }
     private(set) var detail: Detail?
     var onToggleInk: (() -> Void)?
     var onToggleMenu: (() -> Void)?
@@ -25,7 +31,12 @@ final class RecordingControls: NSObject {
     var onChange: (() -> Void)?
     var onTracking: ((Bool) -> Void)?
 
-    private let strip: CaptureStrip
+    var onEndPresentation: (() -> Void)?
+    private let strip: CaptureStrip?
+    private var presenting: Bool { strip == nil }
+    private let presentationTitle = NSTextField(labelWithString: "")
+    private let miniTitle = NSTextField(labelWithString: "")
+    private let redo = RecordingButton()
     private let ink: RecordingInkController
     private var clockSubscription: AnyCancellable?
     private var lastPhase: CapturePhase?
@@ -77,7 +88,7 @@ final class RecordingControls: NSObject {
     private static let sizes: [(String, CGFloat)] = [("thin", 2), ("medium", 3.5), ("thick", 6)]
     private static let durations = [0, 3, 5, 10]
 
-    init(strip: CaptureStrip, ink: RecordingInkController) {
+    init(strip: CaptureStrip?, ink: RecordingInkController) {
         self.strip = strip
         self.ink = ink
         super.init()
@@ -86,15 +97,19 @@ final class RecordingControls: NSObject {
             view.setAccessibilityLabel(RecordingStrings.text(key))
             CaptureBarStyle.configure(view, compact: view !== main, recording: true)
         }
-        buildMain()
-        buildCapsule()
+        if let strip {
+            buildMain(strip)
+            buildCapsule()
+            clockSubscription = strip.state.$phase.combineLatest(strip.state.$elapsed).sink { [weak self] phase, seconds in
+                self?.updateClock(phase, seconds: seconds)
+            }
+        } else {
+            buildPresentation()
+        }
         buildTools()
         buildDetails()
         buildStyle()
-        clockSubscription = strip.state.$phase.combineLatest(strip.state.$elapsed).sink { [weak self] phase, seconds in
-            self?.updateClock(phase, seconds: seconds)
-        }
-        refresh(menu: false, expanded: true, above: false)
+        refresh(menu: presenting, expanded: true, above: false)
     }
 
     func dismissDetail() {
@@ -109,29 +124,83 @@ final class RecordingControls: NSObject {
         opensAbove = above
         let annotating = (toolsOpen ?? ink.enabled) && lastPhase == .running
         if !annotating || !expanded { dismissDetail() }
-        let size = Self.mainSize(menu: menu)
+        let size = presenting ? Self.mainSize(menu: false) : Self.mainSize(menu: menu)
         if main.frame.size != size { main.setFrameSize(size) }
         grip.isHidden = !(menu || draggable)
         fold.isHidden = !menu
         let left: CGFloat = menu ? 38 : 30
         dot.frame = CGRect(x: left, y: 22, width: 14, height: 14)
         timer.frame = CGRect(x: left + 16, y: 18, width: 62, height: 22)
-        let first = left + 88
-        for (i, button) in [annotate, pause, stop, fold].enumerated() {
+        let first = left + (presenting ? 82 : 88)
+        let buttons = presenting ? [annotate, stop, fold] : [annotate, pause, stop, fold]
+        for (i, button) in buttons.enumerated() {
             button.frame = CGRect(x: first + CGFloat(i * 46), y: 12, width: 34, height: 34)
         }
         status.frame = pause.frame
         annotate.picked = annotating
         miniPencil.isHidden = !ink.enabled || lastPhase != .running
-        miniDot.frame.origin.x = miniPencil.isHidden ? 12 : 6
-        miniTimer.frame.origin.x = miniPencil.isHidden ? 26 : 19
-        let label = RecordingStrings.text(expanded ? "collapse" : "expand")
+        if !presenting {
+            miniDot.frame.origin.x = miniPencil.isHidden ? 12 : 6
+            miniTimer.frame.origin.x = miniPencil.isHidden ? 26 : 19
+        }
+        let label = RecordingStrings.text(presenting ? (expanded ? "presentationFold" : "presentationExpand")
+                                                    : (expanded ? "collapse" : "expand"))
         capsule.setAccessibilityLabel(label)
         capsule.toolTip = label
         refreshTools()
     }
 
-    private func buildMain() {
+    private func buildPresentation() {
+        // The compact and expanded status labels identify the mode. There is no
+        // stopwatch, recording indicator, format, pause button or recorder here.
+        lastPhase = .running
+        tools.setFrameSize(Self.presentationToolsSize)
+        main.setAccessibilityLabel(RecordingStrings.text("presentation"))
+        grip.image = symbol("line.3.horizontal")
+        grip.contentTintColor = .white.withAlphaComponent(0.75)
+        grip.frame = CGRect(x: 12, y: 20, width: 16, height: 18)
+        grip.toolTip = RecordingStrings.text("presentationDrag")
+        presentationTitle.frame = CGRect(x: 30, y: 19, width: 83, height: 20)
+        presentationTitle.font = .systemFont(ofSize: 14, weight: .semibold)
+        miniTitle.font = .systemFont(ofSize: 11.5, weight: .medium)
+        for field in [presentationTitle, miniTitle] {
+            field.stringValue = RecordingStrings.text("presenting")
+            field.alignment = .center
+            field.textColor = .white
+        }
+        for view in [grip, presentationTitle, annotate, stop, fold] as [NSView] { main.addSubview(view) }
+        annotate.base = .white.withAlphaComponent(0.15)
+        annotate.configure(icon: "pencil.line", label: RecordingStrings.text("annotate")) { [weak self] in self?.onToggleInk?() }
+        stop.base = .white
+        stop.caption(icon: "xmark", label: RecordingStrings.text("presentationStop"), tint: .black)
+        stop.handler = { [weak self] in self?.onEndPresentation?() }
+        fold.configure(icon: "chevron.up", label: RecordingStrings.text("presentationFold")) { [weak self] in self?.onFold?() }
+        badge.appearance = NSAppearance(named: .darkAqua)
+        badge.base = .black
+        badge.pillHover = { [weak self] inside in self?.onPresentationHover?(inside) }
+        badge.handler = { [weak self] in self?.onToggleMenu?() }
+        badge.setAccessibilityValue(RecordingStrings.text("presenting"))
+        miniDot.image = symbol("person.and.background.dotted", size: 13)
+        miniDot.contentTintColor = .systemMint
+        miniPencil.contentTintColor = .systemMint
+        miniPencil.image = symbol("pencil", size: 12)
+        let group = NSStackView(views: [miniDot, miniTitle, miniPencil])
+        group.orientation = .horizontal
+        group.alignment = .centerY
+        group.spacing = 4
+        group.detachesHiddenViews = true
+        group.translatesAutoresizingMaskIntoConstraints = false
+        for view in group.arrangedSubviews { view.setAccessibilityElement(false) }
+        badge.addSubview(group)
+        NSLayoutConstraint.activate([
+            miniDot.widthAnchor.constraint(equalToConstant: 16),
+            miniPencil.widthAnchor.constraint(equalToConstant: 13),
+            group.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
+            group.centerYAnchor.constraint(equalTo: badge.centerYAnchor)
+        ])
+    }
+
+    private func buildMain(_ strip: CaptureStrip) {
         grip.image = symbol("line.3.horizontal")
         grip.contentTintColor = .white.withAlphaComponent(0.75)
         grip.frame = CGRect(x: 9, y: 20, width: 16, height: 18)
@@ -147,16 +216,16 @@ final class RecordingControls: NSObject {
             main.addSubview(button)
         }
         annotate.configure(icon: "pencil.line", label: RecordingStrings.text("annotate")) { [weak self] in
-            guard let self, strip.state.phase == .running else { return }
+            guard let self, let strip = self.strip, strip.state.phase == .running else { return }
             onToggleInk?()
         }
         pause.handler = { [weak self] in
-            guard let self, [.running, .paused].contains(strip.state.phase) else { return }
+            guard let strip = self?.strip, [.running, .paused].contains(strip.state.phase) else { return }
             strip.togglePause()
         }
         stop.base = .white
         stop.handler = { [weak self] in
-            guard let self else { return }
+            guard let strip = self?.strip else { return }
             switch strip.state.phase {
             case .starting: strip.discard()
             case .running, .paused: strip.end()
@@ -265,7 +334,15 @@ final class RecordingControls: NSObject {
             self?.ink.clear()
             self?.onChange?()
         }
-        undo.frame = CGRect(x: tools.bounds.maxX - 77, y: 7, width: 34, height: 34)
+        if presenting {
+            redo.configure(icon: "arrow.uturn.forward", label: RecordingStrings.text("redo")) { [weak self] in
+                self?.ink.redo()
+                self?.onChange?()
+            }
+            redo.frame = CGRect(x: tools.bounds.maxX - 77, y: 7, width: 34, height: 34)
+            tools.addSubview(redo)
+        }
+        undo.frame = CGRect(x: tools.bounds.maxX - (presenting ? 113 : 77), y: 7, width: 34, height: 34)
         clear.frame = CGRect(x: tools.bounds.maxX - 41, y: 7, width: 34, height: 34)
         tools.addSubview(undo)
         tools.addSubview(clear)
@@ -367,6 +444,10 @@ final class RecordingControls: NSObject {
         let button = RecordingButton()
         button.configure(icon: tool.symbolName, label: RecordingStrings.text(tool.rawValue)) { [weak self] in
             guard let self else { return }
+            if (tool == .magnifier || tool == .mosaic) && !ink.supportsPixels {
+                updatePixelPermission()
+                return
+            }
             detail = nil
             ink.tool = tool
             ink.enabled = true
@@ -377,7 +458,21 @@ final class RecordingControls: NSObject {
         return button
     }
 
+    private func updatePixelPermission() {
+        guard presenting else { return }
+        let enabled = ink.supportsPixels
+        for tool in [RecordingInkTool.magnifier, .mosaic] {
+            let button = toolButtons[tool]
+            button?.isEnabled = enabled
+            let help = tool == .mosaic ? "presentationMosaicWarning" : tool.rawValue
+            let hint = RecordingStrings.text(enabled ? help : "presentationPixels")
+            button?.toolTip = hint
+            button?.setAccessibilityHelp(hint)
+        }
+    }
+
     private func refreshTools() {
+        if detail == .more { updatePixelPermission() }
         let tool = ink.tool
         let extra = ink.enabled && Self.extra.contains(tool)
         for (kind, button) in toolButtons { button.picked = ink.enabled && tool == kind }
@@ -409,7 +504,8 @@ final class RecordingControls: NSObject {
         for (i, button) in weights.enumerated() { button.picked = ink.weight == Self.sizes[i].1 }
         let transient: (symbol: String, key: String)?
         switch tool {
-        case .mosaic: transient = ("infinity", "mosaicHint")
+        case .mosaic: transient = presenting ? ("exclamationmark.triangle", "presentationMosaicWarning")
+                                             : ("infinity", "mosaicHint")
         case .magnifier: transient = ("hand.draw", "magnifierHint")
         case .laser, .spotlight: transient = ("hand.draw", "dragHint")
         default: transient = nil
@@ -426,6 +522,7 @@ final class RecordingControls: NSObject {
         lifetime.caption(Self.durationText(seconds), icon: "timer", label: Self.durationLabel(seconds),
                          size: seconds == 0 ? 17 : 12)
         undo.isEnabled = ink.canUndo
+        if presenting { redo.isEnabled = ink.canRedo }
         clear.isEnabled = ink.canClear
         clickSwitch.state = ink.showClicks ? .on : .off
         keySwitch.state = ink.showKeys ? .on : .off
@@ -568,6 +665,7 @@ private final class RecordingSwitch: NSSwitch {
 }
 
 private final class RecordingButton: NSButton {
+    var pillHover: ((Bool) -> Void)?
     var handler: (() -> Void)?
     var base: NSColor = .clear { didSet { updateFill() } }
     var picked = false {
@@ -604,7 +702,7 @@ private final class RecordingButton: NSButton {
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = min(17, bounds.height / 2)
+        layer?.cornerRadius = pillHover == nil ? min(17, bounds.height / 2) : bounds.height / 2
     }
 
     override var isEnabled: Bool {
@@ -642,11 +740,13 @@ private final class RecordingButton: NSButton {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        if let pillHover { pillHover(true); return }
         hovering = true
         updateFill()
     }
 
     override func mouseExited(with event: NSEvent) {
+        if let pillHover { pillHover(false); return }
         hovering = false
         updateFill()
     }

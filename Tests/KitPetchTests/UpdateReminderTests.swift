@@ -4,6 +4,10 @@ import XCTest
 @testable import KitPetch
 
 final class UpdateReminderTests: XCTestCase {
+    private func updateTitle(_ number: String) -> String {
+        RecordingStrings.text("update", table: "Menu", number)
+    }
+
     @MainActor func testConfirmedUpdateSurvivesRestartUntilInstalled() async throws {
         let name = "KitPetch.Test.PendingUpdate." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -43,8 +47,8 @@ final class UpdateReminderTests: XCTestCase {
         app.updates.skipped(build: "123")
         app.menuNeedsUpdate(menu)
         XCTAssertEqual(app.updates.offer?.version, "1.2.4")
-        XCTAssertNotNil(menu.item(withTitle: "更新到 v1.2.4…"))
-        XCTAssertNil(menu.item(withTitle: "检查更新…"))
+        XCTAssertNotNil(menu.item(withTitle: updateTitle("1.2.4")))
+        XCTAssertNil(menu.item(withTitle: menuText("check")))
         app.updates.skipped(build: "124")
         app.menuNeedsUpdate(menu)
         XCTAssertFalse(app.updates.reminder)
@@ -68,9 +72,10 @@ final class UpdateReminderTests: XCTestCase {
         let menu = NSMenu()
         app.menuNeedsUpdate(menu)
         let baseline = menu.items.map(\.title)
-        let index = try XCTUnwrap(baseline.firstIndex(of: "检查更新…"))
-        XCTAssertEqual(index + 1, baseline.firstIndex(of: "使用帮助"))
-        XCTAssertTrue(menu.items.prefix(index).last?.isSeparatorItem == true)
+        let index = try XCTUnwrap(baseline.firstIndex(of: menuText("check")))
+        XCTAssertEqual(index - 1, baseline.firstIndex(of: menuText("settings")))
+        XCTAssertEqual(index + 1, baseline.firstIndex(of: menuText("quit")))
+        XCTAssertNil(baseline.firstIndex(of: MenuCommand.help.title))
         let action = try XCTUnwrap(menu.item(at: index)?.action)
 
         func check(_ controller: AppController, _ title: String, build: Int?) throws {
@@ -92,21 +97,21 @@ final class UpdateReminderTests: XCTestCase {
             }
         }
 
-        try check(app, "检查更新…", build: nil)
+        try check(app, menuText("check"), build: nil)
         app.updates.found(build: "57", version: "v0.7.5-beta.1")
-        try check(app, "更新到 v0.7.5-beta.1…", build: 57)
+        try check(app, updateTitle("0.7.5-beta.1"), build: 57)
         let original = try XCTUnwrap(menu.item(at: index))
         app.menuWillOpen(menu)
         app.updates.found(build: "58", version: "0.7.5-beta.2")
-        try check(app, "更新到 v0.7.5-beta.1…", build: 57)
+        try check(app, updateTitle("0.7.5-beta.1"), build: 57)
         XCTAssertTrue(menu.item(at: index) === original)
         app.menuDidClose(menu)
-        try check(app, "更新到 v0.7.5-beta.2…", build: 58)
+        try check(app, updateTitle("0.7.5-beta.2"), build: 58)
 
         // A restart, or installing only the earlier build, must keep the newer offer.
-        try check(launch(56), "更新到 v0.7.5-beta.2…", build: 58)
-        try check(launch(57), "更新到 v0.7.5-beta.2…", build: 58)
-        try check(launch(58), "检查更新…", build: nil)
+        try check(launch(56), updateTitle("0.7.5-beta.2"), build: 58)
+        try check(launch(57), updateTitle("0.7.5-beta.2"), build: 58)
+        try check(launch(58), menuText("check"), build: nil)
         XCTAssertNil(defaults.data(forKey: UpdateChannel.beta.offerKey))
     }
 
@@ -121,11 +126,13 @@ final class UpdateReminderTests: XCTestCase {
     }
 
     @MainActor func testBetaMenuVersionHasOnePrefixAndFallsBackToBuild() async {
+        XCTAssertEqual(RecordingStrings.text("update", table: "Menu", language: "zh-Hans", "1.2.3"), "更新到 v1.2.3…")
+        XCTAssertEqual(RecordingStrings.text("update", table: "Menu", language: "en", "1.2.3"), "Update to v1.2.3…")
         for (version, title) in [
-            ("1.2.3", "更新到 v1.2.3…"),
-            (" V1.2.3 Beta 2\n", "更新到 v1.2.3 Beta 2…"),
-            ("v1.2.3", "更新到 v1.2.3…"),
-            ("", "更新到 v57…")
+            ("1.2.3", updateTitle("1.2.3")),
+            (" V1.2.3 Beta 2\n", updateTitle("1.2.3 Beta 2")),
+            ("v1.2.3", updateTitle("1.2.3")),
+            ("", updateTitle("57"))
         ] {
             let update = AppUpdates.MenuUpdate(channel: .beta, offer: .init(build: 57, version: version))
             XCTAssertEqual(update.title, title)

@@ -10,6 +10,7 @@ extension SettingsSection {
         case .clipboard: .init("settings.clipboard")
         case .island: .init("settings.island")
         case .assistant: .init("settings.assistant")
+        case .menuBar: .init("settings.menuBar")
         case .hotkeys: .init("settings.shortcuts")
         case .privacy: .init("settings.privacy")
         case .updates: .init("settings.updates")
@@ -82,9 +83,10 @@ final class SettingsTitlebar: NSTitlebarAccessoryViewController, NSToolbarDelega
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        ids.enumerated().flatMap { $0.offset == 0 ? [$0.element] : [.space, $0.element] }
+        // Native preference spacing keeps all nine tabs visible at the minimum width.
+        ids
     }
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ids + [.space] }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ids }
     func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { ids }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,

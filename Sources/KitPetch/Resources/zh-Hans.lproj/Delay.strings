@@ -1,0 +1,7 @@
+"delay" = "延时截图";
+"immediate" = "立即";
+"seconds" = "%d 秒";
+"short" = "%d秒";
+"countdown" = "%d 秒  ·  Esc 取消";
+"changed" = "显示器或选区已变化，请重新框选。";
+"escape" = "暂时无法使用 Esc，已取消延时截图。";

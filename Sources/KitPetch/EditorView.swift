@@ -9,7 +9,7 @@ struct ImageEditorLayout {
     static let groups: [[EditorTool]] = [
         [.select, .crop],
         [.rect, .filledRect, .ellipse, .line, .arrow],
-        [.text, .number, .pen, .mask]
+        [.text, .number, .pen, .mask, .magnifier]
     ]
 
     let compact: Bool
@@ -25,10 +25,13 @@ struct ImageEditorLayout {
         footerHeight = compact ? 42 : 54
         styleHeight = compact ? 50 : 62
         let headerHeight = EditorMetrics.headerHeight(compact: compact)
-        // The twelfth control fills the last open slot in the two-column rail.
-        // On short single-column windows leave room for both dividers and insets.
+        // Reserve spacing for dividers and insets even at minimum height.
         let railRoom = size.height - headerHeight - footerHeight - 24 - 22 - 12
-        buttonSize = compact ? 36 : min(40, floor(railRoom / 12))
+        let rows = Self.groups.reduce(0) { [compact] count, group in
+            let controls = group.count + (group.contains(.arrow) ? 1 : 0)
+            return count + (compact ? (controls + 1) / 2 : controls)
+        }
+        buttonSize = min(compact ? 36 : 40, floor(railRoom / CGFloat(rows)))
         viewport = CGSize(width: max(1, size.width - 20 - railWidth - 20),
                           height: max(1, size.height - headerHeight - footerHeight - styleHeight))
     }
@@ -429,7 +432,7 @@ struct ImageEditorView: View {
         }
         .buttonStyle(EditorIconStyle(chosen: chosen))
         .frame(width: size, height: size)
-        .accessibilityLabel(tool.rawValue)
+        .accessibilityLabel(toolName(tool))
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .help(toolHint(tool))
     }
@@ -470,12 +473,21 @@ struct ImageEditorView: View {
         }
     }
 
+    private func toolName(_ tool: EditorTool) -> String {
+        switch tool {
+        case .mask: RecordingStrings.text("mask.name", table: "Editor")
+        case .magnifier: RecordingStrings.text("magnifier.name", table: "Editor")
+        default: tool.rawValue
+        }
+    }
+
     private func toolHint(_ tool: EditorTool) -> String {
         let hint: String
         switch tool {
+        case .magnifier: return RecordingStrings.text("magnifier.hint", table: "Editor")
         case .crop: return "裁剪 · 拖出需要保留的区域"
-        case .select: return "选择 · 绘制时也能直接拖动标注，双击修改文字"
-        case .mask: hint = "遮盖 · 不透明遮盖、马赛克或模糊"
+        case .select: return RecordingStrings.text("select.hint", table: "Editor")
+        case .mask: return RecordingStrings.text("mask.hint", table: "Editor")
         case .number: hint = "编号 · 单击放置连续编号"
         case .text: hint = "文字 · 在图上输入，拖动边框调整区域，回车换行，⌘↩ 完成"
         default: hint = tool.rawValue
@@ -490,6 +502,7 @@ struct ImageEditorView: View {
         }
         switch mark.kind {
         case .image: return nil
+        case .magnifier: return .magnifier
         case .rect: return .rect
         case .filledRect: return .filledRect
         case .ellipse: return .ellipse
@@ -558,7 +571,7 @@ struct ImageEditorView: View {
                               delete: deleteSelection)
         } else {
             HStack(spacing: tool == .text ? (compact ? 8 : 10) : (compact ? 10 : 14)) {
-                Text(tool.rawValue)
+                Text(toolName(tool))
                 Divider().frame(height: 22)
                 EditorPalette(selection: inkBinding)
                 sizeControl(for: tool)
@@ -587,6 +600,20 @@ struct ImageEditorView: View {
 
     @ViewBuilder private func sizeControl(for tool: EditorTool) -> some View {
         switch tool {
+        case .magnifier:
+            let limit = activeMark.map { EditorMagnifier.limit(for: $0.bounds, in: document.canvas) } ?? 8
+            let selection = Binding<CGFloat>(get: { activeMark?.magnifier?.factor ?? brush.magnification }, set: { ratio in
+                if let mark = activeMark { document.setMagnification(ratio, for: mark.id) }
+                else { brush.magnification = ratio }
+            })
+            let choices = Set(EditorMagnifier.levels.filter { $0 <= limit } + [selection.wrappedValue]).sorted()
+            Picker(RecordingStrings.text("magnifier.factor", table: "Editor"), selection: selection) {
+                ForEach(choices, id: \.self) { factor in
+                    Text("\(Double(factor).formatted(.number.precision(.fractionLength(0...2))))×").tag(factor)
+                }
+            }
+            .fixedSize()
+            .help(RecordingStrings.text(limit < 8 ? "magnifier.fit" : "magnifier.hint", table: "Editor"))
         case .text:
             EditorSizePicker(name: "字号", selection: weightBinding($brush.fontSize),
                              choices: [12, 14, 16, 18, 22, 26, 32, 40, 48, 64, 80])
@@ -626,6 +653,12 @@ struct ImageEditorView: View {
             HStack(spacing: 8) {
                 zoomControls(level)
                 Spacer()
+                // Moving a mark changes the style bar, but the next drag still uses the chosen tool.
+                if brush.tool == .mask, !document.state.marks.isEmpty, !colorPicking, editing == nil {
+                    Text(RecordingStrings.text("mask.overlayHint", table: "Editor"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(KP.muted)
+                }
                 Button {
                     submit(.pin)
                 } label: {
@@ -673,7 +706,8 @@ struct ImageEditorView: View {
                     .frame(minWidth: 37)
             }
             .menuStyle(.borderlessButton).frame(width: 92)
-            .accessibilityLabel("缩放比例").help("在画布上双指捏合缩放 · ⌘1 查看实际像素")
+            .accessibilityLabel("缩放比例")
+            .help(RecordingStrings.text("zoom.hint", table: "Editor"))
             Button { zoom = zoomSteps.first { $0 > level + 0.001 } } label: {
                 Image(systemName: "plus").frame(width: 27, height: 27).contentShape(Rectangle())
             }

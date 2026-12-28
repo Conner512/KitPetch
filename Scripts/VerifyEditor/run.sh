@@ -9,9 +9,9 @@ cd .build/qa-editor
 python3 prepare.py
 xcrun swiftc -target "$(uname -m)-apple-macosx14.0" -module-cache-path "$PWD/cache" -swift-version 5 -lsqlite3 \
     StorageInput.swift ComparisonPolicy.swift ComparisonPixels.swift ClipboardSource.swift ClipboardScreenshot.swift \
-    ClipboardService.swift ClipboardServicePaste.swift EditorDocument.swift EditorComposition.swift EditorPhoto.swift \
+    ClipboardService.swift ClipboardServicePaste.swift EditorDocument.swift EditorMagnifier.swift EditorComposition.swift EditorPhoto.swift \
     WindowCaptureStyle.swift ShotBackground.swift CaptureMode.swift FileReferences.swift HistoryStore.swift ManagedRecording.swift \
-    RecordingScratch.swift PreviewAttachment.swift ShotRestriction.swift HistoryPause.swift \
-    AssistantPreferences.swift Shortcuts.swift CaptureTools.swift \
+    RecordingScratch.swift RecordingPlacement.swift PreviewAttachment.swift ShotRestriction.swift HistoryPause.swift \
+    MenuPreferences.swift AssistantPreferences.swift RecordingStrings.swift Shortcuts.swift CaptureTools.swift \
     StillFormat.swift StillExport.swift Preferences.swift Submit.swift QA.swift -o A05
 ./A05

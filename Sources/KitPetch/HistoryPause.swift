@@ -22,13 +22,12 @@ enum HistoryPause: Equatable {
 
     var menuTitle: String {
         switch self {
-        case .recording: return "暂停记录"
-        case .indefinitely: return "记录已暂停"
+        case .recording: return RecordingStrings.text("pauseHistory", table: "Menu")
+        case .indefinitely: return RecordingStrings.text("paused", table: "Menu")
         case .until(let end):
             let format = DateFormatter()
-            format.locale = Locale(identifier: "zh_Hans_CN")
-            format.dateFormat = Calendar.current.isDateInToday(end) ? "HH:mm" : "M月d日 HH:mm"
-            return "暂停至 " + format.string(from: end)
+            format.dateFormat = Calendar.current.isDateInToday(end) ? "HH:mm" : RecordingStrings.text("dayAndTime", table: "Menu")
+            return RecordingStrings.text("until", table: "Menu", format.string(from: end))
         }
     }
 }
@@ -82,7 +81,13 @@ extension AppController {
         menu.font = .systemFont(ofSize: 14)
         for choice in HistoryPauseCommand.choices(paused: prefs.paused) {
             if choice == .indefinite { menu.addItem(.separator()) }
-            let command = menu.addItem(withTitle: choice.rawValue, action: #selector(chooseHistoryPause(_:)), keyEquivalent: "")
+            let title: String = switch choice {
+            case .resume: menuText("resume")
+            case .fifteen: menuText("fifteen")
+            case .custom: menuText("custom")
+            case .indefinite: menuText("indefinite")
+            }
+            let command = menu.addItem(withTitle: title, action: #selector(chooseHistoryPause(_:)), keyEquivalent: "")
             command.target = self
             command.representedObject = choice
             if choice == .indefinite && prefs.historyPause == .indefinitely { command.state = .on }

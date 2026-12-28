@@ -190,7 +190,7 @@ private final class ShelfSurface: NSView {
     private(set) var captureMode = CaptureMode.normal
     private var delayed: DispatchWorkItem?
     private var hovering = false
-    private var flight: (motion: ShelfMotion, began: CFTimeInterval, link: CADisplayLink)?
+    private let animator = ShelfAnimator()
     private var observers = Set<AnyCancellable>()
     private var outside: Any?
     private var local: Any?
@@ -285,7 +285,7 @@ private final class ShelfSurface: NSView {
 
     private func resetInteraction() {
         delayed?.cancel()
-        stopMotion()
+        animator.stop()
         outputMenu?.cancelTracking()
         state.audio.update(nil)
         hovering = false
@@ -363,32 +363,10 @@ private final class ShelfSurface: NSView {
     }
 
     private func move(to target: ShelfPose) {
-        guard let panel, let current = state.presentation, flight?.motion.to != target else { return }
-        stopMotion()
-        let motion = ShelfMotion(from: current, to: target, geometry: state.geometry,
-                                 reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-        guard motion.duration > 0 else { apply(target); return }
-        let link = panel.screen?.displayLink(target: self, selector: #selector(tick(_:)))
-            ?? panel.displayLink(target: self, selector: #selector(tick(_:)))
-        flight = (motion, CACurrentMediaTime(), link)
-        link.add(to: .main, forMode: .common)
-        DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration + 0.08) { [weak self, weak link] in
-            guard let self, let link, flight?.link === link else { return }
-            stopMotion()
-            apply(target)
+        guard let panel, let current = state.presentation else { return }
+        animator.move(panel, from: current, to: target, geometry: state.geometry) { [weak self] pose in
+            self?.apply(pose)
         }
-    }
-
-    private func stopMotion() {
-        flight?.link.invalidate()
-        flight = nil
-    }
-
-    @objc private func tick(_ link: CADisplayLink) {
-        guard let flight, flight.link === link else { return }
-        let elapsed = link.targetTimestamp - flight.began
-        if elapsed >= flight.motion.duration { stopMotion() }
-        apply(flight.motion.sample(elapsed))
     }
 
     private func apply(_ pose: ShelfPose) {
@@ -397,8 +375,7 @@ private final class ShelfSurface: NSView {
         // precision within them, without a full-size invisible hit target.
         // On a Retina display the measured notch can be an odd or
         // fractional number of points. Restore the exact original hit area.
-        let size = flight == nil ? pose.size :
-            CGSize(width: ceil(pose.size.width / 2) * 2, height: ceil(pose.size.height))
+        let size = animator.windowSize(pose)
         let frame = state.geometry.frame(size)
         state.presentation = pose
         if panel.frame != frame { panel.setFrame(frame, display: false) }

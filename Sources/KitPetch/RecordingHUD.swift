@@ -114,7 +114,7 @@ private final class RecordingControlPanel: CaptureOverlayPanel {
 
 @MainActor
 final class RecordingHUD {
-    let output = RecordingInkOutput()
+    let output: RecordingInkOutput?
     let ink: RecordingInkController
     let controls: RecordingControls
     private let main, tools, detail, style, capsule: RecordingControlPanel
@@ -122,6 +122,9 @@ final class RecordingHUD {
     private let layout: RecordingLayout
     private let anchor: RecordingLayout.Anchor
     private let capsuleFrame: CGRect
+    private let pillAnimator = ShelfAnimator()
+    private var pillPose: ShelfPose?
+    private var pillHovered = false
     private var menu: Bool { anchor.host == .menu }
     private var manualFrame: CGRect?
     private var above: Bool?
@@ -135,21 +138,28 @@ final class RecordingHUD {
     private var trackingMenu = false
     private var pressing = false
 
-    init(screen: NSScreen, selection: CGRect, strip: CaptureStrip, placement: RecordingPlacement) {
+    init(screen: NSScreen, selection: CGRect, strip: CaptureStrip?, placement: RecordingPlacement,
+         pixels: PresentationPixels? = nil) {
         let geometry = RecordingLayout(display: ShelfGeometry(screen), visible: screen.visibleFrame,
                                        selection: selection)
         layout = geometry
-        phase = strip.state.phase
-        ink = RecordingInkController(frame: selection, output: output)
+        phase = strip?.state.phase ?? .running
+        output = strip == nil ? nil : RecordingInkOutput()
+        ink = RecordingInkController(frame: selection, output: output, pixels: pixels)
         let bars = RecordingControls(strip: strip, ink: ink)
         controls = bars
         let host = geometry.anchor(mode: placement, fixed: RecordingControls.mainSize(menu: false),
-                                   menu: RecordingControls.mainSize(menu: true), tools: bars.tools.frame.size,
+                                   menu: RecordingControls.mainSize(menu: strip != nil), tools: bars.tools.frame.size,
                                    reserve: bars.details.frame.size)
         anchor = host
-        expanded = host.host != .menu
+        expanded = host.host != .menu || strip == nil
+        toolsOpen = strip == nil
         let shelfVisible = NSApp.windows.contains { $0 is ShelfPanel && $0.isVisible && $0.screen == screen }
-        capsuleFrame = geometry.capsule(size: bars.capsule.frame.size, shelfVisible: shelfVisible)
+        // Keep the same centre even when switching between pointer and pen.
+        let reserveSize = strip == nil
+            ? geometry.presentationPose(contentWidth: bars.presentationWidth(pencil: true), hovering: false).size
+            : bars.capsule.frame.size
+        capsuleFrame = geometry.capsule(size: reserveSize, shelfVisible: shelfVisible)
         main = RecordingControlPanel(bars.main)
         tools = RecordingControlPanel(bars.tools)
         detail = RecordingControlPanel(bars.details)
@@ -172,6 +182,11 @@ final class RecordingHUD {
             self?.trackingMenu = active
             self?.fold = RecordingFoldDeadline()
         }
+        bars.onPresentationHover = { [weak self] inside in
+            guard let self, !self.hidden, !self.closed, self.pillHovered != inside else { return }
+            self.pillHovered = inside
+            self.updatePresentationPill()
+        }
         bars.onToggleMenu = { [weak self] in self?.toggleMenu() }
         bars.onFold = { [weak self] in self?.collapse() }
         bars.onToggleInk = { [weak self] in self?.toggleTools() }
@@ -183,6 +198,9 @@ final class RecordingHUD {
                 self.controls.dismissDetail()
                 self.redraw()
             } else if self.toolsOpen { self.toggleTools() }
+        }
+        if strip == nil {
+            ink.onExit = { [weak self] in self?.controls.onEndPresentation?() }
         }
         if phase == .running { ink.show() }
         redraw()
@@ -208,6 +226,19 @@ final class RecordingHUD {
         if value { controls.cancelTracking() }
         ink.setHidden(value || phase == .saving)
         redraw(animated: false)
+    }
+
+    func usePointer() {
+        guard !closed else { return }
+        ink.enabled = false
+        controls.dismissDetail()
+        redraw()
+    }
+
+    func reveal() {
+        guard !closed else { return }
+        fold = RecordingFoldDeadline()
+        if !expanded { toggleMenu() }
     }
 
     private func toggleMenu() {
@@ -240,6 +271,27 @@ final class RecordingHUD {
                          draggable: anchor.draggable)
     }
 
+    private func updatePresentationPill() {
+        let width = controls.presentationWidth(pencil: ink.enabled)
+        let target = layout.presentationPose(contentWidth: width, hovering: pillHovered)
+        pillAnimator.move(capsule, from: pillPose ?? target, to: target, geometry: layout.display) { [weak self] pose in
+            guard let self, !hidden, !closed else { return }
+            pillPose = pose
+            let frame = layout.presentationFrame(size: pillAnimator.windowSize(pose), centerX: capsuleFrame.midX)
+            capsule.display(frame, animated: false)
+            let shadow = pose.elevation > 0.12
+            if capsule.hasShadow != shadow { capsule.hasShadow = shadow }
+            if shadow { capsule.invalidateShadow() }
+        }
+    }
+
+    private func resetPresentationPill() {
+        pillAnimator.stop()
+        pillHovered = false
+        pillPose = nil
+        capsule.hasShadow = false
+    }
+
     private func redraw(animated: Bool = true) {
         guard !closed else { return }
         let show = !hidden && expanded
@@ -252,7 +304,12 @@ final class RecordingHUD {
                                   detail: size, reserve: reserve, annotating: pens, previous: above)
         above = frames.above
         refreshTools()
-        capsule.display(menu && !hidden ? capsuleFrame : nil, animated: animated)
+        if menu && !hidden && ink.isPresentation {
+            updatePresentationPill()
+        } else {
+            if ink.isPresentation { resetPresentationPill() }
+            capsule.display(menu && !hidden ? capsuleFrame : nil, animated: animated)
+        }
         main.display(show ? frames.main : nil, animated: animated)
         tools.display(pens ? frames.tools : nil, above: frames.above, animated: animated)
         // Switching palettes replaces one panel immediately instead of briefly stacking both.
@@ -260,6 +317,10 @@ final class RecordingHUD {
         let color = pens && brush
         detail.display(more ? frames.detail : nil, above: frames.above, animated: animated && !color)
         style.display(color ? frames.detail : nil, above: frames.above, animated: animated && !more)
+        if ink.isPresentation {
+            let occupied = [main, tools, detail, style].filter(\.presented).reduce(CGRect.null) { $0.union($1.frame) }
+            ink.avoidPresentationControls(occupied)
+        }
         if menu && show {
             if timer == nil {
                 fold = RecordingFoldDeadline()
@@ -292,6 +353,7 @@ final class RecordingHUD {
     func close() {
         guard !closed else { return }
         closed = true
+        resetPresentationPill()
         controls.cancelTracking()
         timer?.invalidate()
         timer = nil

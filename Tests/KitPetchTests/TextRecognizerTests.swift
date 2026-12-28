@@ -57,6 +57,22 @@ final class TextRecognizerTests: XCTestCase {
         XCTAssertEqual(check(part("i KitPetcn"), [part("KitPetch")]), "i KitPetcn")
     }
 
+    func testColonSpaceRequiresMatchingWordsPositionAndPaperGap() {
+        let bounds = CGRect(x: 10, y: 10, width: 260, height: 24)
+        func resolve(_ input: String, _ english: String, gap: Bool = true, dy: CGFloat = 0) -> String? {
+            let vote = TextRecognizer.Fragment(text: english, bounds: bounds.offsetBy(dx: 0, dy: dy), visibleColonGap: gap)
+            return TextRecognizer.checkedPunctuation([.init(text: input, bounds: bounds)], against: [vote]).first?.text
+        }
+        let joined = "Group 7:Results abc", spaced = "Group 7: Results abc"
+        XCTAssertEqual(resolve(joined, spaced), spaced)
+        XCTAssertEqual(resolve(joined, spaced, gap: false), joined)
+        XCTAssertEqual(resolve(joined, spaced, dy: 80), joined)
+        XCTAssertEqual(resolve(joined, "Group 7: Results ABC"), joined)
+        for literal in ["Key:Value", "UTC 12:34", "SSH 192.0.2.17:443", "a:b:c end", "disk C:path/file", "中文:ABC def"] {
+            XCTAssertEqual(resolve(literal, literal.replacingOccurrences(of: ":", with: ": ")), literal)
+        }
+    }
+
     func testLongImageOverlapsKeepEachLineOnceInTopToBottomOrder() throws {
         let bands = TextRecognizer.Band.slices(width: 1024, height: 6101)
         XCTAssertGreaterThan(bands.count, 1)

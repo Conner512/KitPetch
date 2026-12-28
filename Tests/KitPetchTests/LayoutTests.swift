@@ -56,7 +56,7 @@ final class LayoutTests: XCTestCase {
         fixture.save(defaults)
         let controller = AppController(defaults: defaults, store: store,
                                        updates: AppUpdates(defaults: defaults, installedBuild: 50))
-        for tab in [SettingsSection.screenshot, .hotkeys, .updates, .general, .clipboard, .island] {
+        for tab in [SettingsSection.screenshot, .hotkeys, .updates, .general, .clipboard, .island, .menuBar] {
             controller.section = tab
             try await render(SettingsView(controller: controller, readClipboardNote: { _ in nil }), tab.rawValue, standard.width, standard.height)
         }
@@ -224,6 +224,8 @@ final class LayoutTests: XCTestCase {
         try await render(WelcomeView(start: { _, _ in }), "WelcomeDark", WelcomeView.preferredSize.width, WelcomeView.preferredSize.height)
         controller.section = .general
         try await render(generalPage, "GeneralDark", standard.width, standard.height)
+        controller.section = .menuBar
+        try await render(SettingsView(controller: controller), "MenuBarDark", SettingsStyle.minimumSize.width, standard.height)
         controller.section = .island
         try await render(SettingsView(controller: controller), "IslandDark", standard.width, standard.height)
         controller.section = .privacy

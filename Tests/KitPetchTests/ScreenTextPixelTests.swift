@@ -10,6 +10,43 @@ enum ScreenTextFixture {
     static let lines = ["KitPetch test 2026", "Hello, Mac mini!", "功能测试 12345"]
     static let expected = lines.joined(separator: "\n")
 
+    // Model a 24 pt TextEdit line. Unlike the opaque dashes in fixture(),
+    // these translucent, antialiased circles cross the descenders.
+    static func spelling(scale: Int, font: String = "Helvetica", page: Bool = true,
+                         prefix: String = "Line 2: ABC ", word: String = "xyz",
+                         offset: Int? = nil, strayMark: Bool = false) throws -> CGImage {
+        let sample = prefix + word + " 2026-12-25"
+        let text = page ? ["KitPetch Test 12345", "中文测试：截图、标注与识别。", sample] : [sample]
+        let width = 366, height = 29 * text.count + 11
+        let context = try XCTUnwrap(CGContext(data: nil, width: scale * width, height: scale * height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        for (index, value) in text.enumerated() {
+            let face = value.hasPrefix("中文") ? "PingFangSC-Regular" : font
+            let layout = CTLineCreateWithAttributedString(NSAttributedString(string: value, attributes: [
+                .font: CTFontCreateWithName(face as CFString, 24, nil), .foregroundColor: NSColor.black
+            ]))
+            let y = height - 25 - index * 29
+            context.textPosition = CGPoint(x: 3, y: y)
+            CTLineDraw(layout, context)
+            guard value == sample, let offset else { continue }
+            let left = CTLineGetOffsetForStringIndex(layout, prefix.utf16.count, nil)
+            let right = CTLineGetOffsetForStringIndex(layout, prefix.utf16.count + word.utf16.count, nil)
+            let count = Int((right - left + 1) / 5)
+            let padding = Int(((right - left - CGFloat(count * 5 - 1)) / 2).rounded())
+            context.setFillColor(red: 1, green: 0.23, blue: 0.19, alpha: 0.75)
+            for dot in 0..<count {
+                let x = 3 + Int(left.rounded()) + padding + 5 * dot + offset
+                context.fillEllipse(in: CGRect(x: x, y: y - 4, width: 4, height: 4))
+            }
+            if strayMark { context.fill(CGRect(x: 24, y: y - 4, width: 1, height: 1)) }
+        }
+        return try XCTUnwrap(context.makeImage())
+    }
+
     static func fixture(scale: Int, margin: Int, underline: Bool) throws -> CGImage {
         try render(lines, scale: scale, margin: margin, underline: underline)
     }
@@ -125,24 +162,63 @@ final class ScreenTextPixelTests: XCTestCase {
         XCTAssertNil(try ScreenTextPixels.prepared(ScreenTextFixture.render(ScreenTextFixture.lines, colored: true)))
     }
 
+    func testTranslucentSpellingDotsPreserveDescendersAndCase() throws {
+        for scale in [1, 2] {
+            for word in ["xyz", "XYZ", "xYz", "gyp", "pqgy"] {
+                let original = try ScreenTextFixture.spelling(scale: scale, word: word)
+                let expected = Set(try ink(original).black)
+                for offset in [0, 1, -1, 2] {
+                    let marked = try ScreenTextFixture.spelling(scale: scale, word: word, offset: offset)
+                    let result = try ink(XCTUnwrap(ScreenTextPixels.prepared(marked)))
+                    // Permit two threshold crossings due to alpha rounding.
+                    let delta = expected.symmetricDifference(result.black).count
+                    XCTAssertLessThanOrEqual(delta, 2, "\(word) @\(scale)x, phase \(offset)")
+                }
+            }
+            let mixed = try ScreenTextFixture.spelling(scale: scale, offset: 0, strayMark: true)
+            XCTAssertNil(ScreenTextPixels.prepared(mixed), "Never clean up arbitrary red markup")
+        }
+    }
+
+    func testSpellingAndSpacingWithSystemVision() async throws {
+        for scale in [1, 2] {
+            for font in ["Helvetica", "HelveticaNeue"] {
+                for page in [true, false] {
+                    for offset: Int? in [nil, 0, 1, -1, 2] {
+                        let input = try ScreenTextFixture.spelling(scale: scale, font: font, page: page, offset: offset)
+                        let text = try await selection(input)
+                        XCTAssertEqual(text.split(separator: "\n").last, "Line 2: ABC xyz 2026-12-25",
+                                       "\(font) @\(scale)x, page=\(page), phase=\(String(describing: offset))")
+                    }
+                }
+                let tight = try ScreenTextFixture.spelling(scale: scale, font: font, page: false, prefix: "Line 2:ABC ")
+                let actual = try await selection(tight)
+                XCTAssertEqual(actual, "Line 2:ABC xyz 2026-12-25")
+            }
+        }
+    }
+
+    private func selection(_ original: CGImage) async throws -> String {
+        do {
+            return try await TextRecognizer.recognizeSelection(original)
+        } catch {
+            // Never skip a mismatch, or a failure of the app's request alone.
+            var buffer: CVPixelBuffer?
+            let allocation = CVPixelBufferCreate(kCFAllocatorDefault, 128, 128, kCVPixelFormatType_32BGRA,
+                [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
+            let stock = VNImageRequestHandler(cgImage: original, orientation: .up)
+            if allocation == kCVReturnAllocationFailed, (try? stock.perform([VNRecognizeTextRequest()])) == nil {
+                throw XCTSkip("Vision unavailable. Independent IOSurface allocation failed (\(allocation)).")
+            }
+            throw error
+        }
+    }
+
     func testSelectionWithSystemVision() async throws {
         for scale in [1, 2] {
             for (margin, underline) in [(2, false), (24, true)] {
                 let original = try ScreenTextFixture.fixture(scale: scale, margin: margin, underline: underline)
-                let result: String
-                do {
-                    result = try await TextRecognizer.recognizeSelection(original)
-                } catch {
-                    // Never skip a mismatch, or a failure of the app's request alone.
-                    var buffer: CVPixelBuffer?
-                    let allocation = CVPixelBufferCreate(kCFAllocatorDefault, 128, 128, kCVPixelFormatType_32BGRA,
-                        [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
-                    let stock = VNImageRequestHandler(cgImage: original, orientation: .up)
-                    if allocation == kCVReturnAllocationFailed, (try? stock.perform([VNRecognizeTextRequest()])) == nil {
-                        throw XCTSkip("Vision unavailable. Independent IOSurface allocation failed (\(allocation)).")
-                    }
-                    throw error
-                }
+                let result = try await selection(original)
                 XCTAssertEqual(result, ScreenTextFixture.expected, "scale \(scale), margin \(margin), underline \(underline)")
             }
             // The recognizer must not fix a specific spelling, erase a

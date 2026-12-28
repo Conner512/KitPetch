@@ -24,6 +24,7 @@ struct EditorBrush {
     var block: CGFloat = 14
     var blurRadius: CGFloat = 9
     var numberSize: CGFloat = 28
+    var magnification: CGFloat = 2
 
     func mark(at point: CGPoint, scale: CGFloat, number: Int = 1) -> EditorMark? {
         let kind: EditorMark.Kind
@@ -36,6 +37,9 @@ struct EditorBrush {
         case .ellipse: kind = .ellipse
         case .line: kind = .line
         case .pen: kind = .pen([])
+        case .magnifier:
+            kind = .magnifier(EditorMagnifier(origin: point, factor: magnification))
+            value = 1.25
         case .number:
             kind = .number(number)
             value = numberSize
@@ -93,12 +97,14 @@ final class EditorSurface: NSView {
     var isDraggingMark: Bool { start != nil }
     private var current: CGPoint?
     private var moving: EditorMark?
+    private var movingInset = false
     private var handle: Int?
     private var inlineResizeFrame: CGRect?
     private var penSamples: [CGPoint] = []
 
     override var acceptsFirstResponder: Bool { true }
 
+    private var viewport: EditorViewport? { enclosingScrollView as? EditorViewport }
     private var pointerTracking: NSTrackingArea?
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -121,6 +127,16 @@ final class EditorSurface: NSView {
                        y: crop.minY + crop.height * min(1, max(0, (p.y - frame.minY) / max(0.001, frame.height))))
     }
 
+    // Only callout destinations and their redactions can extend into
+    // the background. All source selections still use the screenshot.
+    private func dragPoint(_ point: CGPoint, stage: EditorCanvas) -> CGPoint {
+        let mask = moving?.isMask ?? (stage.brush.tool == .mask)
+        if movingInset || (mask && stage.document.state.hasCanvasOverlays) {
+            return location(point, in: stage.document.canvas, frame: bounds)
+        }
+        return location(point, in: stage.document.state.crop, frame: contentFrame)
+    }
+
     // Resolve hover and mouse-down identically. Blank areas inside hollow
     // shapes remain available for new annotations even when a mark is selected.
     private func target(at point: CGPoint, stage: EditorCanvas,
@@ -130,18 +146,23 @@ final class EditorSurface: NSView {
         // Allow drawing on top of an existing filled object without moving it.
         if stage.brush.tool != .select, modifiers.contains(.option) { return nil }
         let frame = contentFrame
-        guard !frame.isEmpty, frame.insetBy(dx: -11, dy: -11).contains(point) else { return nil }
+        guard !frame.isEmpty, bounds.insetBy(dx: -11, dy: -11).contains(point) else { return nil }
         let state = stage.document.state
         let selected = stage.selected
         let active = state.marks.first { $0.id == selected }
         let selection = active.map { EditorSelection($0, crop: state.crop, frame: frame, canvas: bounds) }
         if let active, let handle = selection?.handle(at: point) { return (active, handle) }
 
-        let pixel = location(point, in: state.crop, frame: frame)
+        let pixel = location(point, in: stage.document.canvas, frame: bounds)
         let tolerance = 5 * state.crop.width / frame.width
         for mark in state.layers.reversed() {
             if mark.id == selected, selection?.onOutline(point) == true { return (mark, nil) }
-            guard frame.contains(point) else { continue }
+            // Starting a mask on a callout or magnifying an existing
+            // redaction must not accidentally drag it out of place.
+            if stage.brush.tool == .mask, mark.magnifier != nil, mark.contains(pixel, tolerance: tolerance) { return nil }
+            if stage.brush.tool == .magnifier, mark.isMask { continue }
+            guard frame.contains(point) || mark.magnifier != nil || (mark.isMask && state.hasCanvasOverlays)
+            else { continue }
             // Inserted images are also drawing surfaces. In a drawing tool,
             // grab an unselected image by its edge to leave the middle usable.
             if mark.photo != nil, mark.id != selected, stage.brush.tool != .select,
@@ -175,6 +196,10 @@ final class EditorSurface: NSView {
             }
             return inlineText?.frame.contains(point) == true ? .iBeam : .arrow
         }
+        if let viewport {
+            if viewport.isPanning { return .closedHand }
+            if viewport.spaceHeld { return .openHand }
+        }
         if let moving {
             guard let handle else { return .closedHand }
             return EditorSelection(moving, crop: stage.document.state.crop, frame: contentFrame, canvas: bounds)
@@ -185,9 +210,11 @@ final class EditorSurface: NSView {
             return EditorSelection(target.mark, crop: stage.document.state.crop, frame: contentFrame, canvas: bounds)
                 .cursor(for: handle)
         }
+        if stage.brush.tool == .mask, bounds.contains(point),
+           stage.document.state.hasCanvasOverlays { return .crosshair }
         guard contentFrame.contains(point) else { return .arrow }
         switch stage.brush.tool {
-        case .select: return .arrow
+        case .select: return viewport?.canPan == true ? .openHand : .arrow
         case .text: return .iBeam
         default: return .crosshair
         }
@@ -196,7 +223,7 @@ final class EditorSurface: NSView {
     func refreshCursor(at windowPoint: CGPoint? = nil) {
         guard let window, window.isKeyWindow else { return }
         let point = convert(windowPoint ?? window.mouseLocationOutsideOfEventStream, from: nil)
-        guard isDraggingMark || visibleRect.contains(point) else { return }
+        guard isDraggingMark || viewport?.isPanning == true || visibleRect.contains(point) else { return }
         cursor(at: point, modifiers: NSEvent.modifierFlags).set()
     }
 
@@ -219,6 +246,29 @@ final class EditorSurface: NSView {
             }
             let dx = (current.x - start.x).rounded()
             let dy = (current.y - start.y).rounded()
+            if var lens = next.magnifier {
+                let crop = stage.document.state.crop
+                let canvas = stage.document.canvas
+                if movingInset {
+                    lens.origin.x += dx
+                    lens.origin.y += dy
+                } else if let handle {
+                    let box = next.bounds
+                    let left = handle == 0 || handle == 2
+                    let bottom = handle == 0 || handle == 3
+                    let x0 = left ? min(box.minX + dx, box.maxX - 1) : box.minX
+                    let x1 = left ? box.maxX : max(box.maxX + dx, box.minX + 1)
+                    let y0 = bottom ? min(box.minY + dy, box.maxY - 1) : box.minY
+                    let y1 = bottom ? box.maxY : max(box.maxY + dy, box.minY + 1)
+                    next.setFrame(CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0).intersection(crop))
+                } else {
+                    let proposed = next.bounds.offsetBy(dx: dx, dy: dy)
+                    next.setFrame(CGRect(origin: EditorMagnifier.confined(proposed, to: crop), size: proposed.size))
+                }
+                lens.fit(source: next.bounds, in: canvas)
+                next.kind = .magnifier(lens)
+                return next
+            }
             if let photo = next.photo {
                 let crop = stage.document.state.crop
                 let box = next.bounds
@@ -257,6 +307,17 @@ final class EditorSurface: NSView {
         guard var mark = stage.brush.mark(at: start, scale: stage.document.scale) else { return nil }
         if stage.brush.tool == .pen { mark.kind = .pen(penSamples) }
         mark.b = current
+        if mark.magnifier != nil {
+            let source = mark.bounds.intersection(stage.document.state.crop)
+            guard !source.isEmpty else { return nil }
+            mark.setFrame(source)
+            let marks = stage.document.state.marks
+            let occupied = marks.compactMap(\.magnifiedFrame)
+                + marks.filter { $0.magnifier != nil || $0.isMask }.map(\.bounds)
+            mark.kind = .magnifier(.placed(around: source, factor: stage.brush.magnification,
+                                           canvas: stage.document.canvas, gap: 18 * stage.document.scale,
+                                           avoiding: occupied))
+        }
         return mark
     }
 
@@ -275,8 +336,32 @@ final class EditorSurface: NSView {
         colorLoupe.hide()
     }
 
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2, viewport?.beginPan(event) == true else {
+            super.otherMouseDown(with: event)
+            return
+        }
+        window?.makeFirstResponder(self)
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        guard event.buttonNumber == 2, let viewport, viewport.isPanning else {
+            super.otherMouseDragged(with: event)
+            return
+        }
+        viewport.dragPan(event)
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2, let viewport, viewport.isPanning else {
+            super.otherMouseUp(with: event)
+            return
+        }
+        viewport.endPan(event)
+    }
+
     override func mouseDown(with event: NSEvent) {
-        guard let stage else { return }
+        guard let stage, viewport?.isPanning != true else { return }
         if stage.colorPicking.wrappedValue {
             pickColor(at: event.locationInWindow)
             return
@@ -300,6 +385,10 @@ final class EditorSurface: NSView {
         window?.makeFirstResponder(self)
         resetDrag()
         defer { refreshCursor(at: event.locationInWindow) }
+        if let viewport, viewport.spaceHeld {
+            viewport.beginPan(event)
+            return
+        }
         let p = location(hit, in: crop, frame: contentFrame)
         if let target = target(at: hit, stage: stage, modifiers: event.modifierFlags) {
             stage.selected = target.mark.id
@@ -309,23 +398,35 @@ final class EditorSurface: NSView {
             }
             moving = target.mark
             handle = target.handle
+            if handle == nil, let inset = target.mark.magnifiedFrame {
+                let pixel = location(hit, in: stage.document.canvas, frame: bounds)
+                let tolerance = 5 * crop.width / contentFrame.width
+                movingInset = inset.insetBy(dx: -tolerance, dy: -tolerance).contains(pixel)
+            }
         } else {
             stage.selected = nil
-            guard contentFrame.contains(hit), stage.brush.tool != .select else { return }
+            if stage.brush.tool == .select {
+                viewport?.beginPan(event)
+                return
+            }
+            let maskInMargin = stage.brush.tool == .mask && bounds.contains(hit) &&
+                stage.document.state.hasCanvasOverlays
+            guard contentFrame.contains(hit) || maskInMargin else { return }
             if stage.brush.tool == .text, let mark = stage.brush.mark(at: p, scale: stage.document.scale) {
                 stage.editText(mark)
                 return
             }
         }
-        start = p
-        current = p
+        start = dragPoint(hit, stage: stage)
+        current = start
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let viewport, viewport.isPanning { viewport.dragPan(event); return }
         guard let stage, start != nil else { return }
-        autoscroll(with: event)
+        if window != nil { autoscroll(with: event) }
         let point = convert(event.locationInWindow, from: nil)
-        advance(to: location(point, in: stage.document.state.crop, frame: contentFrame), tool: stage.brush.tool)
+        advance(to: dragPoint(point, stage: stage), tool: stage.brush.tool)
         if inlineResizeFrame != nil { updateDraftSize(stage) }
         refreshCursor(at: event.locationInWindow)
         needsDisplay = true
@@ -346,6 +447,7 @@ final class EditorSurface: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if let viewport, viewport.isPanning { viewport.endPan(event); return }
         defer {
             resetDrag()
             if window?.isKeyWindow == true, !visibleRect.contains(convert(event.locationInWindow, from: nil)) {
@@ -355,7 +457,7 @@ final class EditorSurface: NSView {
             }
         }
         guard let stage, let start else { return }
-        let p = location(convert(event.locationInWindow, from: nil), in: stage.document.state.crop, frame: contentFrame)
+        let p = dragPoint(convert(event.locationInWindow, from: nil), stage: stage)
         advance(to: p, tool: stage.brush.tool)
         if inlineResizeFrame != nil {
             updateDraftSize(stage)
@@ -388,6 +490,7 @@ final class EditorSurface: NSView {
     func resetDrag() {
         start = nil
         moving = nil
+        movingInset = false
         handle = nil
         inlineResizeFrame = nil
         current = nil
@@ -395,7 +498,12 @@ final class EditorSurface: NSView {
         needsDisplay = true
     }
 
+    override func keyUp(with event: NSEvent) {
+        if viewport?.handlePanKey(event) != true { super.keyUp(with: event) }
+    }
+
     override func keyDown(with event: NSEvent) {
+        if viewport?.handlePanKey(event) == true { return }
         guard let stage else { return }
         if stage.colorPicking.wrappedValue, event.keyCode == 53 {
             stopColorPicking()
