@@ -5,21 +5,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.7 Beta 1 · 剪贴板、编辑器背景与采集工具栏更新</title>
-      <sparkle:version>77</sparkle:version>
+      <title>KitPetch 0.7.7 Beta 2 · 剪贴板内播放录制</title>
+      <sparkle:version>78</sparkle:version>
       <sparkle:shortVersionString>0.7.7</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.7 Beta 1（构建 77）
+      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.7 Beta 2（构建 78）
 
-• 剪贴板从屏幕底部呼出，左侧纵向浏览历史，右侧大图预览，常用操作固定在下方。双击、搜索、收藏和多选合并沿用原有操作。
-• 截图编辑器底部新增背景底片，直接预览带标注和遮挡的效果，调整边距、阴影、圆角、比例和对齐方式。
-• All-in-One 使用紧凑横栏，按 1–5 依次选择区域、窗口、全屏、滚动和录制。优化窄屏、屏幕边缘及录制启动时的布局与点击。
+• 修复剪贴板播放录屏时另开窗口的问题。选中 KitPetch 管理的 MP4、MOV 或 GIF，点预览区左下角的播放按钮，或按空格键，即可原地播放、暂停。
+• 切换记录或关闭面板时停止播放。保留双击复制和外部文件的位置预览。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.1/KitPetch-0.7.7-beta.1.dmg" type="application/octet-stream" length="7828523" sparkle:edSignature="KmQjDbI2vAnc41IRF6hmphWkoNwy1Q+utKVubzItwBetSRNCr5wyW+O4OIrD3T7mQpUUorqkW1LXVUzGc256AQ=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.2/KitPetch-0.7.7-beta.2.dmg" type="application/octet-stream" length="7829954" sparkle:edSignature="GLlZWFrGxA65jYmgvTCuurS5GcyLO1R2nX33vmZ3fKy1+ic+76ewuBm3UODLRVBLVZWV9K7sewSPIARZ2IrQAA=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: gNHqcXd30zm2g+fUOgvBdSWLDJ4u4lU5rSVwPjL7eLm9JexdGh2wevKzfEWmmAacVOxTsi1xxrNJ0zuod0+vAA==
-length: 1763
+edSignature: YpyqhFvZ0uGdiHXTJSPI1wYR0f/h6GPubusULgRk7mqJ36p29UEagseuHpKg7dF94FLmoN1LTl0CPWhl4Y1RBQ==
+length: 1537
 -->
