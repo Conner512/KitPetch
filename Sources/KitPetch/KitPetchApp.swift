@@ -107,6 +107,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var panel: NSPanel? {
         didSet {
             guard panel !== oldValue else { return }
+            presentationSession?.historyChanged(panel)
             historyPlayback.stop()
             if panel != nil { historyPlayback = HistoryInlinePlayback() }
             historyDismissal = panel.map { HistoryDismissal(owner: self, panel: $0) }
@@ -263,13 +264,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 self?.keys.cancelRecording()
                 self?.closeHistory(animated: false)
             }.store(in: &events)
-        Publishers.MergeMany([NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
-                              NSWorkspace.sessionDidBecomeActiveNotification].map { workspace.publisher(for: $0) })
-            .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.keys.refreshAfterWake(active: NSApp.isActive)
-                self?.panels.arrange()
-            }.store(in: &events)
+        keys.observeWake(in: workspace, active: { NSApp.isActive }) { [weak self] in
+            self?.panels.arrange()
+        }
         let center = NotificationCenter.default
         Publishers.Merge3(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification),
                           center.publisher(for: .NSSystemClockDidChange),
@@ -307,7 +304,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             guard let self, self.canReopenWindow else { return }
             self.reopenRequest = nil
             if let welcome = self.welcome { self.focus(welcome) }
-            else if let editor = self.editor { self.focus(editor) }
+            else if let editor = self.editor { self.focusEditor(editor) }
             else { self.showSettings() }
         }
         reopenRequest = request
@@ -642,11 +639,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         pendingShortcut = nil
         guard prefs.onboarded else { return }
         if isPresenting && ShortcutAction.captureCommands.contains(action) && action != .restorePreview {
-            if action == .presentation { presentationSession?.reveal() }
+            if action == .presentation { startPresentation() }
             else { toast(RecordingStrings.text("presentationBusy"), warning: true) }
             return
         }
-        if [.history, .restorePreview, .restorePins, .plainText].contains(action) {
+        if [.restorePreview, .restorePins, .plainText].contains(action) {
             presentationSession?.hud.usePointer()
         }
         // Never stop a recording or queue an unexpected presentation after it ends.

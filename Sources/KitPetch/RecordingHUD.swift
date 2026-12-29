@@ -118,6 +118,7 @@ final class RecordingHUD {
     let ink: RecordingInkController
     let controls: RecordingControls
     private let main, tools, detail, style, capsule: RecordingControlPanel
+    var historyLevel: NSWindow.Level { .init(rawValue: main.level.rawValue + 1) }
     private var panels: [RecordingControlPanel] { [main, tools, detail, style, capsule] }
     private let layout: RecordingLayout
     private let anchor: RecordingLayout.Anchor

@@ -84,7 +84,7 @@ extension AppController {
             guard let window, window === self.editor, self.editorReference?.sessionID == reference.sessionID else { return }
             var restriction = self.captureService.privacy.restriction(excluding: excluded.union(self.prefs.excluded))
             restriction?.supplement = true
-            self.focus(window)
+            self.focusEditor(window)
             if let error { self.toast(error, warning: true) }
             guard reference.recordID.map(self.store.accessible) ?? true else { completion(nil, nil); return }
             completion(image, restriction)
@@ -223,10 +223,45 @@ extension AppController {
         }
     }
 
+    // A click on the nonactivating preview may finish after the editor has
+    // been ordered front. Keep the editor in that Space and establish both
+    // keyboard and main-window routing for the Window menu.
+    func focusEditor(_ window: NSWindow) {
+        guard editor === window else { return }
+        cancelReopen()
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        let previousKey = NSApp.keyWindow
+        focus(window)
+        window.orderFrontRegardless()
+        if let sheet = window.attachedSheet {
+            sheet.makeKeyAndOrderFront(nil)
+            return
+        }
+        if window.isKeyWindow && !window.isMainWindow { window.makeMain() }
+        // Never reactivate the app or take focus from a later interaction.
+        DispatchQueue.main.async { [weak self, weak window, weak previousKey] in
+            guard let self, let window, self.editor === window, !self.isCapturing,
+                  self.panel == nil, self.presentationDepth == 0, NSApp.isActive,
+                  NSApp.modalWindow == nil else { return }
+            Self.finishEditorFocus(window, key: NSApp.keyWindow, previousKey: previousKey)
+        }
+    }
+
+    static func finishEditorFocus(_ window: NSWindow, key: NSWindow?, previousKey: NSWindow?) {
+        guard window.isVisible, !window.isMiniaturized, window.isOnActiveSpace,
+              window.attachedSheet == nil else { return }
+        if let key, key !== window {
+            guard key === previousKey, key.styleMask.contains(.nonactivatingPanel),
+                  !key.canBecomeMain else { return }
+        }
+        if !window.isKeyWindow { window.makeKey() }
+        if window.isKeyWindow && !window.isMainWindow { window.makeMain() }
+    }
+
     func edit(_ image: NSImage, reference: ShotReference, needsOutput: Bool = false,
               composition: WindowComposition? = nil, reuseStyle: Bool = false) -> Bool {
         if let existing = editor {
-            if editorReference?.pinID == reference.pinID { focus(existing); return true }
+            if editorReference?.pinID == reference.pinID { focusEditor(existing); return true }
             if editorDirty && !confirmDiscard() { return false }
             existing.close()
         }
@@ -235,7 +270,7 @@ extension AppController {
                                 minimum: NSSize(width: 760, height: 440))
         window.integrateContentWithTitlebar()
         window.acceptsMouseMovedEvents = true
-        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .auxiliary]
         let hadPreview = panels.beginEditing(reference) { [weak self, weak window] record in
             guard let self, let window, self.editor === window,
                   self.editorReference?.sessionID == reference.sessionID,
@@ -244,12 +279,7 @@ extension AppController {
                 self.panels.closePreview(matching: reference)
                 return
             }
-            if NSApp.isHidden { NSApp.unhide(nil) }
-            self.focus(window)
-            // Activation of an accessory app can be deferred by AppKit. Bring
-            // back this window without pinning it over other applications.
-            window.orderFrontRegardless()
-            window.attachedSheet?.makeKeyAndOrderFront(nil)
+            self.focusEditor(window)
         }
         editorReference = reference
         editorDirty = needsOutput
@@ -260,7 +290,7 @@ extension AppController {
         host.sizingOptions = []
         window.contentView = host
         editor = window
-        focus(window)
+        focusEditor(window)
         return true
     }
 

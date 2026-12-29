@@ -29,8 +29,11 @@ final class HistoryDismissal {
     func activationFinished() {
         guard opening, NSApp.isActive, let panel, panel.isVisible, panel.isOnActiveSpace,
               !dismissPending, canDismiss, owner?.quickLook == nil else { return }
-        if NSApp.keyWindow == nil || NSApp.keyWindow === previousKey { panel.makeKey() }
-        if panel.isKeyWindow || NSApp.keyWindow != nil { opening = false }
+        let current = NSApp.keyWindow
+        if current == nil || current === previousKey || owner?.presentationSession?.hud.ink.isPassiveCanvas(current) == true {
+            panel.makeKey()
+        }
+        if panel.isKeyWindow || NSApp.keyWindow?.canBecomeKey == true { opening = false }
     }
 
 
@@ -81,9 +84,13 @@ final class HistoryDismissal {
 
     func localClick(in window: NSWindow?, at point: NSPoint) {
         guard let owner, let panel else { return }
-        if window === panel || window == nil {
+        // An event queued while the pen owned the screen can still name the
+        // transparent canvas after switching to the pointer. Only treat it as
+        // inside if its screen position hits the visible history content.
+        let passiveCanvas = owner.presentationSession?.hud.ink.isPassiveCanvas(window) == true
+        if window === panel || window == nil || passiveCanvas {
             // During entry the viewport also covers empty space above the cards.
-            let location = window == nil ? panel.convertPoint(fromScreen: point) : point
+            let location = window === panel ? point : panel.convertPoint(fromScreen: window?.convertPoint(toScreen: point) ?? point)
             if let host = owner.historyMotion.host(in: panel),
                host.bounds.intersection(host.visibleRect).contains(host.convert(location, from: nil)) {
                 if !panel.isKeyWindow && panel.isVisible && canDismiss && !dismissPending && owner.quickLook == nil {

@@ -358,7 +358,7 @@ extension AppController {
             w.title = "内容预览"
         }
         w.delegate = self
-        w.level = .floating
+        w.level = panel.level
         w.contentMinSize = .init(width: 300, height: 200)
         let host = NSHostingView(rootView: HistoryPreview(content: content,
                                                          videos: item.isVideo,

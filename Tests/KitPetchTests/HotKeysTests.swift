@@ -4,7 +4,8 @@ import XCTest
 @testable import KitPetch
 
 @MainActor
-private final class TestHotKeys: HotKeyRegistry {
+final class TestHotKeys: HotKeyRegistry {
+    private(set) var installCount = 0
     var reserved = Set<KeyChord>()
     var installed: [ShortcutAction: KeyChord] = [:]
     var fire: ((ShortcutAction) -> Void)?
@@ -16,6 +17,7 @@ private final class TestHotKeys: HotKeyRegistry {
 
     func install(_ chords: [ShortcutAction: KeyChord],
                  action: @escaping (ShortcutAction) -> Void) -> Set<ShortcutAction> {
+        installCount += 1
         installed = chords.filter { !reserved.contains($0.value) }
         fire = action
         return Set(chords.keys).subtracting(installed.keys)

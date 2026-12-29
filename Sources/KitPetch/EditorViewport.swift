@@ -112,8 +112,9 @@ final class EditorViewport: NSScrollView {
         NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey(_:)),
                                                name: NSWindow.didResignKeyNotification, object: newWindow)
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            guard let self, let window, window.isKeyWindow, event.window === window,
-                  !isHiddenOrHasHiddenAncestor else { return event }
+            guard let self, let window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor else { return event }
+            if handleCloseKey(event, target: event.window ?? NSApp.keyWindow) { return nil }
+            guard event.window === window else { return event }
             return handlePanKey(event) ? nil : event
         }
     }
@@ -133,6 +134,22 @@ final class EditorViewport: NSScrollView {
               window?.attachedSheet == nil, stage.textDraft.wrappedValue == nil,
               !stage.colorPicking.wrappedValue else { return false }
         return canPan
+    }
+
+    // A full-screen Space transition can leave the app's Close menu item
+    // disabled even after this window receives keys. Use the native close
+    // action so the delegate can still protect unsaved work.
+    func handleCloseKey(_ event: NSEvent, target: NSWindow?) -> Bool {
+        guard event.type == .keyDown,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "w",
+              let window, window.isKeyWindow, window.styleMask.contains(.closable),
+              target === window,
+              window.attachedSheet == nil, NSApp.modalWindow == nil,
+              !(window.firstResponder is NSText),
+              (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return false }
+        if !event.isARepeat { window.performClose(nil) }
+        return true
     }
 
     func handlePanKey(_ event: NSEvent) -> Bool {

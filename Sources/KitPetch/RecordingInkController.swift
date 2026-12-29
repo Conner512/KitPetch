@@ -268,6 +268,10 @@ final class RecordingInkController: NSObject, NSTextFieldDelegate {
     private var drawing: Bool { interactive && enabled }
     private var lastUndo = false, lastClear = false, lastRedo = false
 
+    func isPassiveCanvas(_ window: NSWindow?) -> Bool {
+        window === panel && panel.ignoresMouseEvents
+    }
+
     var enabled = false {
         didSet {
             guard oldValue != enabled else { return }
