@@ -6,7 +6,7 @@ import XCTest
 /// Drive the same action dispatcher as the menu and hot keys. App startup,
 /// global hot keys, system pasteboard and screen capture are never invoked.
 @MainActor
-final class InterfaceEntryTests: XCTestCase {
+final class InterfaceEntryTests: XCTestCase, SilentRecordingFixtures {
     private final class Display: NSScreen {
         override var frame: CGRect { CGRect(x: -1440, y: -120, width: 1440, height: 900) }
         override var visibleFrame: CGRect { frame.insetBy(dx: 0, dy: 32) }
@@ -116,6 +116,61 @@ final class InterfaceEntryTests: XCTestCase {
             XCTAssertEqual(controller.store.templateName(favorite), "Saved")
             XCTAssertEqual(board.changeCount, 0)
         }
+    }
+
+    func testHistoryPlaysInOriginalPanelAcrossRefreshAndStopsOnClose() async throws {
+        let (controller, board) = try session()
+        defer { controller.closeHistory(animated: false) }
+        let movie = try await mp4Fixture()
+        let entry = try XCTUnwrap(controller.store.addRecording(at: movie.url))
+        let original = controller.store.records
+        let display = Display()
+        controller.handle(.history, on: display)
+        let panel = try XCTUnwrap(controller.panel)
+        controller.historyMotion.settle(panel)
+        try await settle(panel)
+        let host = try XCTUnwrap(controller.historyMotion.host(in: panel) as? NSHostingView<HistoryPanelView>)
+        let layout = HistoryPanelLayout(size: host.bounds.size, header: HistoryPanelView.headerHeight)
+        let play = CGPoint(x: HistoryPanelLayout.inset + layout.list.width + HistoryPanelLayout.spacing + 44,
+                           y: 92)
+        let session = host.rootView.playback
+        XCTAssertNil(session.current)
+        try click(panel, at: play)
+        try await settle(panel)
+        XCTAssertEqual(session.current?.id, entry.id)
+        if movie.hasPoster { XCTAssertTrue(session.playing) }
+        XCTAssertNil(controller.quickLook)
+        XCTAssertTrue(panel.childWindows?.isEmpty ?? true)
+        XCTAssertTrue(controller.panel === panel && panel.isVisible)
+
+        // Preferences and OCR callbacks can update the live SwiftUI root.
+        controller.refreshPanel()
+        try await settle(panel)
+        XCTAssertTrue(host.rootView.playback === session)
+        XCTAssertEqual(session.current?.id, entry.id)
+        XCTAssertNil(controller.quickLook)
+        controller.closeHistory(animated: true)
+        XCTAssertNil(session.current)
+        XCTAssertNil(session.video)
+        XCTAssertFalse(session.playing)
+
+        // A delayed load or a disappearing card from the previous panel
+        // must not become visible on an immediate reopen.
+        controller.handle(.history, on: display)
+        let reopened = try XCTUnwrap(controller.panel)
+        controller.historyMotion.settle(reopened)
+        try await settle(reopened)
+        XCTAssertFalse(controller.historyPlayback === session)
+        XCTAssertNil(controller.historyPlayback.current)
+        try click(reopened, at: play)
+        controller.closeHistory(animated: false)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(controller.historyPlayback.current)
+        XCTAssertNil(controller.historyPlayback.video)
+        XCTAssertNil(controller.quickLook)
+        XCTAssertNil(controller.panel)
+        XCTAssertEqual(controller.store.records, original)
+        XCTAssertEqual(board.changeCount, 0)
     }
 
     func testHistoryEditorButtonAndMaskedCopyUseOriginalRecordOnly() async throws {

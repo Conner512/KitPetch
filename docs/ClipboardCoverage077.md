@@ -49,7 +49,7 @@
 | 41 | 文件不生成可能丢失多选的单一拖放对象 | 回归 · FilePanelTests |
 | 42 | 单文件及多文件名称、格式、数量和顺序 | 原生 · ClipboardSplitTests；回归 · FileHistoryStoreTests |
 | 43 | 外部视频只显示格式和位置，不自动读文件 | 回归 · FilePanelTests；核对 · HistoryFilePreview |
-| 44 | 内部录制和 GIF 可看封面、播放 | 原生 · RecordingClipTests |
+| 44 | 内部录制和 GIF 可看封面，在预览区播放、暂停，切换或关闭即停止 | 原生 · RecordingClipTests、InterfaceEntryTests |
 | 45 | ⌘R 与访达入口，跨目录先看位置 | 核对 · keyDown、perform(.reveal) |
 | 46 | 图片列表缩略图、独立高清预览和尺寸 | 原生 · ClipboardSplitTests |
 | 47 | 编辑图片后同一 ID 不重用旧像素或旧 OCR | 原生 · ClipboardSplitTests；回归 · ImageTextFlowTests、HistoryStoreTests |

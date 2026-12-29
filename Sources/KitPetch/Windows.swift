@@ -139,7 +139,7 @@ extension AppController {
                                     mergeText: { [weak self, weak panel] records in
                                         guard let self, let panel, self.panel === panel else { return false }
                                         return self.mergeHistoryText(records)
-                                    }) { [weak self] action, id in
+                                    }, playback: historyPlayback) { [weak self] action, id in
             self?.perform(action, id: id)
         }
         if let host = historyMotion.host(in: panel) as? NSHostingView<HistoryPanelView> {
@@ -163,6 +163,9 @@ extension AppController {
         panels.removeInvalidPreviews { store.isCurrentAndAccessible($0) }
         // A redacted copy can replace the image without changing its UUID.
         // Validate the exact version the user opened, including the sequence.
+        if let item = historyPlayback.current, store.managedRecordingURL(for: item) == nil {
+            historyPlayback.stop()
+        }
         if let quickItem, !store.isCurrentAndAccessible(quickItem) { quickLook?.close() }
         if let editorRecord, !store.records.contains(where: { $0.id == editorRecord }) {
             editor?.close()
@@ -332,7 +335,8 @@ extension AppController {
     }
 
     func showQuickLook(_ content: ClipContent, id: UUID) {
-        guard let panel, store.accessible(id),
+        // Managed recordings belong to the inspector, never to a child panel.
+        guard let panel, store.accessible(id), !store.ownsRecording(id),
               let item = store.record(id) else { return }
         quickLook?.close()
         historyMotion.settle(panel)
@@ -343,18 +347,15 @@ extension AppController {
                           width: width, height: height)
         let w = KeyPanel(contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
-        let recording: HistoryRecording?
-        if case .files(let urls) = content {
-            recording = store.ownsRecording(id) ? HistoryRecording(item: item, urls: urls, store: store) : nil
-            w.title = recording?.title ?? (item.isVideo ? "视频位置" : "文件位置")
+        if case .files = content {
+            w.title = item.isVideo ? "视频位置" : "文件位置"
         } else {
-            recording = nil
             w.title = "内容预览"
         }
         w.delegate = self
         w.level = .floating
         w.contentMinSize = .init(width: 300, height: 200)
-        let host = NSHostingView(rootView: HistoryPreview(content: content, recording: recording, store: store,
+        let host = NSHostingView(rootView: HistoryPreview(content: content,
                                                          videos: item.isVideo,
                                                          reveal: { [weak self] index in
             guard let self, self.store.isCurrentAndAccessible(item),
@@ -401,8 +402,6 @@ struct FeedbackBar: View {
 
 private struct HistoryPreview: View {
     let content: ClipContent
-    let recording: HistoryRecording?
-    let store: HistoryStore
     let videos: Bool
     let reveal: (Int) -> Void
     let dismiss: () -> Void
@@ -410,11 +409,7 @@ private struct HistoryPreview: View {
         Group {
             switch content {
             case .files(let urls):
-                if let recording {
-                    HistoryRecordingPreview(recording: recording, store: store)
-                } else {
-                    FileSelectionPreview(urls: urls, videos: videos, reveal: reveal)
-                }
+                FileSelectionPreview(urls: urls, videos: videos, reveal: reveal)
             case .text(let text):
                 ScrollView {
                     Text(verbatim: text).font(.system(size: 16)).lineSpacing(5)

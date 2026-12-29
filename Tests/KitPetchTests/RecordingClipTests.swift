@@ -359,7 +359,7 @@ extension RecordingClipTests {
         stamp.addTimeInterval(5 * 60)
         store.addRecording(at: gif.url)
         stamp.addTimeInterval(3 * 60)
-        store.addRecording(at: movie.url)
+        let movieEntry = try XCTUnwrap(store.addRecording(at: movie.url))
         func render<V: View>(_ view: V, _ name: String, _ w: CGFloat, _ h: CGFloat) async throws {
             let host = NSHostingView(rootView: view.environment(\.controlActiveState, .key))
             let window = NSWindow(contentRect: .init(x: 0, y: 0, width: w, height: h),
@@ -388,9 +388,15 @@ extension RecordingClipTests {
         try await render(videoPanel.background(KP.background), "HistoryVideosNarrow", 424, HistoryPanelView.idealHeight)
         try await render(FileSelectionPreview(urls: videos, videos: true, reveal: { _ in }), "VideoSelection", 548, 275)
         let item = try XCTUnwrap(store.records.first)
+        XCTAssertEqual(item.id, movieEntry.id)
         let url = try XCTUnwrap(store.managedRecordingURL(for: item))
         let recording = try XCTUnwrap(HistoryRecording(item: item, urls: [url], store: store))
-        try await render(HistoryRecordingPreview(recording: recording, store: store), "HistoryRecordingViewer", 500, 280)
+        let playback = HistoryInlinePlayback()
+        playback.toggle(recording, in: store)
+        let playingPanel = HistoryPanelView(store: store, targetName: nil, paused: false, enabled: true,
+                                            playback: playback) { _, _ in XCTFail("Inline playback must stay in the inspector") }
+        try await render(playingPanel.background(KP.background), "HistoryRecordingViewer", 955, HistoryPanelView.idealHeight)
+        playback.stop()
         app.appearance = NSAppearance(named: .darkAqua)
         try await render(panel.background(KP.background), "HistoryRecordingsDark", 955, HistoryPanelView.idealHeight)
         try await render(videoPanel.background(KP.background), "HistoryVideosDark", 948, HistoryPanelView.idealHeight)
@@ -401,16 +407,23 @@ extension RecordingClipTests {
     @MainActor func testSyntheticHistoryRecordingPlaybackClick() async throws {
         _ = NSApplication.shared
         let store = HistoryStore(directory: try sandbox(), days: 30)
-        let gif = try await fixture(sandbox(), format: .gif)
-        let entry = try XCTUnwrap(store.addRecording(at: gif.url))
+        let externalURL = try sandbox().appendingPathComponent("External.mp4")
+        let external = try XCTUnwrap(store.add(.files([externalURL]), source: "Finder"))
+        let mp4 = try await mp4Fixture()
+        let mp4Entry = try XCTUnwrap(store.addRecording(at: mp4.url))
         let movie = try await fixture(sandbox(), format: .mov)
         let video = try XCTUnwrap(store.addRecording(at: movie.url))
+        let gif = try await fixture(sandbox(), format: .gif)
+        let entry = try XCTUnwrap(store.addRecording(at: gif.url))
+        let original = store.records
+        let playback = HistoryInlinePlayback()
         var calls: [HistoryAction] = []
         var targets: [UUID?] = []
-        let panel = HistoryPanelView(store: store, targetName: nil, paused: false, enabled: true, filter: .file, perform: { action, id in
+        let panel = HistoryPanelView(store: store, targetName: nil, paused: false, enabled: true,
+                                     playback: playback, filter: .file) { action, id in
             calls.append(action)
             targets.append(id)
-        })
+        }
         let host = NSHostingView(rootView: panel.environment(\.locale, Locale(identifier: "zh-Hans")))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1024, height: HistoryPanelView.idealHeight),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -423,22 +436,19 @@ extension RecordingClipTests {
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(160))
         host.layoutSubtreeIfNeeded()
-        func click(_ x: CGFloat, _ y: CGFloat) async throws {
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let tap = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y),
-                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
-                window.sendEvent(tap)
+
+        func click(_ x: CGFloat, _ y: CGFloat, count: Int = 1) async throws {
+            for index in 1...count {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    let tap = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y),
+                        modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: index, clickCount: index, pressure: 1))
+                    window.sendEvent(tap)
+                }
+                try await Task.sleep(for: .milliseconds(55))
+                host.layoutSubtreeIfNeeded()
             }
-            try await Task.sleep(for: .milliseconds(40))
         }
-        try await click(410, 92)
-        XCTAssertEqual(calls, [.preview])
-        try await click(960, 39)
-        XCTAssertEqual(calls, [.preview, .copy])
-        XCTAssertEqual(targets, [entry.id, entry.id])
-        // Five content filters and the separate Favorites tab now share
-        // the same row. Click the midpoint of each content segment.
         func choose(_ filter: HistoryFilter) async throws {
             let filters = HistoryFilter.allCases
             let index = try XCTUnwrap(filters.firstIndex(of: filter))
@@ -446,12 +456,120 @@ extension RecordingClipTests {
             let x = HistoryPanelLayout.inset + 4 + 320 + 10 + (CGFloat(index) + 0.5) * pitch
             try await click(x, host.bounds.height - HistoryPanelView.headerHeight / 2)
         }
-        try await choose(.video)
+        func observer(in view: NSView) -> HistoryKeyEvents.Observer? {
+            if let keys = view as? HistoryKeyEvents.Observer { return keys }
+            for child in view.subviews {
+                if let keys = observer(in: child) { return keys }
+            }
+            return nil
+        }
+        func space() async throws {
+            // Keep events in the synthetic window even when XCTest has no keyboard focus.
+            let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+            let handle = try XCTUnwrap(observer(in: host)?.handler)
+            XCTAssertTrue(handle(event, false))
+            try await Task.sleep(for: .milliseconds(55))
+            host.layoutSubtreeIfNeeded()
+        }
+        func previewPixel() throws -> NSColor {
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            return try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide * 2 / 3,
+                                                y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        }
+        func assertPlaying(_ id: UUID, line: UInt = #line) async throws {
+            for _ in 0..<50 where !playback.playing { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(playback.current?.id, id, line: line)
+            XCTAssertTrue(playback.playing, line: line)
+        }
+
+        // The card's play button starts here. Sending .preview to the controller
+        // would instead open a separate Quick Look window.
+        XCTAssertNil(playback.current)
         try await click(410, 92)
+        try await assertPlaying(entry.id)
+        // A second, nearby-in-time click on a distant part of the video
+        // should pause, never combine with the play button to copy the file.
+        try await click(696, 205)
+        XCTAssertFalse(playback.playing)
+        XCTAssertEqual(playback.current?.id, entry.id)
+        // Inspect only this private hosting view. The second GIF frame must
+        // actually reach the inspector instead of leaving a static red poster.
+        XCTAssertGreaterThan(try previewPixel().redComponent, 0.8)
+        try await space()
+        try await assertPlaying(entry.id)
+        for _ in 0..<25 {
+            try await Task.sleep(for: .milliseconds(80))
+            let pixel = try previewPixel()
+            if pixel.blueComponent > 0.8 && pixel.redComponent < 0.2 { break }
+        }
+        let second = try previewPixel()
+        XCTAssertLessThan(second.redComponent, 0.2)
+        XCTAssertGreaterThan(second.blueComponent, 0.8)
+        XCTAssertTrue(calls.isEmpty)
         try await click(960, 39)
+        XCTAssertEqual(calls, [.copy])
+        XCTAssertEqual(targets, [entry.id])
+
+        try await choose(.video)
+        XCTAssertNil(playback.current)
+        XCTAssertFalse(playback.playing)
+        try await click(410, 92)
+        try await assertPlaying(video.id)
+        try await space()
+        XCTAssertFalse(playback.playing)
+        try await click(526, 39) // Fixed preview action next to Show in Finder.
+        try await assertPlaying(video.id)
+        try await click(960, 39)
+        XCTAssertEqual(calls, [.copy, .copy])
+        XCTAssertEqual(targets, [entry.id, video.id])
+
+        try await click(120, 291) // Selecting MP4 stops MOV without autoplaying.
+        XCTAssertNil(playback.current)
+        XCTAssertFalse(playback.playing)
+        try await space()
+        XCTAssertEqual(playback.current?.id, mp4Entry.id)
+        // A machine without a working H.264 decoder must stay in this panel too.
+        if mp4.hasPoster { try await assertPlaying(mp4Entry.id) }
+        XCTAssertEqual(calls, [.copy, .copy])
+        try await click(120, 291, count: 2)
+        XCTAssertEqual(calls, [.copy, .copy, .copy])
+        XCTAssertEqual(targets.last, mp4Entry.id)
+
+        try await click(120, 229) // External file references still show location only.
+        XCTAssertNil(playback.current)
+        XCTAssertFalse(playback.playing)
+        try await space()
+        XCTAssertNil(playback.current)
+        XCTAssertEqual(calls, [.copy, .copy, .copy, .preview])
+        XCTAssertEqual(targets.last, external)
         try await choose(.file)
         try await click(960, 39)
-        XCTAssertEqual(calls, [.preview, .copy, .preview, .copy, .copy])
-        XCTAssertEqual(targets, [entry.id, entry.id, video.id, video.id, entry.id])
+        XCTAssertEqual(calls, [.copy, .copy, .copy, .preview, .copy])
+        XCTAssertEqual(targets, [entry.id, video.id, mp4Entry.id, external, entry.id])
+        XCTAssertEqual(store.records, original)
+
+        // Saving the same record as an external file revokes access to its old
+        // managed copy even though the selection UUID does not change.
+        try await space()
+        try await assertPlaying(entry.id)
+        let saved = try XCTUnwrap(store.addRecording(at: gif.url, replacing: entry.id, saved: true))
+        XCTAssertEqual(saved.id, entry.id)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(playback.current)
+        XCTAssertFalse(playback.playing)
+        try await space()
+        XCTAssertNil(playback.current)
+        XCTAssertEqual(calls.last, .preview)
+        XCTAssertEqual(targets.last, entry.id)
+
+        // A real double-click on the same point in the picture still copies.
+        try await choose(.video)
+        let beforeDoubleClick = calls.count
+        try await click(696, 205, count: 2)
+        XCTAssertEqual(Array(calls.dropFirst(beforeDoubleClick)), [.copy])
+        XCTAssertEqual(targets.last, video.id)
     }
 }

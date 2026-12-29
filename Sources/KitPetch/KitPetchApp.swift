@@ -90,9 +90,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var events = Set<AnyCancellable>()
     let historyMotion = HistoryMotion()
     private(set) var historyDismissal: HistoryDismissal?
+    private(set) var historyPlayback = HistoryInlinePlayback()
     var panel: NSPanel? {
         didSet {
             guard panel !== oldValue else { return }
+            historyPlayback.stop()
+            if panel != nil { historyPlayback = HistoryInlinePlayback() }
             historyDismissal = panel.map { HistoryDismissal(owner: self, panel: $0) }
         }
     }

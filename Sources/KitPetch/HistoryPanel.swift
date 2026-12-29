@@ -110,6 +110,7 @@ struct HistoryPanelView: View {
     var useRecognizedText: (ClipRecord, Bool) -> Void = { _, _ in }
     var requestRecognition: (ClipRecord) -> Void = { _ in }
     var mergeText: ([ClipRecord]) -> Bool = { _ in false }
+    @ObservedObject var playback = HistoryInlinePlayback()
     @ViewState var filter: HistoryFilter = .all
     @ViewState var showingTemplates = false
     @ViewState var merging: HistoryTextSelection? = nil
@@ -195,7 +196,10 @@ struct HistoryPanelView: View {
             focus = .results
             selection = current?.id
         }
-        .onChange(of: current?.id) { _, id in selection = id }
+        .onChange(of: current) { _, item in
+            selection = item?.id
+            if playback.current != item { playback.stop() }
+        }
         .onChange(of: merging?.isValid(in: store)) { _, valid in
             if valid == false { invalidateMerge() }
         }
@@ -455,7 +459,7 @@ struct HistoryPanelView: View {
     }
 
     private func commands(for item: ClipRecord) -> HistoryCommands {
-        HistoryCommands(store: store, item: item, l: l, copiesOnly: copiesOnly || item.isFile,
+        HistoryCommands(store: store, item: item, l: l, playback: playback, copiesOnly: copiesOnly || item.isFile,
                         canPasteText: canPasteToField, ocr: recognition(for: item),
                         favorite: { editTemplate(item) },
                         useOCR: { sendRecognizedText(item, paste: $0) },
@@ -662,7 +666,7 @@ struct HistoryPanelView: View {
         } else if let current {
             if current.isFile {
                 hints += [current.isVideo ? l("↩ 或 ⌘C  复制视频", "↩ or ⌘C  Copy video") : l("↩ 或 ⌘C  复制文件", "↩ or ⌘C  Copy file"),
-                          l("空格  ", "Space  ") + l.preview(current, in: store),
+                          l("空格  ", "Space  ") + commands(for: current).previewTitle,
                           l("⌘R  在访达中显示", "⌘R  Show in Finder")]
             } else if focus == .pin && current.isImage {
                 hints.append(l("↩  置顶贴图", "↩  Pin image"))
@@ -683,6 +687,15 @@ struct HistoryPanelView: View {
 
     private func execute(_ action: HistoryAction, item: ClipRecord) {
         guard merging == nil, templateDraft == nil, query == searchText, store.isCurrentAndAccessible(item) else { return }
+        if action == .preview, item.isFile, store.ownsRecording(item.id) {
+            guard case .files(let urls) = store.content(item.id),
+                  let recording = HistoryRecording(item: item, urls: urls, store: store) else { return }
+            // A context menu may belong to a row other than the selection.
+            selection = item.id
+            focus = .results
+            playback.toggle(recording, in: store)
+            return
+        }
         if action == .delete, item.isTemplate {
             templateDraft = HistoryTemplateDraft(item: item, removing: true)
             return
@@ -766,6 +779,7 @@ private struct HistoryCommands {
     let store: HistoryStore
     let item: ClipRecord
     let l: HistoryLabels
+    let playback: HistoryInlinePlayback
     let copiesOnly: Bool
     let canPasteText: Bool
     let ocr: String?
@@ -787,8 +801,15 @@ private struct HistoryCommands {
 
     var primaryTitle: String { copiesOnly ? l("复制", "Copy") : l("粘贴", "Paste") }
 
+    var isPlaying: Bool { playback.current == item && playback.playing }
+    var previewTitle: String { isPlaying ? l("暂停播放", "Pause") : l.preview(item, in: store) }
+    var previewIcon: String {
+        guard item.isFile && store.ownsRecording(item.id) else { return "eye" }
+        return isPlaying ? "pause.fill" : "play.fill"
+    }
+
     var hint: String {
-        let title = l.preview(item, in: store)
+        let title = previewTitle
         return l("双击\(primaryTitle) · 空格\(title) · ⌘C 仅复制",
                  "Double-click to \(primaryTitle.lowercased()) · Space \(title) · ⌘C Copy")
     }
@@ -808,7 +829,7 @@ private struct HistoryCommands {
     @ViewBuilder var menu: some View {
         if !copiesOnly { Button(l("粘贴", "Paste")) { action(.paste) } }
         Button(l("复制", "Copy")) { action(.copy) }
-        Button(l.preview(item, in: store)) { action(.preview) }
+        Button(previewTitle) { action(.preview) }
         if item.isFile {
             Button(l("在访达中显示", "Show in Finder")) { action(.reveal) }
         }
@@ -1005,9 +1026,8 @@ private struct HistoryInspector: View {
                 if reading, let text = commands.ocr {
                     textView(text)
                 } else if item.isFile {
-                    HistoryFilePreview(item: item, store: store) { commands.action(.preview) }
-                        .contentShape(Rectangle())
-                        .simultaneousGesture(TapGesture(count: 2).onEnded { commands.primary() })
+                    HistoryFilePreview(item: item, store: store, playback: commands.playback,
+                                       primary: commands.primary) { commands.action(.preview) }
                 } else {
                     preview
                         .contentShape(Rectangle())
@@ -1110,7 +1130,7 @@ private struct HistoryInspector: View {
                 tool("folder", l("在访达中显示", "Show in Finder"), id: "finder", label: !small) { commands.action(.reveal) }
             }
             if !small || item.isFile {
-                tool("eye", l.preview(item, in: store), id: "look") { commands.action(.preview) }
+                tool(commands.previewIcon, commands.previewTitle, id: "look") { commands.action(.preview) }
             }
             Menu {
                 commands.menu
@@ -1147,6 +1167,8 @@ private struct HistoryFilePreview: View {
     private var l: HistoryLabels { HistoryLabels(locale) }
     let item: ClipRecord
     let store: HistoryStore
+    let playback: HistoryInlinePlayback
+    let primary: () -> Void
     let preview: () -> Void
 
     var body: some View {
@@ -1155,14 +1177,22 @@ private struct HistoryFilePreview: View {
                let first = urls.first {
                 if !item.isVideo || store.ownsRecording(item.id),
                    let recording = HistoryRecording(item: item, urls: urls, store: store) {
-                    HistoryRecordingCard(recording: recording, store: store, preview: preview)
+                    HistoryRecordingCard(recording: recording, store: store, playback: playback,
+                                         primary: primary, preview: preview)
                         .id(item)
-                } else if urls.count == 1 {
-                    single(first)
-                        .preference(key: HistoryCardDetail.self, value: fileType(first))
                 } else {
-                    multiple(urls)
-                        .preference(key: HistoryCardDetail.self, value: item.isVideo ? l("视频", "Video") : l("文件", "Files"))
+                    Group {
+                        if urls.count == 1 {
+                            single(first)
+                                .preference(key: HistoryCardDetail.self, value: fileType(first))
+                        } else {
+                            multiple(urls)
+                                .preference(key: HistoryCardDetail.self, value: item.isVideo ? l("视频", "Video") : l("文件", "Files"))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { primary() })
                 }
             } else {
                 Text(l("预览暂不可用", "Preview unavailable")).foregroundStyle(KP.muted)

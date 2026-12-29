@@ -1,5 +1,6 @@
 import SwiftUI
 import ImageIO
+import Combine
 
 /// File references can point to unavailable volumes. Their badge is derived
 /// from the stored URL alone and deliberately has no playback control.
@@ -42,8 +43,6 @@ struct HistoryRecording {
         self.url = url
         self.format = format
     }
-
-    var title: String { format == .gif ? "录制动图" : "屏幕录制" }
 
     @MainActor func canPreview(in store: HistoryStore) -> Bool {
         !Task.isCancelled && store.isCurrentAndAccessible(item) && store.managedRecordingURL(for: item) == url
@@ -91,21 +90,89 @@ struct HistoryRecording {
     }
 }
 
+/// One session per history panel. Only playback state reaches the list and
+/// toolbar. Frame updates stay local to RecordingPlaybackView.
+@MainActor
+final class HistoryInlinePlayback: ObservableObject {
+    struct Video {
+        let player: RecordingPlayback
+        let poster: NSImage
+    }
+
+    @Published private(set) var current: ClipRecord?
+    @Published private(set) var video: Video?
+    @Published private(set) var playing = false
+    @Published private(set) var failed = false
+    private var loading: Task<Void, Never>?
+    private var activity: AnyCancellable?
+
+    func toggle(_ recording: HistoryRecording, in store: HistoryStore) {
+        guard recording.canPreview(in: store) else { stop(); return }
+        if current == recording.item {
+            if let video { video.player.toggle(); return }
+            if loading != nil { stop(); return }
+        }
+        stop()
+        current = recording.item
+        loading = Task { [weak self] in
+            let clip = await recording.clip(in: store)
+            // A selection can leave and return to the very same revision
+            // while its first decode is still pending.
+            guard !Task.isCancelled, let self, current == recording.item else { return }
+            loading = nil
+            guard recording.canPreview(in: store) else { stop(); return }
+            guard let clip else { failed = true; return }
+            let player = RecordingPlayback(clip: clip, range: clip.fullRange)
+            video = Video(player: player, poster: NSImage(cgImage: clip.poster, size: .zero))
+            activity = player.$playing.removeDuplicates().dropFirst().sink { [weak self] in
+                self?.playing = $0
+            }
+            player.toggle()
+        }
+    }
+
+    func stop() {
+        guard current != nil else { return }
+        loading?.cancel()
+        loading = nil
+        activity = nil
+        video?.player.stop()
+        video = nil
+        playing = false
+        failed = false
+        current = nil
+    }
+
+    isolated deinit { loading?.cancel() }
+}
+
 @MainActor
 struct HistoryRecordingCard: View {
     let recording: HistoryRecording
     let store: HistoryStore
+    @ObservedObject var playback: HistoryInlinePlayback
+    let primary: () -> Void
     let preview: () -> Void
     @ViewState private var artwork: HistoryRecording.CardArtwork?
+    @Environment(\.locale) private var locale
+    private var l: HistoryLabels { HistoryLabels(locale) }
 
     var body: some View {
         let playable = recording.canPreview(in: store)
+        let active = playable && playback.current == recording.item
+        let playing = active && playback.playing
         let label = artwork?.label ?? recording.format.title
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
         ZStack(alignment: .bottomLeading) {
             shape.fill(KP.canvas)
                 .overlay {
-                    if let poster = artwork?.image {
+                    if active, let video = playback.video {
+                        RecordingPlaybackView(playback: video.player, poster: video.poster)
+                            .background(Color.black)
+                    } else if active && playback.failed {
+                        Text(l("暂时无法播放这条录制。", "This recording cannot be played right now."))
+                            .foregroundStyle(KP.muted)
+                    } else if let poster = artwork?.image {
                         Image(nsImage: poster).resizable().interpolation(.high).scaledToFit()
                     } else {
                         VStack(spacing: 7) {
@@ -119,12 +186,21 @@ struct HistoryRecordingCard: View {
                         }
                     }
                 }
+                .overlay {
+                    if active && playback.video == nil && !playback.failed { ProgressView() }
+                }
                 .clipShape(shape)
-                .accessibilityHidden(playable)
+                // Keep the transport button outside the picture's double-click
+                // gesture. A quick play then pause must never copy the file.
+                .contentShape(Rectangle())
+                .onTapGesture { if active { preview() } }
+                .simultaneousGesture(TapGesture(count: 2).onEnded { primary() })
+                .accessibilityHidden(playable && !playback.failed)
             if playable {
+                let title = playing ? l("暂停播放", "Pause") : l("播放录制", "Play Recording")
                 Button(action: preview) {
                     HStack(spacing: 6) {
-                        Image(systemName: "play.fill").font(.system(size: 10))
+                        Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 10))
                         Text(verbatim: label).monospacedDigit()
                     }
                     .font(.system(size: 11.5, weight: .semibold)).lineLimit(1)
@@ -134,8 +210,9 @@ struct HistoryRecordingCard: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("播放录制（空格）")
-                .accessibilityLabel("播放" + recording.title + " " + label)
+                .focusable(false)
+                .help(title + l("（空格）", " (Space)"))
+                .accessibilityLabel(title + " " + label)
                 .padding(6)
             }
         }
@@ -145,65 +222,9 @@ struct HistoryRecordingCard: View {
             guard !Task.isCancelled else { return }
             artwork = result
         }
-        .onDisappear { artwork = nil }
-    }
-}
-
-@MainActor
-struct HistoryRecordingPreview: View {
-    let recording: HistoryRecording
-    let store: HistoryStore
-    @ViewState private var clip: RecordingClip?
-    @ViewState private var failed = false
-
-    var body: some View {
-        Group {
-            if let clip {
-                HistoryRecordingPlayer(clip: clip)
-            } else if failed {
-                Text("暂时无法播放这条录制。").foregroundStyle(KP.muted)
-            } else {
-                ProgressView()
-            }
+        .onDisappear {
+            if playback.current == recording.item { playback.stop() }
+            artwork = nil
         }
-        .task(id: recording.item) {
-            clip = await recording.clip(in: store)
-            failed = clip == nil
-        }
-    }
-}
-
-@MainActor
-private struct HistoryRecordingPlayer: View {
-    let clip: RecordingClip
-    @StateObject private var playback: RecordingPlayback
-    @ViewState private var hovered = false
-
-    init(clip: RecordingClip) {
-        self.clip = clip
-        _playback = StateObject(wrappedValue: RecordingPlayback(clip: clip, range: clip.fullRange))
-    }
-
-    var body: some View {
-        Button { playback.toggle() } label: {
-            RecordingPlaybackView(playback: playback, poster: NSImage(cgImage: clip.poster, size: .zero))
-                .background(Color.black)
-                .overlay(alignment: .bottomLeading) {
-                    if hovered || !playback.playing {
-                        Label(RecordingInfo(format: clip.format, duration: clip.duration, phase: .ready).label,
-                              systemImage: playback.playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                            .padding(.horizontal, 12).frame(height: 32)
-                            .background(Color.black.opacity(0.74), in: Capsule()).padding(12)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
-        .accessibilityLabel(playback.playing ? "暂停播放" : "播放录制")
-        .onHover { hovered = $0 }
-        .onAppear { if !playback.playing { playback.toggle() } }
-        .onDisappear { playback.stop() }
     }
 }
