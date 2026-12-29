@@ -5,23 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.6</title>
-      <sparkle:version>76</sparkle:version>
-      <sparkle:shortVersionString>0.7.6</sparkle:shortVersionString>
+      <title>KitPetch 0.7.7 Beta 1 · 剪贴板、编辑器背景与采集工具栏更新</title>
+      <sparkle:version>77</sparkle:version>
+      <sparkle:shortVersionString>0.7.7</sparkle:shortVersionString>
+      <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.6（构建 76）
+      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.7 Beta 1（构建 77）
 
-• 新增演示模式。在「设置 › 菜单栏」勾选后，即可在桌面上画框、标注或使用聚光灯，按 Esc 退出。演示不会录屏或生成文件。
-• 菜单栏支持按组调整顺序和显示项目。区域截图可延时 3、5 或 10 秒，方便截取菜单和悬停提示。
-• 截图编辑器新增「局部放大」。放大画布后，按住空格键拖动鼠标，或按住鼠标中键拖动，即可平移画布。
-• 修复圆角窗口截图加背景后出现直角阴影的问题，改进屏幕取字和检查更新时的错误提示。
-
-演示马赛克固定在屏幕上，滚动页面或移动窗口可能露出原文。请提前隐藏敏感内容。取字后请核对 O、I、0、1 等易混字符。
+• 剪贴板从屏幕底部呼出，左侧纵向浏览历史，右侧大图预览，常用操作固定在下方。双击、搜索、收藏和多选合并沿用原有操作。
+• 截图编辑器底部新增背景底片，直接预览带标注和遮挡的效果，调整边距、阴影、圆角、比例和对齐方式。
+• All-in-One 使用紧凑横栏，按 1–5 依次选择区域、窗口、全屏、滚动和录制。优化窄屏、屏幕边缘及录制启动时的布局与点击。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.6/KitPetch-0.7.6.dmg" type="application/octet-stream" length="7751607" sparkle:edSignature="Z/BN7eABC1WnnlA3qB4pKSiwVxKlfXypDcWklXOeoVAfpeiLqEcOqJoFACHOuHD+4eru2kuTJcUrvrYa/T0/DQ=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.1/KitPetch-0.7.7-beta.1.dmg" type="application/octet-stream" length="7828523" sparkle:edSignature="KmQjDbI2vAnc41IRF6hmphWkoNwy1Q+utKVubzItwBetSRNCr5wyW+O4OIrD3T7mQpUUorqkW1LXVUzGc256AQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: N3ecPvXtwhCC3Q9PLFUKYuMCQva25r1XCNbcb77Qp+Z2uupIOUaXsHC9Qq8/5qiZBo3NygNUOCvG+V8kwrluDw==
-length: 1887
+edSignature: gNHqcXd30zm2g+fUOgvBdSWLDJ4u4lU5rSVwPjL7eLm9JexdGh2wevKzfEWmmAacVOxTsi1xxrNJ0zuod0+vAA==
+length: 1763
 -->
