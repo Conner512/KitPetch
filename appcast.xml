@@ -5,24 +5,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.7 Beta 3 · 截图、剪贴板与编辑体验优化</title>
-      <sparkle:version>79</sparkle:version>
+      <title>KitPetch 0.7.7 Beta 4 · 修复演示中的剪贴板操作和截图编辑器焦点</title>
+      <sparkle:version>80</sparkle:version>
       <sparkle:shortVersionString>0.7.7</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.7 Beta 3（构建 79）
+      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.7 Beta 4（构建 80）
 
-• 优化截图和剪贴板的焦点切换，减少截图时设置窗口意外弹出。改进全屏演示工具栏的唤回和唤醒后的快捷键注册。
-• 剪贴板可拖动播放进度条，支持单个本机 MP4、MOV、GIF 文件。GIF 在「文件」和「视频」中均可查找。
-• 滚动截图加快长图拼接和编码。识别到选区遗漏可滚动区域时提示调整，不会自动扩大选区。
-• 叠放预览显示张数，支持双向切换。按住 ⇧ 点击关闭按钮可关闭这一叠。
-• 截图编辑器新增「记住样式」，截图对照新增只在预览中显示的「差异」高亮。
-• 在快捷键设置中可单独恢复默认组合键。灵动岛保持不变。
+• 演示中打开剪贴板后，点击分类或拖动视频进度条不再意外关闭面板。按空格可播放或暂停。退出预览和剪贴板后，再按 Esc 可结束演示。
+• 在全屏应用中从截图浮窗打开编辑器时，修复 ⌘W 偶尔失效的问题。未保存的编辑仍会弹出确认框。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.3/KitPetch-0.7.7-beta.3.dmg" type="application/octet-stream" length="7939959" sparkle:edSignature="lsOKJ2X/0iQfXpye7eMMMGUYEjnM9PhD74Eu86kNvkVOd52GbU+4gRrYTA6nZPFH4g8V7MaYy94d6Ge6FuM3Ag=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.4/KitPetch-0.7.7-beta.4.dmg" type="application/octet-stream" length="7942557" sparkle:edSignature="At3mC4nZenjABzJv3W+fnegwHsPBGqlyGjM6lJbl3C6oD8pb932kjd0TxVFfVP1YRZjHPNsjodg/n0VkVTqPBQ=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: YggHdyYv7W9+RVtPoajhlVGhaEGXfQV495c4A1hf81M2Z2+wqqHbGk3IRMWw+37BzJG8gFmVtl9t7bDuxMeACg==
-length: 1978
+edSignature: GGzjliOeSbfL0voTbsELCpvR3owLoJLNJBVQ36PWpv0W8bOD58j+txPw3rCtRQWkMdPU99MXjgFk98mM4vooDg==
+length: 1601
 -->
