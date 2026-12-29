@@ -66,6 +66,7 @@ struct EditorCanvas: NSViewRepresentable {
     var zoom: Binding<CGFloat?> = .constant(nil)
     var fit: CGFloat = 1
     var displayScale: CGFloat = 1
+    var backgroundPanelOpen = false
     var textDraft: Binding<EditorMark?> = .constant(nil)
     var finishText: (Bool) -> Void = { _ in }
     var colorPicking: Binding<Bool> = .constant(false)

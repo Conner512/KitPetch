@@ -51,9 +51,20 @@ final class EditorIntegrationTests: XCTestCase {
             XCTAssertEqual(surface.contentFrame.width / surface.bounds.width,
                            stage.document.state.crop.width / CGFloat(pixels.width), accuracy: 0.001)
             let rect = surface.convert(surface.bounds, to: host)
-            XCTAssertGreaterThan(rect.minX, 246)
-            XCTAssertLessThan(rect.maxX, frame.width - 68)
-            XCTAssertGreaterThan(rect.width, 280)
+            // A bottom filmstrip now spans the viewport. Check both edges
+            // against the rail and inspector instead of the retired left sidebar.
+            let layout = ImageEditorLayout(size: frame.size)
+            let view = try XCTUnwrap(surface.enclosingScrollView)
+            let viewport = view.convert(view.bounds, to: host)
+            XCTAssertEqual(viewport.width, layout.viewport.width, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(rect.minX, viewport.minX - 1)
+            XCTAssertLessThanOrEqual(rect.maxX, viewport.maxX + 1)
+            XCTAssertGreaterThanOrEqual(rect.minY, viewport.minY - 1)
+            XCTAssertLessThanOrEqual(rect.maxY, viewport.maxY + 1)
+            XCTAssertLessThanOrEqual(viewport.height, layout.viewport.height + layout.styleHeight
+                                      - EditorBackgroundPanel.height(compact: compact))
+            XCTAssertEqual(rect.midX, viewport.midX, accuracy: 1)
+            XCTAssertGreaterThan(rect.width, 300)
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown,
                 location: surface.convert(CGPoint(x: 2, y: 2), to: nil), modifierFlags: [], timestamp: 0,
                 windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))

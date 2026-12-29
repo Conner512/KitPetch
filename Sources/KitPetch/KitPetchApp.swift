@@ -577,7 +577,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         resumeShortcut()
     }
 
-    func handle(_ action: ShortcutAction, selection: MenuRecordingTarget = .region) {
+    func handle(_ action: ShortcutAction, selection: MenuRecordingTarget = .region, on display: NSScreen? = nil) {
         pendingShortcut = nil
         guard prefs.onboarded else { return }
         if isPresenting && ShortcutAction.captureCommands.contains(action) && action != .restorePreview {
@@ -620,7 +620,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         capturePalette.close()
         switch action {
         case .allInOne:
-            guard !isOpen, let screen else { return }
+            guard !isOpen, let screen = display ?? screen else { return }
             closeHistory(animated: false)
             toastPanel?.orderOut(nil)
             capturePalette.present(on: screen, select: { [weak self] tool in
@@ -633,7 +633,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             refreshAssistant()
             panels.collapseAllPins()
         case .restorePins: panels.restoreAllPins()
-        case .history: togglePanel()
+        case .history: togglePanel(on: display)
         case .plainText: pasteAsPlainText()
         case .area: capture(.area)
         case .window: capture(.window)

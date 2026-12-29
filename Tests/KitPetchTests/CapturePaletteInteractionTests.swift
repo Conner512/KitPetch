@@ -80,10 +80,46 @@ final class CapturePaletteInteractionTests: XCTestCase {
         XCTAssertFalse(palette.isVisible)
     }
 
+    func testFirstClicksOnEveryTileAndAllGapsIncludingScaledSecondRow() async throws {
+        defer { palette.close() }
+        for width: CGFloat in [1280, 320] {
+            let compact = width < 465
+            let columns = compact ? 3 : 5
+            for (index, tool) in CaptureTool.allCases.enumerated() {
+                let panel = try await open(width: width)
+                let scale = panel.frame.width / (compact ? 305 : 465)
+                let x = CGFloat(98 + index % columns * 80), y = CGFloat(43 + index / columns * 72)
+                if index % columns > 0 {
+                    try await click(panel, x: (x - 40) * scale, top: y * scale)
+                    XCTAssertTrue(palette.isVisible)
+                    XCTAssertTrue(outcomes.isEmpty)
+                }
+                try await click(panel, x: x * scale, top: y * scale)
+                XCTAssertEqual(outcomes, [tool])
+                XCTAssertFalse(palette.isVisible)
+                outcomes.removeAll()
+            }
+        }
+    }
+
+    func testKeyFocusShowsPassiveHintAndRemovesItBeforeHandoff() async throws {
+        defer { palette.close() }
+        let panel = try await open()
+        try key(123, "", in: panel)
+        let tip = try XCTUnwrap(NSApp.windows.first { $0 !== panel && $0 is CaptureOverlayPanel && $0.isVisible })
+        XCTAssertTrue(tip.ignoresMouseEvents)
+        XCTAssertFalse(tip.frame.intersects(panel.frame))
+        XCTAssertTrue((tip.contentView?.subviews.first as? NSTextField)?.stringValue.contains("5") == true)
+        try key(36, "\r", in: panel)
+        XCTAssertEqual(outcomes, [.video])
+        XCTAssertFalse(palette.isVisible)
+        XCTAssertFalse(tip.isVisible)
+    }
+
     func testGapEscapeAndReopenWithScaledButtons() async throws {
         defer { palette.close() }
         let first = try await open()
-        try await click(first, x: 150, top: 49)
+        try await click(first, x: 138, top: 43)
         XCTAssertTrue(palette.isVisible)
         XCTAssertTrue(outcomes.isEmpty)
         try key(53, "\u{1b}", in: first)

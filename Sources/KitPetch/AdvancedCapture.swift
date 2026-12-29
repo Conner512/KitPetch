@@ -185,7 +185,8 @@ final class AdvancedCapture {
             guard let self, current, state.phase == .running else { return }
             state.hint = hint
             state.scrollBlocked = blocked
-            state.scrollSize = frames == 0 ? "" : "\(height) px  ·  \(frames) 帧"
+            state.scrollSize = frames == 0 ? "" :
+                RecordingStrings.text(frames == 1 ? "oneFrame" : "frameCount", table: "Capture", height, frames)
             if let preview {
                 state.scrollThumbnail = preview
                 scrollPreview.update(image: preview, height: height, count: frames)

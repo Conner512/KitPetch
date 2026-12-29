@@ -314,13 +314,14 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
     private let widthField = NSTextField()
     private let heightField = NSTextField()
     private let dimensions = NSStackView()
-    private let hint = NSTextField(labelWithString: "拖动框选区域")
+    private let labels: CaptureLabels
+    private let hint = NSTextField(labelWithString: "")
     private let primary = NSButton()
     private let alternate = NSButton()
     private lazy var delayButton = AreaDelayButton()
     var captureDelay: AreaDelay { isStill ? delayButton.delay : .immediate }
     private lazy var full = NSButton(image: NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right",
-                                                   accessibilityDescription: "全屏")!, target: self, action: #selector(selectScreen))
+                                                   accessibilityDescription: labels("screen"))!, target: self, action: #selector(selectScreen))
     private let isScroll: Bool
     private let isStill: Bool
     private var twoRows: Bool { visible.width - 16 < (isStill ? 518 : 530) }
@@ -339,10 +340,11 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
         }
     }
 
-    init(size: CGSize, visible: CGRect, scale: CGFloat, state: CaptureProgress) {
+    init(size: CGSize, visible: CGRect, scale: CGFloat, state: CaptureProgress, labels: CaptureLabels = .init()) {
+        self.labels = labels
         isScroll = state.tool == .scroll
         isStill = state.tool == .area
-        bar = state.tool == .video ? RecordingToolbar(state: state, availableWidth: visible.width) : NSView()
+        bar = state.tool == .video ? RecordingToolbar(state: state, availableWidth: visible.width, labels: labels) : NSView()
         geometry = RegionGeometry(size: size, scale: scale, tool: state.tool)
         self.visible = visible
         super.init(frame: geometry.bounds)
@@ -359,26 +361,30 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
     override func rightMouseDown(with event: NSEvent) { onCancel?() }
 
     private func buildBar(tool: CaptureTool) {
-        CaptureBarStyle.configure(bar, compact: tool == .video ? visible.width < 642 : twoRows, recording: tool == .video)
+        CaptureBarStyle.configure(bar, compact: tool == .video ? visible.width < 642 : twoRows, recording: false)
         addSubview(bar)
         let compact = visible.width < 620
+        hint.stringValue = labels("selectArea")
         hint.textColor = .secondaryLabelColor
         hint.font = .systemFont(ofSize: 13)
 
         dimensions.orientation = .horizontal
-        dimensions.spacing = 5
+        dimensions.spacing = tool == .video ? 3 : 5
         dimensions.alignment = .centerY
-        for (field, name) in [(widthField, "宽度"), (heightField, "高度")] {
+        let fieldWidth: CGFloat = tool == .video
+            ? (visible.width < 354 ? 45 : compact ? 54 : 60)
+            : (compact ? 54 : 64)
+        for (field, name) in [(widthField, "width"), (heightField, "height")] {
             field.delegate = self
             field.isBezeled = true
             field.bezelStyle = .roundedBezel
             field.alignment = .center
             field.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
             field.textColor = .labelColor
-            field.placeholderString = name
-            field.setAccessibilityLabel("选区" + name + "（像素）")
-            field.toolTip = "输入选区" + name + "（像素）"
-            field.widthAnchor.constraint(equalToConstant: compact ? 54 : 64).isActive = true
+            field.placeholderString = labels(name)
+            field.setAccessibilityLabel(labels(name + "Hint"))
+            field.toolTip = labels(name + "Hint")
+            field.widthAnchor.constraint(equalToConstant: fieldWidth).isActive = true
         }
         widthField.nextKeyView = heightField
         heightField.nextKeyView = widthField
@@ -387,16 +393,16 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
         dimensions.addArrangedSubview(heightField)
         dimensions.addArrangedSubview(NSTextField(labelWithString: "px"))
 
-        full.toolTip = "选择这个显示器的全部区域"
-        full.setAccessibilityLabel("全屏")
-        if isStill || !compact { full.title = " 全屏"; full.imagePosition = .imageLeading }
-        let close = NSButton(title: "取消", target: self, action: #selector(cancelPicker))
-        close.toolTip = "取消（Esc）"
+        full.toolTip = labels("fullHint")
+        full.setAccessibilityLabel(labels("screen"))
+        if isStill || !compact { full.title = " " + labels("screen"); full.imagePosition = .imageLeading }
+        let close = NSButton(title: labels("cancel"), target: self, action: #selector(cancelPicker))
+        close.toolTip = labels("cancel") + " (Esc)"
         primary.target = self
         primary.action = #selector(confirmSelection)
         if let recordingToolbar {
-            hint.stringValue = "点选窗口或拖动框选"
-            hint.toolTip = "点击窗口选取当前范围，录制时选区固定。按住 ⌥ 拖动可重新框选。"
+            hint.stringValue = labels("selectVideo")
+            hint.toolTip = labels("selectVideoHint")
             recordingToolbar.configure(hint: hint, fields: dimensions, full: full, cancel: close, start: primary)
             return
         }
@@ -418,7 +424,7 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
             controls.centerYAnchor.constraint(equalTo: bar.centerYAnchor, constant: narrow ? 20 : 0)
         ])
         let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: tool.icon, accessibilityDescription: tool.title)
+        icon.image = NSImage(systemSymbolName: tool.icon, accessibilityDescription: labels.title(tool))
         icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
         stack.addArrangedSubview(icon)
         stack.addArrangedSubview(hint)
@@ -428,20 +434,20 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
             controls.addArrangedSubview(delayButton)
             CaptureBarStyle.capsule(full, width: buttonWidth, fill: .quaternaryLabelColor, text: .labelColor)
             controls.addArrangedSubview(full)
-            primary.title = "确认截图"
-            primary.toolTip = "按回车确认截图，按住 ⌥ 拖动可重新框选"
+            primary.title = labels("capture")
+            primary.toolTip = labels("captureHint")
             CaptureBarStyle.capsule(primary, width: buttonWidth, fill: .systemBlue, text: .white)
             controls.addArrangedSubview(primary)
         } else {
             full.bezelStyle = .rounded
             full.controlSize = .large
             stack.addArrangedSubview(full)
-            primary.title = "手动滚动"
-            primary.toolTip = "开始后，在选区内缓慢向下滚动（↩）"
-            alternate.title = "自动滚动"
+            primary.title = labels("manual")
+            primary.toolTip = labels("manualHint")
+            alternate.title = labels("automatic")
             alternate.target = self
             alternate.action = #selector(confirmAutomatic)
-            alternate.toolTip = "自动向下滚动选区中心的窗口"
+            alternate.toolTip = labels("automaticHint")
             primary.bezelStyle = .rounded
             primary.controlSize = .large
             primary.widthAnchor.constraint(equalToConstant: buttonWidth).isActive = true
@@ -451,7 +457,7 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
             controls.addArrangedSubview(alternate)
         }
         close.isBordered = false
-        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "取消")
+        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: labels("cancel"))
         close.imagePosition = .imageOnly
         close.widthAnchor.constraint(equalToConstant: isStill ? 34 : 28).isActive = true
         close.heightAnchor.constraint(equalToConstant: isStill ? 34 : 32).isActive = true
@@ -493,12 +499,12 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
         let reset = rect == geometry.bounds
         let action = reset ? #selector(reselect) : #selector(selectScreen)
         guard full.action != action else { return }
-        let label = reset ? "重新框选" : "全屏"
+        let label = labels(reset ? "reset" : "screen")
         full.action = action
         full.image = NSImage(systemSymbolName: reset ? "rectangle.dashed" : "arrow.up.left.and.arrow.down.right",
                              accessibilityDescription: label)
         full.setAccessibilityLabel(label)
-        full.toolTip = reset ? "清除选框，或按住 ⌥ 拖动重新框选" : "选择这个显示器的全部区域"
+        full.toolTip = labels(reset ? "resetHint" : "fullHint")
     }
     @objc private func cancelPicker() { onCancel?() }
     func pressReturn() {
@@ -581,18 +587,15 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
         }
         let width = recordingToolbar?.frame.width ?? min(isStill ? 548 : CaptureHUD.size.width, visible.width - 16)
         let height = recordingToolbar?.frame.height ?? (twoRows ? 102 : CaptureHUD.size.height)
-        let middle = rect?.midX ?? visible.midX
-        let x = min(visible.maxX - width - 8, max(visible.minX + 8, middle - width / 2))
-        var y = visible.minY + 24
-        if let rect {
-            if rect.minY - height - 16 >= visible.minY + 8 { y = rect.minY - height - 16 }
-            else if rect.maxY + height + 16 <= visible.maxY - 8 { y = rect.maxY + 16 }
-        }
-        bar.frame = CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
+        bar.frame = CaptureBarPlacement.frame(size: CGSize(width: width, height: height),
+                                              around: rect, visible: visible, gap: 16)
     }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        // NSStackView may forward clicks between controls up the responder
+        // chain. A press on the bar must never start a new selection.
+        guard bar.isHidden || !bar.frame.contains(point) else { return }
         activate()
         let action = event.modifierFlags.contains(.option) ? .select : geometry.action(at: point, in: rect)
         gesture = (action, point, rect ?? .zero)
@@ -663,7 +666,7 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
             let w = Int((rect.width * geometry.scale).rounded())
             let h = Int((rect.height * geometry.scale).rounded())
             let minimum = Int(geometry.minimumSide * geometry.scale)
-            let prompt = geometry.valid(rect) ? "" : "  ·  最小 \(minimum) × \(minimum)"
+            let prompt = geometry.valid(rect) ? "" : "  ·  \(labels("minimum")) \(minimum) × \(minimum)"
             let text = NSAttributedString(string: "\(w) × \(h) px" + prompt, attributes: [
                 .foregroundColor: NSColor.white, .font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
             ])

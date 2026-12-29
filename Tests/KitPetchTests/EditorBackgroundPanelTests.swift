@@ -14,8 +14,10 @@ final class EditorBackgroundPanelTests: XCTestCase {
         for compact in [false, true] {
             var background = ShotBackground(style: .gradient(3))
             background.ratio = compact ? nil : 16/9
-            let size = CGSize(width: 252, height: compact ? 332 : 610)
-            let panel = EditorBackgroundPanel(background: .constant(background), close: {})
+            let size = CGSize(width: compact ? 628 : 1040, height: EditorBackgroundPanel.height(compact: compact) + 16)
+            let document = EditorDocument(image: DesignFixture.note(), background: background)
+            let panel = EditorBackgroundPanel(background: .constant(background), document: document,
+                                              compact: compact, close: {})
                 .padding(8).background(KP.canvas)
                 .environment(\.colorScheme, compact ? .dark : .light)
                 .environment(\.controlActiveState, .key)

@@ -65,6 +65,7 @@ struct ScrollControlStrip: View {
     let end: () -> Void
     let discard: () -> Void
     var width: CGFloat = CaptureHUD.size.width
+    var labels = CaptureLabels()
     private var active: Bool { state.phase == .running }
     private var narrow: Bool { width < 530 }
 
@@ -93,14 +94,14 @@ struct ScrollControlStrip: View {
         HStack(spacing: 12) {
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                .frame(width: 22, height: 32).help("拖动工具栏")
+                .frame(width: 22, height: 32).help(labels("drag"))
             if active {
                 Image(systemName: state.scrollBlocked ? "exclamationmark.triangle" : state.tool.icon)
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(state.scrollBlocked ? Color.orange : Color.primary)
                     .frame(width: 20).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(state.hint).fontWeight(.semibold).lineLimit(2)
+                    Text(labels(state.hint)).fontWeight(.semibold).lineLimit(2)
                     if !state.scrollSize.isEmpty {
                         Text(state.scrollSize).monospacedDigit().font(.system(size: 12)).foregroundStyle(.secondary)
                     }
@@ -117,7 +118,7 @@ struct ScrollControlStrip: View {
                 }
             } else {
                 ProgressView().controlSize(.small)
-                Text(state.menuTitle)
+                Text(labels("stitching"))
                 Spacer()
             }
         }
@@ -126,20 +127,20 @@ struct ScrollControlStrip: View {
     private var actions: some View {
         HStack(spacing: 8) {
             if state.scrollBlocked {
-                action("重试") { state.recoverScroll(.retry) }
-                    .help("重试自动滚动")
+                action(labels("retry")) { state.recoverScroll(.retry) }
+                    .help(labels("retryHint"))
             }
             if state.scrollBlocked || state.automaticScroll {
-                action("切换手动") { state.recoverScroll(.manual) }
+                action(labels("switch")) { state.recoverScroll(.manual) }
                     .disabled(!state.canSwitchToManual)
-                    .help("保留已拼接内容，改为手动滚动")
+                    .help(labels("switchHint"))
             }
-            action("完成", primary: true, end)
+            action(labels("done"), primary: true, end)
             Divider().frame(height: 22).padding(.horizontal, 2)
             Button(action: discard) {
                 Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
                     .frame(width: 28, height: 32).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("放弃本次滚动截图").accessibilityLabel("放弃本次滚动截图")
+            }.buttonStyle(.plain).help(labels("discard")).accessibilityLabel(labels("discard"))
         }
     }
 
@@ -147,7 +148,7 @@ struct ScrollControlStrip: View {
         Button(action: perform) {
             Text(title).fontWeight(primary ? .semibold : .medium)
                 .lineLimit(1).foregroundStyle(primary ? Color.white : Color.primary)
-                .frame(width: narrow ? 72 : 84, height: 34)
+                .frame(width: narrow ? min(72, floor((width - 90) / 3)) : 84, height: 34)
                 .background(primary ? Color(nsColor: .systemBlue) : Color.primary.opacity(0.08), in: Capsule())
                 .contentShape(Capsule())
         }.buttonStyle(.plain).fixedSize()
@@ -176,16 +177,9 @@ final class CaptureHUD {
     private(set) var recording: RecordingHUD?
 
     nonisolated static func frame(around selection: CGRect, visible: CGRect) -> CGRect {
-        let safe = visible.insetBy(dx: 8, dy: 8)
-        let w = min(size.width, safe.width), h = height(for: w)
-        let x = max(safe.minX, min(safe.maxX - w, selection.midX - w / 2))
-        let below = selection.minY - h - 10
-        let above = selection.maxY + 10
-        let y: CGFloat
-        if below >= safe.minY { y = below }
-        else if above + h <= safe.maxY { y = above }
-        else { y = selection.midY >= safe.midY ? safe.minY : safe.maxY - h }
-        return CGRect(x: x.rounded(), y: y.rounded(), width: w, height: h)
+        let width = min(size.width, visible.width - 16)
+        return CaptureBarPlacement.frame(size: CGSize(width: width, height: height(for: width)),
+                                         around: selection, visible: visible, gap: 10)
     }
 
     // A single transparent rectangle still covers the hit-test point in
@@ -302,6 +296,8 @@ final class CaptureHUD {
         controls.hidesOnDeactivate = false
         controls.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         controls.isExcludedFromWindowsMenu = true
+        // Keep spaces between glyphs opaque to WindowServer hit-testing.
+        controls.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.02)
         controls.ignoresMouseEvents = false
         controls.isMovableByWindowBackground = true
         controls.hasShadow = true

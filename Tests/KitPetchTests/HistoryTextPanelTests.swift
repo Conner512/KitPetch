@@ -121,7 +121,7 @@ final class HistoryTextPanelTests: XCTestCase {
         XCTAssertEqual(requests, Set(data.keys))
         try await render(panel(paste: false), "HistoryRecognitionCompact", 220, dark: true)
         try await render(panel(paste: true), "HistoryRecognitionNarrow", 424)
-        // Seven distinct records exercise the six-card viewport and the
+        // Seven distinct records exercise the six-row viewport and the
         // overflow path without writing anything to the system pasteboard.
         for value in ["待办清单\n校对文档\n导出 PDF", "会议记录\n确认工作安排\n准备会议材料", "https://example.org/project/kitpetch"] {
             _ = try XCTUnwrap(store.add(.text(value), source: "备忘录"))
@@ -157,7 +157,6 @@ final class HistoryTextPanelTests: XCTestCase {
 extension HistoryTextPanelTests {
     @MainActor func testSyntheticRecognitionAndTemplateClicks() async throws {
         _ = NSApplication.shared
-        try XCTSkipUnless(NSScreen.screens.isEmpty, "仅测试离屏窗口。")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = HistoryStore(directory: dir, days: 30)
@@ -179,14 +178,15 @@ extension HistoryTextPanelTests {
             actions.append(action)
             targets.append(id)
         })
-        let host = NSHostingView(rootView: panel)
-        let frame = NSRect(x: 0, y: 0, width: 424, height: HistoryPanelView.idealHeight)
+        let host = NSHostingView(rootView: panel.environment(\.locale, Locale(identifier: "zh-Hans")))
+        let frame = NSRect(x: 0, y: 0, width: 1024, height: HistoryPanelView.idealHeight)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         host.sizingOptions = []
         window.contentView = host
-        window.orderFrontRegardless()
+        window.alphaValue = 0
+        window.order(.below, relativeTo: 0)
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(160))
 
@@ -203,26 +203,26 @@ extension HistoryTextPanelTests {
             try await Task.sleep(for: .milliseconds(60))
         }
         XCTAssertTrue(recognized.isEmpty)
-        try await click(45, 69)   // 查看识别文字
-        try await click(45, 69)   // 返回原图
+        try await click(420, 89)   // 查看识别文字
+        try await click(420, 89)   // 返回原图
         XCTAssertTrue(recognized.isEmpty)
-        try await click(114, 69)  // 粘贴图片中的文字
+        try await click(854, 89)  // 粘贴图片中的文字
         XCTAssertEqual(recognized, [true])
-        try await click(180, 69)  // 复制文字
+        try await click(948, 89)  // 复制文字
         XCTAssertEqual(recognized, [true, false])
         XCTAssertTrue(actions.isEmpty)
-        try await click(280, 136) // 选中第二张文本卡片
+        try await click(120, 291) // 选中第二行文本
         XCTAssertTrue(actions.isEmpty)
-        try await click(314, 69)  // 去换行粘贴
+        try await click(475, 39)  // 去换行粘贴
         XCTAssertEqual(actions, [.pasteSingleLine])
         XCTAssertEqual(targets, [source])
         XCTAssertEqual(store.records, original)
         XCTAssertEqual(store.content(id), .image(png))
-        try await click(206, host.bounds.height - HistoryPanelView.headerHeight / 2) // 收藏
-        try await click(92, 69)   // 去换行粘贴
+        try await click(659, host.bounds.height - HistoryPanelView.headerHeight / 2) // 收藏
+        try await click(475, 39)   // 去换行粘贴
         XCTAssertEqual(actions, [.pasteSingleLine, .pasteSingleLine])
         XCTAssertEqual(targets, [source, template])
-        try await click(44, 30)   // 复制选中的模板
+        try await click(855, 39)   // 复制选中的模板
         XCTAssertEqual(actions, [.pasteSingleLine, .pasteSingleLine, .copy])
         XCTAssertEqual(targets, [source, template, template])
         XCTAssertEqual(recognized, [true, false])

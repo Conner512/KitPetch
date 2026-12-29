@@ -400,7 +400,6 @@ extension RecordingClipTests {
 extension RecordingClipTests {
     @MainActor func testSyntheticHistoryRecordingPlaybackClick() async throws {
         _ = NSApplication.shared
-        try XCTSkipUnless(NSScreen.screens.isEmpty, "仅测试离屏窗口。")
         let store = HistoryStore(directory: try sandbox(), days: 30)
         let gif = try await fixture(sandbox(), format: .gif)
         let entry = try XCTUnwrap(store.addRecording(at: gif.url))
@@ -412,14 +411,15 @@ extension RecordingClipTests {
             calls.append(action)
             targets.append(id)
         })
-        let host = NSHostingView(rootView: panel)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 525, height: HistoryPanelView.idealHeight),
+        let host = NSHostingView(rootView: panel.environment(\.locale, Locale(identifier: "zh-Hans")))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1024, height: HistoryPanelView.idealHeight),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         host.sizingOptions = []
         window.contentView = host
-        window.orderFrontRegardless()
+        window.alphaValue = 0
+        window.order(.below, relativeTo: 0)
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(160))
         host.layoutSubtreeIfNeeded()
@@ -432,9 +432,9 @@ extension RecordingClipTests {
             }
             try await Task.sleep(for: .milliseconds(40))
         }
-        try await click(50, 74)
+        try await click(410, 92)
         XCTAssertEqual(calls, [.preview])
-        try await click(52, 30)
+        try await click(960, 39)
         XCTAssertEqual(calls, [.preview, .copy])
         XCTAssertEqual(targets, [entry.id, entry.id])
         // Five content filters and the separate Favorites tab now share
@@ -442,15 +442,15 @@ extension RecordingClipTests {
         func choose(_ filter: HistoryFilter) async throws {
             let filters = HistoryFilter.allCases
             let index = try XCTUnwrap(filters.firstIndex(of: filter))
-            let pitch = (min(336, host.bounds.width / 2) - 4) / CGFloat(filters.count + 1)
-            let x = HistoryPanelLayout.inset + 4 + (CGFloat(index) + 0.5) * pitch
+            let pitch = CGFloat(342 - 4) / CGFloat(filters.count + 1)
+            let x = HistoryPanelLayout.inset + 4 + 320 + 10 + (CGFloat(index) + 0.5) * pitch
             try await click(x, host.bounds.height - HistoryPanelView.headerHeight / 2)
         }
         try await choose(.video)
-        try await click(50, 74)
-        try await click(52, 30)
+        try await click(410, 92)
+        try await click(960, 39)
         try await choose(.file)
-        try await click(52, 30)
+        try await click(960, 39)
         XCTAssertEqual(calls, [.preview, .copy, .preview, .copy, .copy])
         XCTAssertEqual(targets, [entry.id, entry.id, video.id, video.id, entry.id])
     }

@@ -115,7 +115,7 @@ final class RegionPickerTests: XCTestCase {
             for width in [360, 480, 560, 690, 860] {
                 let bounds = CGRect(x: 0, y: 0, width: width, height: 540)
                 let state = CaptureProgress(tool: tool, video: format)
-                let view = RegionSelectionView(size: bounds.size, visible: bounds, scale: 2, state: state)
+                let view = RegionSelectionView(size: bounds.size, visible: bounds, scale: 2, state: state, labels: .init(language: "zh-Hans"))
                 let bar = view.bar
                 XCTAssertTrue(bar.superview === view)
                 let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
@@ -163,7 +163,7 @@ final class RegionPickerTests: XCTestCase {
                 let bounds = CGRect(x: 0, y: 0, width: width, height: 540)
                 let visible = CGRect(x: 0, y: 0, width: width, height: bounds.height - 24)
                 let state = CaptureProgress(tool: .video, video: .mov)
-                let view = RegionSelectionView(size: bounds.size, visible: visible, scale: 2, state: state)
+                let view = RegionSelectionView(size: bounds.size, visible: visible, scale: 2, state: state, labels: .init(language: "zh-Hans"))
                 let toolbar = try XCTUnwrap(view.recordingToolbar)
                 let root = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
                 root.isReleasedWhenClosed = false

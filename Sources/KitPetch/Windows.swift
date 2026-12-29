@@ -100,12 +100,13 @@ extension AppController {
         DispatchQueue.main.asyncAfter(deadline: .now() + (warning || file != nil ? 5 : 1.8), execute: item)
     }
 
-    func togglePanel() {
+    func togglePanel(on display: NSScreen? = nil) {
         guard panel == nil else { closeHistory(); return }
-        guard let screen else { return }
+        guard let screen = display ?? screen else { return }
         historyTarget = clipboard.rememberTarget(captureFocus: prefs.pasteDestination == .activeApp)
         store.purge()
-        let rect = DockGeometry.panelFrame(on: screen, height: HistoryPanelView.idealHeight)
+        let docked = DockGeometry.panelFrame(on: screen, height: HistoryPanelView.idealHeight)
+        let rect = HistoryPanelLayout.panelFrame(docked: docked, visible: screen.visibleFrame)
         let w = KeyPanel(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
         w.isOpaque = false

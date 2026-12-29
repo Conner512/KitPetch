@@ -156,8 +156,8 @@ final class CaptureService {
                     completion(nil, nil, "找不到可截取的显示器。请检查屏幕录制权限。")
                     return
                 }
-                let previews = try visibility.panels.hiddenPreviews()
-                let candidates = mode == .window ? windowsFrontToBack(content.windows.filter { !previews.contains($0.windowID) }) : []
+                let hidden = try visibility.panels.hiddenPreviews().union(visibility.controlWindows)
+                let candidates = mode == .window ? windowsFrontToBack(content.windows.filter { !hidden.contains($0.windowID) }) : []
                 guard mode != .window || !candidates.isEmpty else {
                     completion(nil, nil, "当前桌面没有可截取的窗口。")
                     return
@@ -604,32 +604,50 @@ final class SelectionSurface: NSView {
         let highlight = area.flatMap { $0.isEmpty ? nil : $0 }
         ScrollOutline.drawSelection(highlight, in: bounds, dirty: dirtyRect, scale: scale)
 
+        let labels = CaptureLabels()
         let title: String
         switch mode {
         case .area, .screenText:
             if let highlight {
                 let pixels = CaptureGeometry.pixels(highlight.size, scale: scale)
                 title = "\(Int(pixels.width)) × \(Int(pixels.height)) px"
-            } else { title = mode == .screenText ? "框选文字  ·  松开复制  ·  Esc 取消" : "拖动选择截图区域  ·  Esc 取消" }
+            } else {
+                title = labels(mode == .screenText ? "pickText" : "pickArea") + "  ·  Esc " + labels("cancel")
+            }
         case .window:
-            let instruction = selected == nil ? "点击选择窗口" :
-                "点击截取  \(selected?.owningApplication?.applicationName ?? "窗口")"
-            title = instruction + (includesBackground ? "  ·  ⇧ 透明背景" : "") + "  ·  Esc 取消"
+            let instruction = selected == nil ? labels("pickWindow") :
+                labels("clickToCapture") + "  " + (selected?.owningApplication?.applicationName ?? labels("window"))
+            title = instruction + (includesBackground ? "  ·  ⇧ " + labels("transparent") : "") + "  ·  Esc " + labels("cancel")
         case .screen:
-            title = "点击截取  \(displayName)  ·  Esc 取消"
+            title = labels("clickToCapture") + "  " + displayName + "  ·  Esc " + labels("cancel")
         }
         let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
         let style: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
         let label = title as NSString
         let size = label.size(withAttributes: style)
-        let boxWidth = ceil(size.width) + 28
-        let center = mode.usesArea ? (highlight?.midX ?? bounds.midX) : bounds.midX
-        let above = mode.usesArea ? (highlight.map { $0.maxY + 10 } ?? 56) : 56
-        let x = max(4, min(center - boxWidth / 2, bounds.maxX - boxWidth - 4))
-        let y = min(above, bounds.maxY - 50)
-        let box = CGRect(x: x.rounded(), y: y.rounded(), width: boxWidth, height: 34)
+        let box: CGRect
+        if mode.usesArea {
+            let width = min(ceil(size.width) + 28, bounds.width - 8)
+            let center = highlight?.midX ?? bounds.midX
+            let x = max(4, min(center - width / 2, bounds.maxX - width - 4))
+            let above = highlight.map { $0.maxY + 10 } ?? 56
+            box = CGRect(x: x.rounded(), y: min(above, bounds.maxY - 50).rounded(), width: width, height: 34)
+        } else {
+            // Keep the prompt on the selected display even with a vertical
+            // Dock or a very long display/application name.
+            let visible = window?.screen.map {
+                $0.visibleFrame.offsetBy(dx: -displayFrame.minX, dy: -displayFrame.minY).intersection(bounds)
+            } ?? bounds
+            let safe = visible.isEmpty ? bounds : visible
+            let extent = CGSize(width: min(ceil(size.width) + 28, safe.width - 16), height: 34)
+            box = CaptureBarPlacement.frame(size: extent, around: mode == .screen ? nil : highlight,
+                                            visible: safe, gap: 12)
+        }
         NSColor(white: 0.10, alpha: 0.89).setFill()
         NSBezierPath(roundedRect: box, xRadius: 17, yRadius: 17).fill()
-        label.draw(at: CGPoint(x: box.minX + 14, y: box.midY - size.height / 2), withAttributes: style)
+        let text = CGRect(x: box.minX + 14, y: box.midY - size.height / 2, width: box.width - 28, height: ceil(size.height))
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingMiddle
+        label.draw(in: text, withAttributes: style.merging([.paragraphStyle: paragraph]) { _, new in new })
     }
 }

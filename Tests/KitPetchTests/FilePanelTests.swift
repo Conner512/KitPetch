@@ -64,14 +64,10 @@ final class FilePanelTests: XCTestCase {
 
     func testFileCardStaysInsideShortDock() {
         for width: CGFloat in [220, 250, 259, 260, 423, 424, 500, 589, 590, 819, 820, 1200] {
-            let card = HistoryPanelLayout.cardWidth(panelWidth: width)
-            XCTAssertGreaterThanOrEqual(card, 196)
-            XCTAssertLessThanOrEqual(card + HistoryPanelLayout.inset * 2, width)
-            if width < HistoryPanelLayout.menuThreshold {
-                XCTAssertLessThanOrEqual(card, 270)
-            } else {
-                XCTAssertLessThanOrEqual(card * 2 + HistoryPanelLayout.spacing + 2 * HistoryPanelLayout.inset, width)
-            }
+            let layout = HistoryPanelLayout(size: CGSize(width: width, height: 440), header: 58)
+            XCTAssertGreaterThanOrEqual(layout.preview.width, 196)
+            XCTAssertLessThanOrEqual(layout.preview.width + HistoryPanelLayout.inset * 2, width)
+            XCTAssertGreaterThanOrEqual(layout.preview.height, 240)
         }
     }
 }
