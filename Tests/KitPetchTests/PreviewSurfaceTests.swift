@@ -23,7 +23,7 @@ final class PreviewSurfaceTests: XCTestCase {
         }
     }
 
-    @MainActor func testStackButtonAppearsOnlyWhenHoveringAndEditingShowsRestore() throws {
+    @MainActor func testStackCountPersistsAtRestAndEditingShowsRestore() throws {
         _ = NSApplication.shared
         let image = DesignFixture.note()
         func sample(_ count: Int, hovered: Bool, editing: Bool = false) throws -> Data {
@@ -60,7 +60,9 @@ final class PreviewSurfaceTests: XCTestCase {
             }
             return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
         }
-        XCTAssertEqual(try sample(0, hovered: false), try sample(5, hovered: false))
+        XCTAssertEqual(try sample(0, hovered: false), try sample(1, hovered: false))
+        XCTAssertNotEqual(try sample(0, hovered: false), try sample(5, hovered: false))
+        XCTAssertNotEqual(try sample(5, hovered: false), try sample(8, hovered: false))
         XCTAssertNotEqual(try sample(0, hovered: true), try sample(5, hovered: true))
         XCTAssertEqual(try sample(0, hovered: false, editing: true),
                        try sample(0, hovered: true, editing: true))

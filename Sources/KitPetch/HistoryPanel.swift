@@ -24,7 +24,8 @@ enum HistoryAction: Equatable {
 
     static func previewTitle(for item: ClipRecord, in store: HistoryStore) -> String {
         guard item.isFile else { return "预览" }
-        return store.ownsRecording(item.id) ? "播放录制" : "查看位置"
+        if store.ownsRecording(item.id) { return "播放录制" }
+        return HistoryRecording.supportsPlayback(item, in: store) ? "播放" : "查看位置"
     }
 }
 
@@ -47,7 +48,7 @@ enum HistoryFilter: String, CaseIterable {
         case .text: item.isText
         case .image: item.isImage
         case .file: item.isFile && !item.isVideo
-        case .video: item.isVideo
+        case .video: item.isVideo || item.includesGIF
         }
     }
 }
@@ -243,6 +244,7 @@ struct HistoryPanelView: View {
     }
 
     private func show(_ type: HistoryFilter?) {
+        playback.stop()
         if let type { filter = type }
         showingTemplates = type == nil
         selection = nil
@@ -463,6 +465,11 @@ struct HistoryPanelView: View {
                         canPasteText: canPasteToField, ocr: recognition(for: item),
                         favorite: { editTemplate(item) },
                         useOCR: { sendRecognizedText(item, paste: $0) },
+                        showLocation: {
+                            guard store.isCurrentAndAccessible(item), !store.ownsRecording(item.id) else { return }
+                            playback.stop()
+                            perform(.preview, item.id)
+                        },
                         action: { execute($0, item: item) })
     }
 
@@ -687,9 +694,8 @@ struct HistoryPanelView: View {
 
     private func execute(_ action: HistoryAction, item: ClipRecord) {
         guard merging == nil, templateDraft == nil, query == searchText, store.isCurrentAndAccessible(item) else { return }
-        if action == .preview, item.isFile, store.ownsRecording(item.id) {
-            guard case .files(let urls) = store.content(item.id),
-                  let recording = HistoryRecording(item: item, urls: urls, store: store) else { return }
+        if action == .preview, item.isFile, case .files(let urls) = store.content(item.id),
+           let recording = HistoryRecording(item: item, urls: urls, store: store) {
             // A context menu may belong to a row other than the selection.
             selection = item.id
             focus = .results
@@ -785,6 +791,7 @@ private struct HistoryCommands {
     let ocr: String?
     let favorite: () -> Void
     let useOCR: (Bool) -> Void
+    let showLocation: () -> Void
     let action: (HistoryAction) -> Void
 
     var isFavorite: Bool {
@@ -804,7 +811,7 @@ private struct HistoryCommands {
     var isPlaying: Bool { playback.current == item && playback.playing }
     var previewTitle: String { isPlaying ? l("暂停播放", "Pause") : l.preview(item, in: store) }
     var previewIcon: String {
-        guard item.isFile && store.ownsRecording(item.id) else { return "eye" }
+        guard HistoryRecording.supportsPlayback(item, in: store) else { return "eye" }
         return isPlaying ? "pause.fill" : "play.fill"
     }
 
@@ -817,7 +824,8 @@ private struct HistoryCommands {
     var kind: String {
         if item.isTemplate { return l("文本模板", "Template") }
         if item.isVideo { return l("视频", "Video") }
-        if item.isFile { return store.ownsRecording(item.id) ? l("录制动图", "GIF recording") : l("文件", "File") }
+        if item.includesGIF { return l("动图", "GIF") }
+        if item.isFile { return l("文件", "File") }
         if item.isImage { return item.source == "KitPetch" ? l("截图", "Screenshot") : l("图片", "Image") }
         return l("文本", "Text")
     }
@@ -831,6 +839,9 @@ private struct HistoryCommands {
         Button(l("复制", "Copy")) { action(.copy) }
         Button(previewTitle) { action(.preview) }
         if item.isFile {
+            if !store.ownsRecording(item.id), HistoryRecording.supportsPlayback(item, in: store) {
+                Button(l("查看位置", "View Location"), action: showLocation)
+            }
             Button(l("在访达中显示", "Show in Finder")) { action(.reveal) }
         }
         if item.isText {
@@ -981,8 +992,8 @@ private struct HistoryRow: View {
         if item.isImage {
             HistoryThumbnail(item: item, store: commands.store).id(item)
         } else {
-            let symbol = item.isVideo ? "video" : item.isFile ? "doc" : link ? "link" : "text.alignleft"
-            let color = item.isVideo ? KP.color(0x6749B6, 0xC3A9FF) : item.isFile ? KP.color(0xAD602B, 0xFFB784) :
+            let symbol = item.includesGIF ? "photo.stack" : item.isVideo ? "video" : item.isFile ? "doc" : link ? "link" : "text.alignleft"
+            let color = (item.isVideo || item.includesGIF) ? KP.color(0x6749B6, 0xC3A9FF) : item.isFile ? KP.color(0xAD602B, 0xFFB784) :
                 link ? KP.accent : KP.color(0x116E68, 0x8DE1D5)
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .medium)).foregroundStyle(color)
@@ -1175,8 +1186,7 @@ private struct HistoryFilePreview: View {
         Group {
             if store.isCurrentAndAccessible(item), case .files(let urls) = store.content(item.id),
                let first = urls.first {
-                if !item.isVideo || store.ownsRecording(item.id),
-                   let recording = HistoryRecording(item: item, urls: urls, store: store) {
+                if let recording = HistoryRecording(item: item, urls: urls, store: store) {
                     HistoryRecordingCard(recording: recording, store: store, playback: playback,
                                          primary: primary, preview: preview)
                         .id(item)
@@ -1372,18 +1382,31 @@ struct HistoryKeyEvents: NSViewRepresentable {
         var handler: ((NSEvent, Bool) -> Bool)?
         private var monitor: Any?
 
+        func consume(_ event: NSEvent, in panel: NSWindow) -> Bool {
+            guard event.type == .keyDown, window === panel, !panel.ignoresMouseEvents, panel.isKeyWindow,
+                  panel.attachedSheet == nil, NSApp.modalWindow == nil || NSApp.modalWindow === panel
+            else { return false }
+            // A local key event can retain a stale window number after the
+            // originating window closes, or point at a non-key overlay. Only
+            // the active key panel may recover it, never another input window.
+            if let target = event.window, target !== panel {
+                guard NSApp.isActive, NSApp.keyWindow === panel,
+                      !target.isVisible || !target.canBecomeKey else { return false }
+            }
+            let field = panel.firstResponder as? NSTextInputClient
+            guard field?.hasMarkedText() != true else { return false }
+            return handler?(event, panel.firstResponder is NSTextView) == true
+        }
+
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            if let prior = window as? KeyPanel, prior.historyKeyObserver === self { prior.historyKeyObserver = nil }
             super.viewWillMove(toWindow: newWindow)
-            guard newWindow != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, let window, !window.ignoresMouseEvents, window.isKeyWindow,
-                      event.window == nil || event.window === window,
-                      window.attachedSheet == nil, NSApp.modalWindow == nil || NSApp.modalWindow === window
-                else { return event }
-                let field = window.firstResponder as? NSTextView
-                guard field?.hasMarkedText() != true else { return event }
-                return handler?(event, field != nil) == true ? nil : event
+            guard let newWindow else { return }
+            (newWindow as? KeyPanel)?.historyKeyObserver = self
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak newWindow] event in
+                guard let self, let newWindow else { return event }
+                return consume(event, in: newWindow) ? nil : event
             }
         }
 

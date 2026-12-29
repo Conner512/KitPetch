@@ -74,6 +74,8 @@ struct ImageEditorView: View {
     @EditorState private var renderFailed = false
     @EditorState private var showBackground = false
     @EditorState private var backgroundOrigin: EditorDocument?
+    private let backgroundMemory: EditorBackgroundMemory?
+    @EditorState private var rememberBackground: Bool
     @EditorState private var selectingFiles = false
     @EditorState private var loading = false
     @EditorState private var importIssue: String?
@@ -84,6 +86,7 @@ struct ImageEditorView: View {
          cancel: @escaping () -> Void,
          copyOnly: ((NSImage) -> Bool)? = nil, canExport: @escaping () -> Bool = { true },
          onDirty: @escaping (Bool) -> Void = { _ in }, background: ShotBackground = .none,
+         backgroundMemory: EditorBackgroundMemory? = nil, reuseStyle: Bool = false,
          recapture: Recapture? = nil, backgroundPanelOpen: Bool = false,
          copyColor: ((String) -> Bool)? = nil) {
         self.output = output
@@ -93,7 +96,11 @@ struct ImageEditorView: View {
         self.onDirty = onDirty
         self.recapture = recapture
         self.copyColor = copyColor
-        _document = State(initialValue: EditorDocument(image: image, background: background))
+        self.backgroundMemory = backgroundMemory
+        let remembered = backgroundMemory?.remembered
+        _rememberBackground = State(initialValue: remembered != nil)
+        _document = State(initialValue: EditorDocument(image: image, background: background,
+                                                        remembered: reuseStyle ? remembered : nil))
         _showBackground = State(initialValue: backgroundPanelOpen)
         if backgroundPanelOpen { _brush = State(initialValue: EditorBrush(tool: .select)) }
     }
@@ -131,7 +138,7 @@ struct ImageEditorView: View {
                         if showBackground {
                             EditorBackgroundPanel(background: backgroundBinding, document: document,
                                                   compact: compactFilm, close: { setPanel(false) },
-                                                  onInteraction: backgroundInteraction,
+                                                  onInteraction: backgroundInteraction, remember: rememberBinding,
                                                   inspector: hasInspector ? AnyView(contextBar(compact: compactFilm)) : nil,
                                                   returnToFilm: { setPanel(true) })
                                 .padding(.horizontal, inset).padding(.bottom, inset)
@@ -157,6 +164,13 @@ struct ImageEditorView: View {
         .onDisappear { dragSession = nil }
         .onChange(of: document.state.crop) { _, _ in zoom = nil }
         .onChange(of: hasChanges) { _, dirty in onDirty(dirty) }
+        // Observe completed gestures (including undo and redo), not every tick
+        // of a slider or an automatic refresh of a window's wallpaper.
+        .onChange(of: backgroundOrigin?.state.background ?? document.state.background) { old, new in
+            guard rememberBackground else { return }
+            if old.style == .wallpaper, new.style == .wallpaper, old.imagePixels !== new.imagePixels { return }
+            backgroundMemory?.save(new)
+        }
         .onExitCommand {
             if colorPicking { colorPicking = false; colorMessage = nil }
             else if editing != nil { finishText(false) }
@@ -351,6 +365,14 @@ struct ImageEditorView: View {
         if open { selected = nil; brush.tool = .select }
         showBackground = open
         zoom = nil
+    }
+
+    private var rememberBinding: Binding<Bool>? {
+        guard let backgroundMemory else { return nil }
+        return Binding(get: { rememberBackground }, set: { enabled in
+            rememberBackground = enabled
+            backgroundMemory.save(enabled ? document.state.background : nil)
+        })
     }
 
     private func backgroundInteraction(_ active: Bool) {

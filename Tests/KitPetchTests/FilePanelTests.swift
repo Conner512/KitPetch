@@ -29,7 +29,7 @@ final class FilePanelTests: XCTestCase {
         }
     }
 
-    @MainActor func testVideoFilterKeepsMixedFilesAndGIFsOutAndPreservesVideoGroups() throws {
+    @MainActor func testGIFsRemainInFilesAndAlsoAppearInVideosAlongsideMovieGroups() throws {
         XCTAssertEqual(HistoryFilter.allCases, [.all, .text, .image, .file, .video])
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -44,7 +44,7 @@ final class FilePanelTests: XCTestCase {
         let mixed = try XCTUnwrap(store.add(.files([mp4, gif]), source: "Finder"))
         let animation = try XCTUnwrap(store.add(.files([gif]), source: "Finder"))
         let directory = try XCTUnwrap(store.add(.files([folder]), source: "Finder"))
-        XCTAssertEqual(store.records.filter(HistoryFilter.video.includes).map(\.id), [group, single])
+        XCTAssertEqual(store.records.filter(HistoryFilter.video.includes).map(\.id), [animation, mixed, group, single])
         XCTAssertEqual(store.records.filter(HistoryFilter.file.includes).map(\.id), [directory, animation, mixed])
         XCTAssertEqual(store.content(group), .files([mov, mp4]))
         XCTAssertEqual(store.content(mixed), .files([mp4, gif]))
@@ -55,10 +55,12 @@ final class FilePanelTests: XCTestCase {
         }.map(\.id), [group])
         for item in store.records where item.isVideo {
             XCTAssertEqual(HistoryAction.primary(for: item), .copy)
-            XCTAssertEqual(HistoryAction.previewTitle(for: item, in: store), "查看位置")
+            XCTAssertEqual(HistoryAction.previewTitle(for: item, in: store), item.id == single ? "播放" : "查看位置")
             XCTAssertFalse(store.ownsRecording(item.id))
             XCTAssertNil(store.managedRecordingURL(for: item))
-            XCTAssertNil(HistoryRecording(item: item, urls: [mp4], store: store))
+            let card = HistoryRecording(item: item, urls: [mp4], store: store)
+            XCTAssertEqual(card != nil, item.id == single)
+            XCTAssertFalse(card?.canPreview(in: store) ?? false)
         }
     }
 

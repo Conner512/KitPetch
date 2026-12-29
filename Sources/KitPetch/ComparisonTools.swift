@@ -21,6 +21,50 @@ struct ComparisonCopyButton: View {
 }
 
 @MainActor
+struct ComparisonDifferenceButton: View {
+    @ObservedObject var pair: ComparisonWorkspace
+    let compact: Bool
+
+    private var status: (title: String, symbol: String, selected: Bool, help: String) {
+        let hint = "高亮两张原图共同区域内的明显差异，仅供预览，不影响复制或导出"
+        switch pair.difference {
+        case .off:
+            let help = pair.differenceRegion == nil ? "两张截图尺寸不同且未能对齐，无法高亮差异" : hint
+            return ("差异", "square.on.square.dashed", false, help)
+        case .computing:
+            return ("分析中", "hourglass", true, "正在分析差异，点按取消")
+        case .ready(let result) where result.mask == nil:
+            return ("未检出", "equal.circle", true, "共同区域内未检测到明显差异，点按关闭")
+        case .ready:
+            return ("差异", "square.on.square.dashed", true, "橙色标记为原图差异，仅供预览，点按关闭")
+        case .failed:
+            return ("重试", "exclamationmark.triangle", false, "无法分析差异，点按重试")
+        }
+    }
+
+    var body: some View {
+        let value = status
+        Button { pair.toggleDifference() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: value.symbol).frame(width: 17)
+                if !compact { Text(value.title) }
+            }
+            .foregroundStyle(value.selected ? Color.white : Color.primary)
+            .padding(.horizontal, compact ? 7 : 10).frame(height: 30)
+            .background(value.selected ? KP.selection : Color.primary.opacity(0.06), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(pair.differenceRegion == nil)
+        .accessibilityIdentifier("comparison.difference")
+        .accessibilityLabel("高亮差异")
+        .accessibilityValue(value.help)
+        .accessibilityAddTraits(value.selected ? .isSelected : [])
+        .help(value.help)
+    }
+}
+
+@MainActor
 struct ComparisonTools: View {
     @ObservedObject var pair: ComparisonWorkspace
     let canSlide: Bool
@@ -38,7 +82,7 @@ struct ComparisonTools: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: compact ? 6 : 10) {
             if canSlide {
                 Picker("对照方式", selection: $sideBySide) {
                     Text("滑杆").tag(false)
@@ -60,6 +104,7 @@ struct ComparisonTools: View {
             .accessibilityAddTraits(pair.linked ? .isSelected : [])
             .accessibilityValue(pair.linked ? "已开启" : "已关闭")
             .help(linkHelp)
+            ComparisonDifferenceButton(pair: pair, compact: compact)
             Spacer(minLength: 0)
             HStack(spacing: 2) {
                 ForEach(ComparisonWorkspace.Tool.allCases, id: \.self) { tool in

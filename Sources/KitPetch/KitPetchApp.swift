@@ -16,6 +16,18 @@ enum KitPetchMain {
 
 final class KeyPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    // A borderless history panel can be the only interactive window in an
+    // accessory app. It must participate in main-window keyboard routing even
+    // when no settings or editor window exists. Leave Quick Look secondary.
+    override var canBecomeMain: Bool { !styleMask.contains(.titled) }
+    weak var historyKeyObserver: HistoryKeyEvents.Observer?
+
+    override func keyDown(with event: NSEvent) {
+        // Direct window delivery can bypass the application-level monitor.
+        // Events already handled by that monitor never reach the responder chain.
+        if historyKeyObserver?.consume(event, in: self) == true { return }
+        super.keyDown(with: event)
+    }
 }
 
 @MainActor
@@ -68,6 +80,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var presentationSession: PresentationSession?
     var isPresenting: Bool { presentationSession != nil }
     private var stillCaptureActive = false
+    private var reopenRequest: DispatchWorkItem?
     private var pendingShortcut: (action: ShortcutAction, selection: MenuRecordingTarget)?
     var pendingRecordingUpdates = 0
     var pendingStillExports = 0
@@ -110,6 +123,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var welcome: NSWindow?
     @Published var isCapturing = false {
         didSet {
+            if isCapturing { cancelReopen() }
             refreshAssistant()
             if servicesStarted && isCapturing && screenText.active {
                 keys.setScreenTextCancel(nil)
@@ -240,6 +254,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         timer?.tolerance = 8
         keys.start()
         keys.appActivationChanged(NSApp.isActive)
+        let workspace = NSWorkspace.shared.notificationCenter
+        Publishers.MergeMany([NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                              NSWorkspace.sessionDidResignActiveNotification].map { workspace.publisher(for: $0) })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.cancelReopen()
+                self?.keys.cancelRecording()
+                self?.closeHistory(animated: false)
+            }.store(in: &events)
+        Publishers.MergeMany([NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                              NSWorkspace.sessionDidBecomeActiveNotification].map { workspace.publisher(for: $0) })
+            .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.keys.refreshAfterWake(active: NSApp.isActive)
+                self?.panels.arrange()
+            }.store(in: &events)
         let center = NotificationCenter.default
         Publishers.Merge3(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification),
                           center.publisher(for: .NSSystemClockDidChange),
@@ -268,8 +298,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if let welcome { focus(welcome) } else if let editor { focus(editor) } else { showSettings() }
-        return true
+        // Launch Services may deliver a reopen immediately before a shortcut.
+        // Consume it here so AppKit cannot order a background settings window
+        // in front of the capture target while the shortcut is being dispatched.
+        cancelReopen()
+        guard canReopenWindow else { return false }
+        let request = DispatchWorkItem { [weak self] in
+            guard let self, self.canReopenWindow else { return }
+            self.reopenRequest = nil
+            if let welcome = self.welcome { self.focus(welcome) }
+            else if let editor = self.editor { self.focus(editor) }
+            else { self.showSettings() }
+        }
+        reopenRequest = request
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: request)
+        return false
+    }
+
+    var canReopenWindow: Bool {
+        pendingShortcut == nil && !isCapturing && !isPresenting && !screenText.active &&
+            !capturePalette.isVisible && panel == nil && presentationDepth == 0
+    }
+
+    func cancelReopen() {
+        reopenRequest?.cancel()
+        reopenRequest = nil
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -298,6 +351,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        cancelReopen()
         stopPresentation()
         pendingShortcut = nil
         closeHistory(animated: false)
@@ -365,9 +419,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func applicationDidBecomeActive(_ notification: Notification) {
         keys.appActivationChanged(true)
+        historyDismissal?.activationFinished()
     }
 
     func applicationDidResignActive(_ notification: Notification) {
+        cancelReopen()
         keys.appActivationChanged(false)
         statusMenuSession?.dismiss()
         if !isCapturing { historyDismissal?.deactivated() }
@@ -538,6 +594,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     private func requestShortcut(_ action: ShortcutAction, selection: MenuRecordingTarget = .region) {
         guard prefs.onboarded else { return }
+        cancelReopen()
         statusMenuSession?.dismiss()
         if action == .plainText {
             pasteAsPlainText()
@@ -581,6 +638,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func handle(_ action: ShortcutAction, selection: MenuRecordingTarget = .region, on display: NSScreen? = nil) {
+        cancelReopen()
         pendingShortcut = nil
         guard prefs.onboarded else { return }
         if isPresenting && ShortcutAction.captureCommands.contains(action) && action != .restorePreview {

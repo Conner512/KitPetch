@@ -73,3 +73,7 @@
 "resume" = "Resume";
 "pause" = "Pause";
 "stop" = "Stop";
+"scrollCropBottom" = "Bottom cropped. Reselect lower.";
+"scrollCropTop" = "Top cropped. Reselect higher.";
+"scrollCropVertical" = "Reselect from top to bottom.";
+"scrollCropSides" = "Sides cropped. Reselect wider.";

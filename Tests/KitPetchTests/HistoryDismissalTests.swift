@@ -28,6 +28,25 @@ final class HistoryDismissalTests: XCTestCase {
         }
     }
 
+    func testReopenDuringCaptureDoesNotShowSettingsEvenAfterCaptureFinishes() async throws {
+        let app = try controller()
+        app.prefs.onboarded = true
+        XCTAssertTrue(app.canReopenWindow)
+        XCTAssertFalse(app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+        app.beginStillCapture()
+        XCTAssertFalse(app.canReopenWindow)
+        app.showSettings()
+        XCTAssertFalse(app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true))
+        app.finishStillCapture()
+        try await Task.sleep(nanoseconds: 280_000_000)
+        XCTAssertNil(app.settings)
+        XCTAssertTrue(app.canReopenWindow)
+        app.panel = hiddenPanel()
+        XCTAssertFalse(app.canReopenWindow)
+        app.closeHistory(animated: false)
+        XCTAssertTrue(app.canReopenWindow)
+    }
+
     func testFirstClickInAnotherAppOrLocalWindowClosesWithoutEverAcquiringFocus() async throws {
         let app = try controller()
         let other = hiddenPanel()

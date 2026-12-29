@@ -73,3 +73,7 @@
 "resume" = "继续录制";
 "pause" = "暂停录制";
 "stop" = "结束录制";
+"scrollCropBottom" = "底部未选全，重截时向下扩选";
+"scrollCropTop" = "顶部未选全，重截时向上扩选";
+"scrollCropVertical" = "上下未选全，重截时框到顶底";
+"scrollCropSides" = "两侧可能裁切，重截时加宽选区";

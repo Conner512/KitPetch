@@ -63,6 +63,7 @@ struct EditorCanvas: NSViewRepresentable {
     @Binding var document: EditorDocument
     @Binding var selected: UUID?
     var brush: EditorBrush
+    var preview: EditorDocument.PreviewOverlay?
     var zoom: Binding<CGFloat?> = .constant(nil)
     var fit: CGFloat = 1
     var displayScale: CGFloat = 1
@@ -549,7 +550,7 @@ final class EditorSurface: NSView {
         // already maps each image pixel exactly to a display pixel.
         let device = ctx.convertToDeviceSpace(CGSize(width: 1, height: 1))
         ctx.interpolationQuality = min(abs(device.width), abs(device.height)) >= 1 ? .none : .high
-        stage.document.draw(in: ctx, state: state)
+        stage.document.draw(in: ctx, state: state, preview: stage.preview)
         ctx.restoreGState()
 
         guard !stage.colorPicking.wrappedValue else { return }

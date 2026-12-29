@@ -17,7 +17,7 @@ final class EditorBackgroundPanelTests: XCTestCase {
             let size = CGSize(width: compact ? 628 : 1040, height: EditorBackgroundPanel.height(compact: compact) + 16)
             let document = EditorDocument(image: DesignFixture.note(), background: background)
             let panel = EditorBackgroundPanel(background: .constant(background), document: document,
-                                              compact: compact, close: {})
+                                              compact: compact, close: {}, remember: .constant(!compact))
                 .padding(8).background(KP.canvas)
                 .environment(\.colorScheme, compact ? .dark : .light)
                 .environment(\.controlActiveState, .key)

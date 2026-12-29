@@ -203,7 +203,7 @@ extension RecordingClipTests {
             let item = try XCTUnwrap(store.records.first)
             XCTAssertEqual(item.id, entry.id)
             XCTAssertTrue(HistoryFilter.all.includes(item))
-            XCTAssertEqual(HistoryFilter.video.includes(item), format != .gif)
+            XCTAssertTrue(HistoryFilter.video.includes(item))
             XCTAssertEqual(HistoryFilter.file.includes(item), format == .gif)
             XCTAssertFalse(HistoryFilter.image.includes(item))
             XCTAssertEqual(HistoryAction.primary(for: item), .copy)
@@ -253,7 +253,10 @@ extension RecordingClipTests {
         let id = try XCTUnwrap(store.add(.files([path]), source: "Finder"))
         let finder = try XCTUnwrap(store.records.first { $0.id == id })
         XCTAssertTrue(HistoryFilter.video.includes(finder))
-        XCTAssertNil(HistoryRecording(item: finder, urls: [path], store: store))
+        let offline = try XCTUnwrap(HistoryRecording(item: finder, urls: [path], store: store))
+        XCTAssertFalse(offline.canPreview(in: store))
+        let idle = await offline.artwork(in: store)
+        XCTAssertNil(idle)
     }
 }
 
@@ -314,7 +317,7 @@ extension RecordingClipTests {
                 XCTAssertFalse(store.ownsRecording(entry.id))
                 let exported = try XCTUnwrap(store.records.first)
                 XCTAssertTrue(HistoryFilter.video.includes(exported))
-                XCTAssertEqual(HistoryAction.previewTitle(for: exported, in: store), "查看位置")
+                XCTAssertEqual(HistoryAction.previewTitle(for: exported, in: store), "播放")
                 XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
                 store.delete(entry.id)
                 XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
@@ -516,6 +519,7 @@ extension RecordingClipTests {
         try await choose(.video)
         XCTAssertNil(playback.current)
         XCTAssertFalse(playback.playing)
+        try await click(120, 291) // GIF remains the first result in Videos.
         try await click(410, 92)
         try await assertPlaying(video.id)
         try await space()
@@ -526,7 +530,7 @@ extension RecordingClipTests {
         XCTAssertEqual(calls, [.copy, .copy])
         XCTAssertEqual(targets, [entry.id, video.id])
 
-        try await click(120, 291) // Selecting MP4 stops MOV without autoplaying.
+        try await click(120, 229) // Selecting MP4 stops MOV without autoplaying.
         XCTAssertNil(playback.current)
         XCTAssertFalse(playback.playing)
         try await space()
@@ -534,21 +538,21 @@ extension RecordingClipTests {
         // A machine without a working H.264 decoder must stay in this panel too.
         if mp4.hasPoster { try await assertPlaying(mp4Entry.id) }
         XCTAssertEqual(calls, [.copy, .copy])
-        try await click(120, 291, count: 2)
+        try await click(120, 229, count: 2)
         XCTAssertEqual(calls, [.copy, .copy, .copy])
         XCTAssertEqual(targets.last, mp4Entry.id)
 
-        try await click(120, 229) // External file references still show location only.
+        try await click(120, 167) // A missing external file fails inside the inspector.
         XCTAssertNil(playback.current)
         XCTAssertFalse(playback.playing)
         try await space()
-        XCTAssertNil(playback.current)
-        XCTAssertEqual(calls, [.copy, .copy, .copy, .preview])
-        XCTAssertEqual(targets.last, external)
+        XCTAssertEqual(playback.current?.id, external)
+        XCTAssertTrue(playback.failed)
+        XCTAssertEqual(calls, [.copy, .copy, .copy])
         try await choose(.file)
         try await click(960, 39)
-        XCTAssertEqual(calls, [.copy, .copy, .copy, .preview, .copy])
-        XCTAssertEqual(targets, [entry.id, video.id, mp4Entry.id, external, entry.id])
+        XCTAssertEqual(calls, [.copy, .copy, .copy, .copy])
+        XCTAssertEqual(targets, [entry.id, video.id, mp4Entry.id, entry.id])
         XCTAssertEqual(store.records, original)
 
         // Saving the same record as an external file revokes access to its old
@@ -561,12 +565,14 @@ extension RecordingClipTests {
         XCTAssertNil(playback.current)
         XCTAssertFalse(playback.playing)
         try await space()
-        XCTAssertNil(playback.current)
-        XCTAssertEqual(calls.last, .preview)
+        try await assertPlaying(entry.id)
+        XCTAssertEqual(calls.last, .copy)
         XCTAssertEqual(targets.last, entry.id)
+        XCTAssertFalse(store.ownsRecording(entry.id))
 
         // A real double-click on the same point in the picture still copies.
         try await choose(.video)
+        try await click(120, 291)
         let beforeDoubleClick = calls.count
         try await click(696, 205, count: 2)
         XCTAssertEqual(Array(calls.dropFirst(beforeDoubleClick)), [.copy])

@@ -110,7 +110,7 @@ final class RecordingTransport: ObservableObject {
 
     func open() {
         if clip.format != .gif {
-            let player = AVPlayer(url: clip.url)
+            let player = AVPlayer(playerItem: AVPlayerItem(asset: RecordingClip.localAsset(clip.url)))
             player.isMuted = true
             player.allowsExternalPlayback = false
             movie = player

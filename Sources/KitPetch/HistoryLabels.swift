@@ -57,6 +57,7 @@ struct HistoryLabels {
     func preview(_ item: ClipRecord, in store: HistoryStore) -> String {
         if chinese { return HistoryAction.previewTitle(for: item, in: store) }
         guard item.isFile else { return "Preview" }
-        return store.ownsRecording(item.id) ? "Play Recording" : "View Location"
+        if store.ownsRecording(item.id) { return "Play Recording" }
+        return HistoryRecording.supportsPlayback(item, in: store) ? "Play" : "View Location"
     }
 }

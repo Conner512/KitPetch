@@ -63,7 +63,7 @@ private final class RecordingControlPanel: CaptureOverlayPanel {
     func display(_ rect: CGRect?, above: Bool = false, animated: Bool = true) {
         let show = rect != nil
         if let rect, frame != rect { setFrame(rect, display: true) }
-        if show == presented && (show || animated || !isVisible) { return }
+        if show == presented && (show ? isVisible : (animated || !isVisible)) { return }
         presented = show
         generation += 1
         let token = generation
@@ -173,6 +173,7 @@ final class RecordingHUD {
             }
         }
         for panel in panels {
+            if strip == nil { panel.collectionBehavior.insert(.auxiliary) }
             panel.tracking = { [weak self] down in
                 self?.pressing = down
                 self?.fold = RecordingFoldDeadline()
@@ -239,6 +240,12 @@ final class RecordingHUD {
         guard !closed else { return }
         fold = RecordingFoldDeadline()
         if !expanded { toggleMenu() }
+        else { redraw(animated: false) }
+        // Reassert z-order on an explicit reveal, even if the controls were
+        // already expanded. These nonactivating panels never take keyboard focus.
+        if ink.isPresentation && !hidden {
+            for panel in panels where panel.presented { panel.orderFrontRegardless() }
+        }
     }
 
     private func toggleMenu() {

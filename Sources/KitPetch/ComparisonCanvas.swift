@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import AppKit
 
@@ -88,6 +89,7 @@ struct ComparisonCanvas: NSViewRepresentable {
     /// allocate a backing surface for the whole magnified document.
     final class Surface: NSView {
         private var stage: ComparisonCanvas?
+        private var differenceObserver: AnyCancellable?
         private var level: CGFloat?
         private var pan = CGPoint.zero
         private var fraction: CGFloat = 0.5
@@ -116,6 +118,9 @@ struct ComparisonCanvas: NSViewRepresentable {
                 fraction = 0.5
                 pan = .zero
                 drag = nil
+            }
+            if stage?.pair !== next.pair {
+                differenceObserver = next.pair?.$difference.sink { [weak self] _ in self?.needsDisplay = true }
             }
             stage = next
             level = next.zoom
@@ -172,9 +177,10 @@ struct ComparisonCanvas: NSViewRepresentable {
             cg.interpolationQuality = rect.width * (stage?.density ?? 1) >= CGFloat(image.width) ? .none : .high
             cg.translateBy(x: rect.minX, y: rect.maxY)
             cg.scaleBy(x: 1, y: -1)
-            if let doc = stage?.pair?.document(side), !doc.state.marks.isEmpty {
+            let preview = stage?.pair?.preview(side)
+            if let doc = stage?.pair?.document(side), preview != nil || !doc.state.marks.isEmpty {
                 cg.scaleBy(x: rect.width / doc.state.crop.width, y: rect.height / doc.state.crop.height)
-                doc.draw(in: cg, state: doc.state)
+                doc.draw(in: cg, state: doc.state, preview: preview)
             } else {
                 cg.draw(image, in: CGRect(origin: .zero, size: rect.size))
             }

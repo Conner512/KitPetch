@@ -194,6 +194,8 @@ final class FileHistoryStoreTests: XCTestCase {
         let store = HistoryStore(directory: directory, days: 0)
         XCTAssertEqual(store.records.map(\.id), [mixedID, videoID, imageID, textID])
         XCTAssertEqual(store.records.filter(\.isVideo).map(\.id), [videoID])
+        XCTAssertEqual(store.records.filter(HistoryFilter.video.includes).map(\.id), [mixedID, videoID])
+        XCTAssertEqual(store.records.filter(HistoryFilter.file.includes).map(\.id), [mixedID])
         XCTAssertEqual(store.content(videoID), .files([movie, avi]))
         XCTAssertEqual(sqlite3_exec(db, """
             CREATE TRIGGER prevent_reclassification BEFORE UPDATE ON clips

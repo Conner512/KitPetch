@@ -33,6 +33,49 @@ private final class TestHotKeys: HotKeyRegistry {
 }
 
 final class HotKeysTests: XCTestCase {
+    @MainActor func testResetOneChecksConflictsAndWakeRestoresOnlyCurrentBindings() throws {
+        _ = NSApplication.shared
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = TestHotKeys()
+        let keys = HotKeys(defaults: defaults, registry: registry)
+        keys.start()
+        defer { keys.stop() }
+        let original = try XCTUnwrap(registry.installed[.area])
+        let other = KeyChord(keyCode: 35, flags: [.control, .option, .shift])
+        keys.assign(other, to: .area)
+        keys.assign(original, to: .presentation)
+        keys.reset(.area)
+        XCTAssertNotNil(keys.feedback)
+        XCTAssertEqual(registry.installed[.area], other)
+        XCTAssertEqual(registry.installed[.presentation], original)
+        keys.reset(.presentation)
+        registry.reserved.insert(original)
+        keys.reset(.area)
+        XCTAssertNotNil(keys.feedback)
+        XCTAssertEqual(registry.installed[.area], other)
+        registry.reserved.removeAll()
+        keys.assign(KeyChord(keyCode: 7, flags: [.control, .option, .shift]), to: .history)
+        let history = try XCTUnwrap(registry.installed[.history])
+        keys.reset(.area)
+        XCTAssertNil(keys.feedback)
+        XCTAssertFalse(keys.canReset(.area))
+        XCTAssertEqual(registry.installed[.area], original)
+        XCTAssertEqual(registry.installed[.history], history)
+        let installed = registry.installed
+        for i in 0..<100 {
+            keys.setScreenTextCancel {}
+            registry.stop()
+            keys.refreshAfterWake(active: i.isMultiple(of: 2))
+            if i.isMultiple(of: 2) { XCTAssertTrue(registry.installed.isEmpty) }
+            keys.appActivationChanged(false)
+            XCTAssertEqual(registry.installed, installed)
+            XCTAssertNotNil(registry.escape)
+        }
+        XCTAssertEqual(HotKeys(defaults: defaults, registry: TestHotKeys()).label(.history), history.label)
+    }
+
     @MainActor
     func testPresentationOptionalShortcutRejectsConflictAndCanBeRebound() throws {
         _ = NSApplication.shared

@@ -1,7 +1,7 @@
 import AVFoundation
 import ImageIO
 
-/// A non-destructive view of a *completed*, local, silent KitPetch recording.
+/// A non-destructive view of a completed recording or a local preview snapshot.
 /// Its owner retains the source until all previews and saves are finished.
 struct RecordingClip: Sendable {
     let url: URL
@@ -15,19 +15,47 @@ struct RecordingClip: Sendable {
     private let gif: ClipGIF?
     private let frames: ClipFrames
 
+    private let external: HistoryMediaSource?
+
+    static func localAsset(_ url: URL) -> AVURLAsset {
+        AVURLAsset(url: url, options: [
+            AVURLAssetPreferPreciseDurationAndTimingKey: true,
+            AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue,
+            AVURLAssetShouldSupportAliasDataReferencesKey: false
+        ])
+    }
+
     static func load(url: URL, format: RecordingFormat) async throws -> RecordingClip {
+        try await load(url: url, format: format, external: nil)
+    }
+
+    /// Called only from an explicit play action, off the UI thread.
+    static func localPreview(url: URL, format: RecordingFormat) async throws -> RecordingClip {
+        let source = try HistoryMediaSource.snapshot(of: url, format: format)
+        return try await load(url: source.url, format: format, external: source)
+    }
+
+    private static func load(url: URL, format: RecordingFormat, external: HistoryMediaSource?) async throws -> RecordingClip {
         try Task.checkCancellation()
         guard url.isFileURL else { throw RecordingError("只能预览本地录制。") }
         if format == .gif {
+            if let external {
+                let frames = try ClipFrames(externalGIF: url)
+                let poster = try await frames.frame(at: 0)
+                return RecordingClip(url: url, format: format, duration: frames.externalDuration,
+                                     poster: poster, hasPoster: true,
+                                     size: CGSize(width: poster.width, height: poster.height),
+                                     gif: nil, frames: frames, external: external)
+            }
             let gif = try ClipGIF(url)
             let frames = try ClipFrames(gif: gif)
             let poster = try await frames.frame(at: 0)
             return RecordingClip(url: url, format: format, duration: Double(gif.ticks) / 100,
                                  poster: poster, hasPoster: true,
                                  size: CGSize(width: poster.width, height: poster.height),
-                                 gif: gif, frames: frames)
+                                 gif: gif, frames: frames, external: nil)
         }
-        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let asset = Self.localAsset(url)
         let duration = try await asset.load(.duration).seconds
         guard duration.isFinite, duration > 0, let track = try await asset.loadTracks(withMediaType: .video).first
         else { throw RecordingError("未读取到有效的视频画面。") }
@@ -43,7 +71,7 @@ struct RecordingClip: Sendable {
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.makeImage()
         else { throw RecordingError("无法初始化预览图。") }
         return RecordingClip(url: url, format: format, duration: duration, poster: image,
-                             hasPoster: poster != nil, size: geometry.size, gif: nil, frames: frames)
+                             hasPoster: poster != nil, size: geometry.size, gif: nil, frames: frames, external: external)
     }
 
     func frame(at seconds: TimeInterval) async throws -> CGImage {
@@ -56,6 +84,7 @@ struct RecordingClip: Sendable {
     func export(range: ClosedRange<TimeInterval>, frameEdit: RecordingFrameEdit? = nil, to destination: URL,
                 replacingExisting: Bool = false) async throws {
         try Task.checkCancellation()
+        guard external == nil else { throw RecordingError("剪贴板文件仅供预览。") }
         let edit = frameEdit ?? RecordingFrameEdit(sourceSize: size)
         try edit.validate(for: size, format: format)
         guard range.lowerBound >= 0, range.upperBound <= duration, range.upperBound > range.lowerBound
@@ -108,10 +137,37 @@ private actor ClipFrames {
     private let movie: AVAssetImageGenerator?
     private let jpeg: (AVURLAsset, RecordingMovieFrame)?
     private var last: (Int, CGImage)?
+    private let externalEnds: [TimeInterval]
+    nonisolated var externalDuration: TimeInterval { externalEnds.last ?? 0 }
+
+    // ImageIO also supports optimized GIFs with partial frames, transparency
+    // and per-frame disposal. Do not feed these to the recording trim parser.
+    init(externalGIF url: URL) throws {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetType(src) as String? == "com.compuserve.gif",
+              (1...60_000).contains(CGImageSourceGetCount(src)) else { throw ClipGIF.invalid }
+        var ends = [TimeInterval]()
+        for index in 0..<CGImageSourceGetCount(src) {
+            try Task.checkCancellation()
+            let delay: TimeInterval = autoreleasepool {
+                let metadata = CGImageSourceCopyPropertiesAtIndex(src, index, nil) as? [CFString: Any]
+                let options = metadata?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+                return options?[kCGImagePropertyGIFUnclampedDelayTime] as? Double
+                    ?? options?[kCGImagePropertyGIFDelayTime] as? Double ?? 0.1
+            }
+            ends.append((ends.last ?? 0) + (delay.isFinite && delay >= 0.01 ? delay : 0.1))
+        }
+        externalEnds = ends
+        source = src
+        gif = nil
+        movie = nil
+        jpeg = nil
+    }
 
     init(gif: ClipGIF) throws {
         guard let src = CGImageSourceCreateWithData(gif.data as CFData, nil),
               CGImageSourceGetCount(src) == gif.frames.count else { throw ClipGIF.invalid }
+        externalEnds = []
         self.source = src
         self.gif = gif
         movie = nil
@@ -119,6 +175,7 @@ private actor ClipFrames {
     }
 
     init(asset: AVURLAsset, jpeg: RecordingMovieFrame?) {
+        externalEnds = []
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.requestedTimeToleranceBefore = .zero
@@ -134,8 +191,17 @@ private actor ClipFrames {
 
     func frame(at seconds: Double) async throws -> CGImage {
         try Task.checkCancellation()
-        if let source, let gif {
-            let index = gif.index(at: seconds)
+        if let source {
+            let index: Int
+            if let gif { index = gif.index(at: seconds) }
+            else {
+                var low = 0, high = externalEnds.count
+                while low < high {
+                    let mid = (low + high) / 2
+                    if seconds >= externalEnds[mid] { low = mid + 1 } else { high = mid }
+                }
+                index = min(low, externalEnds.count - 1)
+            }
             if let last, last.0 == index { return last.1 }
             guard let image = CGImageSourceCreateImageAtIndex(source, index,
                 [kCGImageSourceShouldCache: false] as CFDictionary) else { throw ClipGIF.invalid }

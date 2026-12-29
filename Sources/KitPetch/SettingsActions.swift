@@ -63,6 +63,8 @@ extension AppController {
     }
 
     func showSettings(_ section: SettingsSection? = nil) {
+        cancelReopen()
+        guard !isCapturing && !capturePalette.isVisible && !screenText.active else { return }
         presentationSession?.hud.usePointer()
         guard prefs.onboarded else { showWelcome(); return }
         closeHistory()

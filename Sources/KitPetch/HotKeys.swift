@@ -418,6 +418,24 @@ struct KeyChord: Codable, Hashable {
         apply(candidate)
     }
 
+    func canReset(_ action: ShortcutAction) -> Bool {
+        chords[action] != action.standard
+    }
+
+    func reset(_ action: ShortcutAction) {
+        guard canReset(action) else { return }
+        endRecording()
+        // Check both user-defined duplicates and system reservations as usual.
+        if let chord = action.standard { assign(chord, to: action) }
+        else { clearOptionalShortcut(action) }
+    }
+
+    func refreshAfterWake(active: Bool) {
+        guard running else { return }
+        appActive = active
+        register()
+    }
+
     func reset() {
         endRecording()
         apply(Self.standard)

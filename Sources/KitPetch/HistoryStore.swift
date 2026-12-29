@@ -31,10 +31,18 @@ struct ClipRecord: Identifiable, Hashable {
     fileprivate let kind: ClipKind
     fileprivate let revision: Int64
     let isVideo: Bool
+    let includesGIF: Bool
     let isTemplate: Bool
     var isImage: Bool { kind == .image }
     var isFile: Bool { kind == .files }
     var isText: Bool { kind == .text }
+}
+
+// Keep the original video flag and file membership intact. A GIF or a
+// selection of GIFs and movies also belongs in Videos, never a mixed document group.
+private func containsAnimatedMedia(_ urls: [URL]) -> Bool {
+    let others = urls.filter { $0.hasDirectoryPath || $0.pathExtension.lowercased() != "gif" }
+    return others.count < urls.count && (others.isEmpty || FileReferences.isVideo(others))
 }
 
 /// All callers run on the UI thread. Reads do not write, promote or extend
@@ -578,7 +586,7 @@ final class HistoryStore: ObservableObject {
                        recording: ManagedRecording? = nil, preserving image: UUID? = nil) -> UUID? {
         let bytes: Data
         let kind: ClipKind
-        var isVideo = false
+        var isVideo = false, includesGIF = false
         switch content {
         case .text(let string):
             guard !string.isEmpty else { return nil }
@@ -609,6 +617,7 @@ final class HistoryStore: ObservableObject {
             bytes = data
             kind = .files
             isVideo = FileReferences.isVideo(urls)
+            includesGIF = containsAnimatedMedia(urls)
         }
         guard bytes.count <= byteLimit - (recording?.size ?? 0) else {
             report("内容超出历史容量，未写入历史。")
@@ -640,10 +649,11 @@ final class HistoryStore: ObservableObject {
             // REPLACE also resolves an edit whose flattened image equals some
             // other record, without keeping a second copy of either payload.
             try db.execute("""
-                INSERT OR REPLACE INTO clips (id, created, source, image, digest, payload, video)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO clips (id, created, source, image, digest, payload, video, gif_media)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """, [.string(id.uuidString), .time(now()), .string(source.isEmpty ? "来源未知" : source),
-                      .integer(kind.rawValue), .blob(digest), .blob(bytes), .integer(isVideo ? 1 : 0)])
+                      .integer(kind.rawValue), .blob(digest), .blob(bytes), .integer(isVideo ? 1 : 0),
+                      .integer(includesGIF ? 1 : 0)])
             if let recording {
                 try db.execute("""
                     INSERT OR REPLACE INTO recordings (digest, name, bytes, inode)
@@ -768,7 +778,7 @@ final class HistoryStore: ObservableObject {
         // Aggregate lengths while rebuilding the index without loading payloads.
         try db.query("""
             SELECT clips.id, clips.created, source, image, clips.seq, length(clips.payload),
-                   name, bytes, inode, video, templates.id
+                   name, bytes, inode, video, templates.id, gif_media
             FROM clips LEFT JOIN recordings USING (digest)
             LEFT JOIN templates USING (digest) ORDER BY clips.seq DESC
             """) { row in
@@ -796,6 +806,7 @@ final class HistoryStore: ObservableObject {
             result.rows.append(ClipRecord(id: id, date: date, source: source, kind: kind,
                                           revision: sqlite3_column_int64(row, 4),
                                           isVideo: kind == .files && sqlite3_column_int(row, 9) == 1,
+                                          includesGIF: kind == .files && sqlite3_column_int(row, 11) == 1,
                                           isTemplate: false))
         }
         result.bytes.text += Int64(try db.templateBytes())
@@ -804,7 +815,7 @@ final class HistoryStore: ObservableObject {
             guard result.positions[id] == nil, let label = sqlite3_column_text(row, 3) else { throw StorageFailure() }
             let item = ClipRecord(id: id, date: Date(timeIntervalSince1970: sqlite3_column_double(row, 1)),
                                   source: "文字收藏", kind: .text, revision: sqlite3_column_int64(row, 2),
-                                  isVideo: false, isTemplate: true)
+                                  isVideo: false, includesGIF: false, isTemplate: true)
             result.templates.append(item)
             result.templateIndex.items[id] = item
             result.templateIndex.names[id] = String(cString: label)
@@ -886,7 +897,7 @@ private final class ClipDatabase {
             CREATE TABLE IF NOT EXISTS clips (
                 seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, created REAL NOT NULL,
                 source TEXT NOT NULL, image INTEGER NOT NULL,
-                digest BLOB NOT NULL UNIQUE, payload BLOB NOT NULL, video INTEGER
+                digest BLOB NOT NULL UNIQUE, payload BLOB NOT NULL, video INTEGER, gif_media INTEGER
             )
             """)
         // Preserve older tables, payloads and digest identities. A repeated
@@ -922,23 +933,26 @@ private final class ClipDatabase {
     /// Decode those references once, keeping index rebuilds
     /// independent of the number of paths in each selection.
     func classifyLegacyFiles() throws {
-        var hasColumn = false
+        var columns = Set<String>()
         try query("PRAGMA table_info(clips)") { row in
-            if String(cString: sqlite3_column_text(row, 1)) == "video" { hasColumn = true }
+            columns.insert(String(cString: sqlite3_column_text(row, 1)))
         }
-        if !hasColumn { try execute("ALTER TABLE clips ADD COLUMN video INTEGER") }
-        var updates: [(Int, Int)] = []
-        try query("SELECT seq, payload FROM clips WHERE image = 2 AND video IS NULL") { row in
+        if !columns.contains("video") { try execute("ALTER TABLE clips ADD COLUMN video INTEGER") }
+        if !columns.contains("gif_media") { try execute("ALTER TABLE clips ADD COLUMN gif_media INTEGER") }
+        var updates: [(Int, Int, Int)] = []
+        try query("SELECT seq, payload FROM clips WHERE image = 2 AND (video IS NULL OR gif_media IS NULL)") { row in
             let length = Int(sqlite3_column_bytes(row, 1))
-            var video = false
+            var video = false, gif = false
             if length <= FileReferences.maxBytes, let raw = sqlite3_column_blob(row, 1),
                let urls = FileReferences.decode(Data(bytes: raw, count: length)) {
                 video = FileReferences.isVideo(urls)
+                gif = containsAnimatedMedia(urls)
             }
-            updates.append((Int(sqlite3_column_int64(row, 0)), video ? 1 : 0))
+            updates.append((Int(sqlite3_column_int64(row, 0)), video ? 1 : 0, gif ? 1 : 0))
         }
-        for (seq, video) in updates {
-            try execute("UPDATE clips SET video = ? WHERE seq = ?", [.integer(video), .integer(seq)])
+        for (seq, video, gif) in updates {
+            try execute("UPDATE clips SET video = ?, gif_media = ? WHERE seq = ?",
+                        [.integer(video), .integer(gif), .integer(seq)])
         }
     }
 

@@ -244,7 +244,7 @@ struct EditorDocument {
     // Shared across document value copies, never retained by undo states.
     private let blurCache = NSCache<NSString, CGImage>()
 
-    init(image: NSImage, background: ShotBackground = .none) {
+    init(image: NSImage, background: ShotBackground = .none, remembered: ShotBackground? = nil) {
         let pixels = StillFormat.pixels(of: image)
         original = pixels
         blurCache.countLimit = 12
@@ -256,6 +256,9 @@ struct EditorDocument {
                          height: image.size.height > 0 ? size.height / image.size.height : 1)
         scale = max(1, density.width)
         state = State(crop: CGRect(origin: .zero, size: size), background: background)
+        if background == .none, let remembered, remembered.layout(content: size, scale: scale).isValid {
+            state.background = remembered
+        }
     }
 
     var layout: ShotBackground.Layout {
@@ -375,7 +378,14 @@ struct EditorDocument {
         return make(space ?? fallback) ?? make(fallback)
     }
 
-    func draw(in ctx: CGContext, state: State) {
+    /// Screen-only content below the editor's ink and redactions. Excluded
+    /// from document state, undo history and every export path.
+    struct PreviewOverlay {
+        let image: CGImage
+        let frame: CGRect
+    }
+
+    func draw(in ctx: CGContext, state: State, preview: PreviewOverlay? = nil) {
         guard let original else { return }
         let plan = state.background.layout(content: state.crop.size, scale: scale)
         let layers = state.layers
@@ -397,6 +407,12 @@ struct EditorDocument {
                 body.translateBy(x: -state.crop.minX, y: -state.crop.minY)
                 body.clip(to: state.crop)
                 drawBase(in: body, state: state, original: original, photos: photos)
+                if let preview {
+                    body.saveGState()
+                    body.interpolationQuality = .none
+                    body.draw(preview.image, in: preview.frame)
+                    body.restoreGState()
+                }
             } annotations: { body in
                 drawMarks(ordinary, in: body, state: state, original: original, photos: photos, area: state.crop)
             }

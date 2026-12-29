@@ -12,6 +12,7 @@ struct EditorBackgroundPanel: View {
     let compact: Bool
     let close: () -> Void
     var onInteraction: (Bool) -> Void = { _ in }
+    var remember: Binding<Bool>?
     var inspector: AnyView?
     var returnToFilm: () -> Void = {}
 
@@ -44,11 +45,6 @@ struct EditorBackgroundPanel: View {
         ("薄荷", 0xACEDCE), ("晴蓝", 0xB4DFFF), ("丁香", 0xD7CBFF)
     ]
     private static let alignments = ["左上", "顶部", "右上", "左侧", "居中", "右侧", "左下", "底部", "右下"]
-    private static let ratios: [(String, CGFloat)] = [
-        ("1∶1", 1), ("4∶3", 4/3), ("3∶2", 3/2), ("16∶9", 16/9),
-        ("3∶4", 3/4), ("2∶3", 2/3), ("9∶16", 9/16)
-    ]
-
     private static let swatches = colors.map { ShotBackground(style: .solid($0.1)).thumbnail(side: 1) }
     static func height(compact: Bool) -> CGFloat { compact ? 121 : 185 }
 
@@ -137,6 +133,16 @@ struct EditorBackgroundPanel: View {
             }
             .help(t("透明背景，保留边距和阴影"))
             Spacer(minLength: 0)
+            if let remember {
+                Toggle(isOn: remember) {
+                    Label(t("记住样式"), systemImage: remember.wrappedValue ? "pin.fill" : "pin")
+                        .frame(height: 26).contentShape(Rectangle())
+                }
+                .toggleStyle(.button).buttonStyle(.borderless)
+                .foregroundStyle(remember.wrappedValue ? KP.accent : KP.muted)
+                .accessibilityIdentifier("editor.background.remember")
+                .help(t("下次编辑新截图时沿用背景和布局。不保存图片或壁纸，不覆盖窗口截图样式。"))
+            }
             Button {
                 finishColorChange()
                 background = source
@@ -271,8 +277,8 @@ struct EditorBackgroundPanel: View {
         HStack(spacing: compact ? 8 : 14) {
             Picker(t("画布比例"), selection: $background.ratio) {
                 Text(t("自动")).tag(nil as CGFloat?)
-                ForEach(Self.ratios.indices, id: \.self) { i in
-                    Text(Self.ratios[i].0).tag(Optional(Self.ratios[i].1))
+                ForEach(ShotBackground.ratios.indices, id: \.self) { i in
+                    Text(ShotBackground.ratios[i].0).tag(Optional(ShotBackground.ratios[i].1))
                 }
             }
             .labelsHidden().frame(width: compact ? 78 : 92)

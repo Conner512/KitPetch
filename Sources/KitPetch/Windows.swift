@@ -115,11 +115,15 @@ extension AppController {
         w.hidesOnDeactivate = false
         w.hasShadow = true
         w.delegate = self
-        w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .auxiliary]
         panel = w
         historyDismissal?.watchClicks()
         refreshPanel()
-        historyMotion.present(w, on: screen) { self.focus(w) }
+        historyDismissal?.beginFocus()
+        historyMotion.present(w, on: screen) {
+            self.focus(w)
+            if NSApp.mainWindow == nil { w.makeMain() }
+        }
     }
 
     func refreshPanel() {
@@ -163,7 +167,8 @@ extension AppController {
         panels.removeInvalidPreviews { store.isCurrentAndAccessible($0) }
         // A redacted copy can replace the image without changing its UUID.
         // Validate the exact version the user opened, including the sequence.
-        if let item = historyPlayback.current, store.managedRecordingURL(for: item) == nil {
+        if let item = historyPlayback.current, !store.isCurrentAndAccessible(item) ||
+            (store.ownsRecording(item.id) && store.managedRecordingURL(for: item) == nil) {
             historyPlayback.stop()
         }
         if let quickItem, !store.isCurrentAndAccessible(quickItem) { quickLook?.close() }
