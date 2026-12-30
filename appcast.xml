@@ -5,24 +5,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.7 Beta 6 · 截图编辑新增荧光笔和区域高亮</title>
-      <sparkle:version>82</sparkle:version>
+      <title>KitPetch 0.7.7 Beta 7 · 修复悬浮预览进入窗口时的键盘焦点</title>
+      <sparkle:version>83</sparkle:version>
       <sparkle:shortVersionString>0.7.7</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.7 Beta 6（Build 82）
+      <description sparkle:format="plain-text"><![CDATA[0.7.7 Beta 7（Build 83）
 
-截图编辑器新增两种标注工具。
-• 荧光笔可调颜色、线宽和不透明度。按住 Shift 起笔，可以画水平或竖直的线。
-• 区域高亮提供「聚光」和「色块」。聚光压暗框外，多个框可同时保留原色。色块只给框内上色。
-• 支持移动、撤销和重做。按住 Option 拖动可在已有标注上叠画。
+修复从悬浮预览打开设置、截图对照或截图编辑器时，窗口已显示却无法接收键盘操作的问题。取消截图工具栏后再进入这些窗口，也可以正常使用 ⌘W 关闭窗口。
 
-高亮仍会显示原文。处理敏感信息请使用「不透明遮盖」。
+系统文字识别仍可能混淆 O 与 0、I 与 1。复制编号等重要信息时请核对原图。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.6/KitPetch-0.7.7-beta.6.dmg" type="application/octet-stream" length="7971202" sparkle:edSignature="S1YyzfkCd+VsdCYe+bBYb+HeTu46Hsfmy55jyA4ESYcFuKYPIlA3nQAg5/scBaOqgwFUMGoPD3+qrO3zFam3BA=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.7/KitPetch-0.7.7-beta.7.dmg" type="application/octet-stream" length="7969802" sparkle:edSignature="mQZnt7pwVpK99uIBH9WSy5Th6TZeBC9w4ukreN33dyngIotpoJjjEzseS2XfqD56okpApJI7meUq27yV/7UxCg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 4PGETQBm3mxcF1jmVgkplaS5HWUxAMSSssbMH4Ke2QpNWEUOenTkgGM1zu116qnx3hIgwsPKwRLMIIZxQeC+BA==
-length: 1705
+edSignature: +IvAMc3ZfaKpoH6lFPgGmKSQGeMd3uDbAMcJsgDyISUGrz5lvae2ZM8qU9/GIagzFONVpIPyDtrKQu/LWgRXCA==
+length: 1579
 -->
