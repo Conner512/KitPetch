@@ -13,6 +13,23 @@ extension AppController {
         window.makeKeyAndOrderFront(nil)
     }
 
+    // A nonactivating preview can temporarily make NSApp appear active.
+    // Only an explicit request for a normal window should complete this
+    // handoff. Never activate on palette cancellation or in a delayed retry.
+    func focusRequestedWindow(_ window: NSWindow) {
+        let fromPanel = NSApp.isActive && NSApp.keyWindow?.styleMask.contains(.nonactivatingPanel) == true
+        if !fromPanel && window !== settings {
+            focus(window)
+            return
+        }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        // Ordering the window can end the panel's temporary activation.
+        if !NSApp.isActive && window.isVisible && !window.isMiniaturized {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
     func mainWindow(title: String, width: CGFloat, height: CGFloat, minimum: NSSize? = nil) -> NSWindow {
         let frame = screen?.visibleFrame ?? .init(x: 0, y: 0, width: 1280, height: 800)
         let size = NSSize(width: min(width, frame.width - 12), height: min(height, frame.height - 38))

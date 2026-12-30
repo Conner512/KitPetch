@@ -231,7 +231,7 @@ extension AppController {
         cancelReopen()
         if NSApp.isHidden { NSApp.unhide(nil) }
         let previousKey = NSApp.keyWindow
-        focus(window)
+        focusRequestedWindow(window)
         window.orderFrontRegardless()
         if let sheet = window.attachedSheet {
             sheet.makeKeyAndOrderFront(nil)

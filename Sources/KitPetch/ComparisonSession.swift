@@ -436,6 +436,6 @@ extension AppController {
         window.contentView = host
         comparisonWindow = window
         session.start(comparisons, id: reference.sessionID, autoSelect: true)
-        focus(window)
+        focusRequestedWindow(window)
     }
 }
