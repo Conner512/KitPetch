@@ -121,6 +121,16 @@ func inset() -> EditorMark {
     return EditorMark(kind: .magnifier(lens), a: CGPoint(x: 56, y: 40),
                       b: CGPoint(x: 72, y: 56), ink: .blue, weight: 1)
 }
+// Cross the protected pixels with both new tools before a real submit.
+// The original and the inset must still be opaque black after export.
+func addHighlights(to doc: inout EditorDocument) {
+    doc.put(EditorMark(kind: .highlighter([]), a: CGPoint(x: 5, y: 48), b: CGPoint(x: 88, y: 48),
+                       ink: .yellow, weight: 12, highlightOpacity: 0.42))
+    doc.put(EditorMark(kind: .highlight, a: CGPoint(x: 48, y: 32), b: CGPoint(x: 84, y: 68),
+                       ink: .blue, weight: 1, highlightStyle: .tint))
+    doc.put(EditorMark(kind: .highlight, a: .zero, b: CGPoint(x: 86, y: 96), ink: .yellow, weight: 1))
+}
+
 func isCovered(_ png: Data?, expected: Bool) -> Bool {
     guard let png, let bitmap = NSBitmapImageRep(data:png),
           let middle = bitmap.colorAt(x:bitmap.pixelsWide/2,y:bitmap.pixelsHigh/2)?.usingColorSpace(.deviceRGB),
@@ -161,6 +171,7 @@ final class Clock { var now = Date(timeIntervalSince1970: 1800000000) }
         var doc = EditorDocument(image:original)
         let block = EditorMark(kind:.solid,a:CGPoint(x:44.5,y:28.5),b:CGPoint(x:83.5,y:67.5),ink:.black,weight:1)
         doc.put(block)
+        addHighlights(to: &doc)
         doc.put(inset())
         var edited = doc.flattened()!
         if origin == .overLimit {
@@ -287,6 +298,7 @@ final class Clock { var now = Date(timeIntervalSince1970: 1800000000) }
         let ref = ShotReference(id: id)
         var doc = EditorDocument(image: original)
         doc.put(inset())
+        addHighlights(to: &doc)
         doc.put(EditorMark(kind:.solid,a:.init(x:44.5,y:28.5),b:.init(x:83.5,y:67.5),ink:.black,weight:1))
         let edited = doc.flattened()!
         TestDialog.accept = true

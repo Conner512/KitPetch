@@ -3,7 +3,7 @@ import hashlib
 import shutil
 root = Path(__file__).resolve().parent
 src = root.parents[1] / "Sources/KitPetch"
-for name in ["StillFormat", "StillExport", "EditorDocument", "EditorMagnifier", "EditorComposition", "EditorPhoto",
+for name in ["StillFormat", "StillExport", "EditorDocument", "EditorHighlight", "EditorMagnifier", "EditorComposition", "EditorPhoto",
              "WindowCaptureStyle", "ShotBackground", "FileReferences", "ManagedRecording", "HistoryStore",
              "Preferences", "MenuPreferences", "AssistantPreferences", "RecordingStrings", "CaptureTools", "ShotRestriction", "PreviewAttachment",
              "ComparisonPolicy", "ClipboardSource", "ClipboardScreenshot",
@@ -29,6 +29,10 @@ capture = (src / "CaptureService.swift").read_text()
 # Pull in the lease only, without the recording windows and the app delegate.
 draft = (src / "RecordingDraft.swift").read_text()
 (root / "RecordingScratch.swift").write_text(draft[:draft.index("struct RecordingInfo:")])
+# The editor save extension also accepts a prepared scrolling capture.
+scroll = (src / "ScrollCapture.swift").read_text()
+start = scroll.index("struct ScrollExport {")
+(root / "ScrollExport.swift").write_text("import Foundation\n" + scroll[start:scroll.index("\n}", start)+2])
 images = (src / "Images.swift").read_text()
 submit = images[images.index("    private func canCommitImage("):images.index("    private var fileName:")]
 save = images[images.index("    private var fileName:"):images.index("private struct EditorSession")]
