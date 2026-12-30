@@ -5,23 +5,24 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.6</title>
-      <sparkle:version>76</sparkle:version>
-      <sparkle:shortVersionString>0.7.6</sparkle:shortVersionString>
+      <title>KitPetch 0.7.7</title>
+      <sparkle:version>84</sparkle:version>
+      <sparkle:shortVersionString>0.7.7</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.6（构建 76）
+      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.7（Build 84）
 
-• 新增演示模式。在「设置 › 菜单栏」勾选后，即可在桌面上画框、标注或使用聚光灯，按 Esc 退出。演示不会录屏或生成文件。
-• 菜单栏支持按组调整顺序和显示项目。区域截图可延时 3、5 或 10 秒，方便截取菜单和悬停提示。
-• 截图编辑器新增「局部放大」。放大画布后，按住空格键拖动鼠标，或按住鼠标中键拖动，即可平移画布。
-• 修复圆角窗口截图加背景后出现直角阴影的问题，改进屏幕取字和检查更新时的错误提示。
+• 剪贴板采用双栏布局。选中本机视频或 GIF 后，按空格键就能播放或暂停，也可以拖动进度条定位。
+• 截图编辑器新增荧光笔和区域高亮，支持聚光和色块。底部可预览背景效果，常用样式可以保留。
+• 截图工具栏更紧凑。点左侧框选图标可重新框选并保留本次延时。滚动截图会提示可能遗漏的区域。
+• 叠放的悬浮预览可以双向翻看，截图对照可高亮差异。
+• 修复从预览打开设置、截图对照或编辑器后，窗口有时无法接收键盘操作的问题。改善演示时使用剪贴板的体验。
 
-演示马赛克固定在屏幕上，滚动页面或移动窗口可能露出原文。请提前隐藏敏感内容。取字后请核对 O、I、0、1 等易混字符。
+高亮会保留原文，隐藏敏感信息请使用「不透明遮盖」。系统取字仍可能混淆 O 与 0、I 与 1，复制编号时请核对。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.6/KitPetch-0.7.6.dmg" type="application/octet-stream" length="7751607" sparkle:edSignature="Z/BN7eABC1WnnlA3qB4pKSiwVxKlfXypDcWklXOeoVAfpeiLqEcOqJoFACHOuHD+4eru2kuTJcUrvrYa/T0/DQ=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7/KitPetch-0.7.7.dmg" type="application/octet-stream" length="7969833" sparkle:edSignature="H0m/1wGLVNY4jgm0jN/cahhFtNUztB1a8SaeHJPHfMOmELW5Xr02bXaViAgxMAfw1QnQ8gA3cw4wB9thHJ/iBg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: N3ecPvXtwhCC3Q9PLFUKYuMCQva25r1XCNbcb77Qp+Z2uupIOUaXsHC9Qq8/5qiZBo3NygNUOCvG+V8kwrluDw==
-length: 1887
+edSignature: UJFZrdRLMgsgHX/qmCr1p9uakK5hW3ybkYf3XUl4SVpG7yfqtPoXh75z8BAAG36JOWVJMw4mWZyi3NRhapMlDA==
+length: 1932
 -->
