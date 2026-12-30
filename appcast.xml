@@ -5,20 +5,24 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.7 Beta 5 · 修复区域截图工具栏重新框选</title>
-      <sparkle:version>81</sparkle:version>
+      <title>KitPetch 0.7.7 Beta 6 · 截图编辑新增荧光笔和区域高亮</title>
+      <sparkle:version>82</sparkle:version>
       <sparkle:shortVersionString>0.7.7</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.7 Beta 5（构建 81）
+      <description sparkle:format="plain-text"><![CDATA[0.7.7 Beta 6（Build 82）
 
-• 修复区域截图工具栏最左侧的框选图标点击无效。点一下即可清除当前选框，直接拖动重画。
-• 重新框选保留本次延时。清框后按回车不会误截，取消也不会改写上次确认的范围。
+截图编辑器新增两种标注工具。
+• 荧光笔可调颜色、线宽和不透明度。按住 Shift 起笔，可以画水平或竖直的线。
+• 区域高亮提供「聚光」和「色块」。聚光压暗框外，多个框可同时保留原色。色块只给框内上色。
+• 支持移动、撤销和重做。按住 Option 拖动可在已有标注上叠画。
+
+高亮仍会显示原文。处理敏感信息请使用「不透明遮盖」。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.5/KitPetch-0.7.7-beta.5.dmg" type="application/octet-stream" length="7943273" sparkle:edSignature="8uciJlIA+5Otd7FSph7Wam5VigZTmUUV6umzBVWITRMa1lECeLxXInHw2ZgCm3/ov5W+PS7CKgxppQvomTxwDg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.6/KitPetch-0.7.7-beta.6.dmg" type="application/octet-stream" length="7971202" sparkle:edSignature="S1YyzfkCd+VsdCYe+bBYb+HeTu46Hsfmy55jyA4ESYcFuKYPIlA3nQAg5/scBaOqgwFUMGoPD3+qrO3zFam3BA=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: YbaebBUIisnBXZ6iMvVmfA6MBkDcNs3pjAtpo/+/CnJuCDVqcNGWvno5xEPFiiYoGg6GuBx60iAeahmRBmKhCw==
-length: 1503
+edSignature: 4PGETQBm3mxcF1jmVgkplaS5HWUxAMSSssbMH4Ke2QpNWEUOenTkgGM1zu116qnx3hIgwsPKwRLMIIZxQeC+BA==
+length: 1705
 -->
