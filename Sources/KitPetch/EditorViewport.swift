@@ -8,12 +8,12 @@ struct EditorZoomLayout: Equatable {
     let viewport: CGSize
     let level: CGFloat
 
-    init(pixels: CGSize, viewport: CGSize, density: CGFloat, level: CGFloat) {
+    init(pixels: CGSize, viewport: CGSize, density: CGFloat, level: CGFloat, gutter: CGFloat = 44) {
         let ratio = level / max(density, 1)
         let size = CGSize(width: max(1, pixels.width * ratio), height: max(1, pixels.height * ratio))
         self.viewport = viewport
         self.level = level
-        page = CGSize(width: max(viewport.width, size.width + 44), height: max(viewport.height, size.height + 44))
+        page = CGSize(width: max(viewport.width, size.width + gutter), height: max(viewport.height, size.height + gutter))
         // An odd-sized image centered in an even-sized viewport lands on
         // a half pixel. Align the origin at 100% without changing its size.
         func centered(_ gap: CGFloat) -> CGFloat {
@@ -112,8 +112,9 @@ final class EditorViewport: NSScrollView {
         NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey(_:)),
                                                name: NSWindow.didResignKeyNotification, object: newWindow)
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            guard let self, let window, window.isKeyWindow, event.window === window,
-                  !isHiddenOrHasHiddenAncestor else { return event }
+            guard let self, let window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor else { return event }
+            if handleCloseKey(event, target: event.window ?? NSApp.keyWindow) { return nil }
+            guard event.window === window else { return event }
             return handlePanKey(event) ? nil : event
         }
     }
@@ -133,6 +134,22 @@ final class EditorViewport: NSScrollView {
               window?.attachedSheet == nil, stage.textDraft.wrappedValue == nil,
               !stage.colorPicking.wrappedValue else { return false }
         return canPan
+    }
+
+    // A full-screen Space transition can leave the app's Close menu item
+    // disabled even after this window receives keys. Use the native close
+    // action so the delegate can still protect unsaved work.
+    func handleCloseKey(_ event: NSEvent, target: NSWindow?) -> Bool {
+        guard event.type == .keyDown,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command,
+              event.charactersIgnoringModifiers?.lowercased() == "w",
+              let window, window.isKeyWindow, window.styleMask.contains(.closable),
+              target === window,
+              window.attachedSheet == nil, NSApp.modalWindow == nil,
+              !(window.firstResponder is NSText),
+              (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return false }
+        if !event.isARepeat { window.performClose(nil) }
+        return true
     }
 
     func handlePanKey(_ event: NSEvent) -> Bool {
@@ -219,7 +236,11 @@ final class EditorViewport: NSScrollView {
     private func position(level: CGFloat, anchor: CGPoint? = nil, location: CGPoint? = nil) {
         let visible = contentView.bounds
         guard let stage = surface.stage, !visible.isEmpty, !crop.isEmpty else { return }
-        let next = EditorZoomLayout(pixels: crop.size, viewport: visible.size, density: stage.displayScale, level: level)
+        // Compact film mode uses a smaller fit inset. Do not introduce a
+        // scroll range (or clip a portrait image) at Fit to Window.
+        let filmFit = stage.backgroundPanelOpen && stage.zoom.wrappedValue == nil && level == stage.fit
+        let next = EditorZoomLayout(pixels: crop.size, viewport: visible.size, density: stage.displayScale,
+                                    level: level, gutter: filmFit ? 16 : 44)
         guard geometry != next else { return }
         let focus = anchor ?? geometry?.imageAnchor(at: CGPoint(x: visible.midX, y: visible.midY))
             ?? CGPoint(x: 0.5, y: 0.5)

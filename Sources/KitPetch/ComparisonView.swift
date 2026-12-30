@@ -99,6 +99,9 @@ struct ComparisonView: View {
                     Label("重叠区域", systemImage: "rectangle.on.rectangle")
                     Text(verbatim: "\(Int(split.overlap.width)) × \(Int(split.overlap.height)) px")
                         .foregroundStyle(KP.muted)
+                    if let pair = session.workspace {
+                        ComparisonDifferenceButton(pair: pair, compact: size.width < 900)
+                    }
                 } else {
                     Label("当前截图", systemImage: "photo")
                     Text(verbatim: "\(session.current.width) × \(session.current.height) px").foregroundStyle(KP.muted)

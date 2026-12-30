@@ -4,7 +4,7 @@ import Darwin
 /// Content coordinates are native pixels with a bottom-left origin. Controls
 /// use points so the same preset works for Retina and standard displays.
 struct ShotBackground: Equatable, Sendable {
-    enum Style: Equatable, Sendable {
+    enum Style: Equatable, Sendable, Codable {
         case none, transparent, gradient(Int), solid(UInt32), image, wallpaper
     }
 
@@ -23,6 +23,11 @@ struct ShotBackground: Equatable, Sendable {
 
     static let none = ShotBackground()
     static let wallpaper = ShotBackground(style: .wallpaper)
+    static let ratios: [(String, CGFloat)] = [
+        ("1∶1", 1), ("4∶3", 4/3), ("3∶2", 3/2), ("16∶9", 16/9),
+        ("3∶4", 3/4), ("2∶3", 2/3), ("9∶16", 9/16)
+    ]
+
     static let gradientNames = palettes.map { $0.0 }
 
     init(style: Style = .none, padding: CGFloat = 48, cornerRadius: CGFloat = 12,

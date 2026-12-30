@@ -9,7 +9,7 @@ struct ImageEditorLayout {
     static let groups: [[EditorTool]] = [
         [.select, .crop],
         [.rect, .filledRect, .ellipse, .line, .arrow],
-        [.text, .number, .pen, .mask, .magnifier]
+        [.text, .number, .highlighter, .highlight, .pen, .mask, .magnifier]
     ]
 
     let compact: Bool
@@ -67,11 +67,15 @@ struct ImageEditorView: View {
     @EditorState private var brush = EditorBrush()
     @EditorState private var selected: UUID?
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.locale) private var locale
+    private var t: BackgroundText { BackgroundText(locale) }
     @EditorState private var zoom: CGFloat?
     @EditorState private var editing: EditorMark?
     @EditorState private var renderFailed = false
     @EditorState private var showBackground = false
     @EditorState private var backgroundOrigin: EditorDocument?
+    private let backgroundMemory: EditorBackgroundMemory?
+    @EditorState private var rememberBackground: Bool
     @EditorState private var selectingFiles = false
     @EditorState private var loading = false
     @EditorState private var importIssue: String?
@@ -82,6 +86,7 @@ struct ImageEditorView: View {
          cancel: @escaping () -> Void,
          copyOnly: ((NSImage) -> Bool)? = nil, canExport: @escaping () -> Bool = { true },
          onDirty: @escaping (Bool) -> Void = { _ in }, background: ShotBackground = .none,
+         backgroundMemory: EditorBackgroundMemory? = nil, reuseStyle: Bool = false,
          recapture: Recapture? = nil, backgroundPanelOpen: Bool = false,
          copyColor: ((String) -> Bool)? = nil) {
         self.output = output
@@ -91,8 +96,13 @@ struct ImageEditorView: View {
         self.onDirty = onDirty
         self.recapture = recapture
         self.copyColor = copyColor
-        _document = State(initialValue: EditorDocument(image: image, background: background))
+        self.backgroundMemory = backgroundMemory
+        let remembered = backgroundMemory?.remembered
+        _rememberBackground = State(initialValue: remembered != nil)
+        _document = State(initialValue: EditorDocument(image: image, background: background,
+                                                        remembered: reuseStyle ? remembered : nil))
         _showBackground = State(initialValue: backgroundPanelOpen)
+        if backgroundPanelOpen { _brush = State(initialValue: EditorBrush(tool: .select)) }
     }
 
     private var activeMark: EditorMark? { editing ?? document.state.marks.first { $0.id == selected } }
@@ -107,31 +117,36 @@ struct ImageEditorView: View {
     var body: some View {
         GeometryReader { frame in
             let layout = ImageEditorLayout(size: frame.size)
-            let area = CGSize(width: layout.viewport.width - (showBackground ? 252 : 0), height: layout.viewport.height)
+            // Borrow the unused inspector space. The canvas keeps the same
+            // origin and scale when a mouse-down reveals mark controls.
+            let compactFilm = layout.compact || layout.viewport.width < 760
+            let panelHeight = EditorBackgroundPanel.height(compact: compactFilm)
+            let inset: CGFloat = compactFilm ? 8 : 12
+            let filmHeight = panelHeight + inset
+            let area = CGSize(width: layout.viewport.width, height: layout.viewport.height +
+                              (showBackground ? layout.styleHeight - filmHeight : 0))
+            let fitMargin: CGFloat = showBackground && compactFilm ? 18 : 50
             let crop = document.layout.size
             // Fit and manual zoom use image pixels, even across displays.
-            let fit = max(0.001, min(1, (area.width - 50) * displayScale / crop.width,
-                                      (area.height - 50) * displayScale / crop.height))
+            let fit = max(0.001, min(1, (area.width - fitMargin) * displayScale / crop.width,
+                                      (area.height - fitMargin) * displayScale / crop.height))
             VStack(spacing: 0) {
                 header(compact: layout.compact)
                 HStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        HStack(spacing: 0) {
-                            if showBackground {
-                                EditorBackgroundPanel(background: backgroundBinding, close: { setPanel(false) },
-                                                      onInteraction: backgroundInteraction)
-                                    .padding(.leading, 10).padding(.trailing, 6).padding(.vertical, 10)
-                                    .frame(height: area.height)
-                                    .transition(.opacity)
-                            }
-                            canvas(area: area, fit: fit)
+                        canvas(area: area, fit: fit)
+                        if showBackground {
+                            EditorBackgroundPanel(background: backgroundBinding, document: document,
+                                                  compact: compactFilm, close: { setPanel(false) },
+                                                  onInteraction: backgroundInteraction, remember: rememberBinding,
+                                                  inspector: hasInspector ? AnyView(contextBar(compact: compactFilm)) : nil,
+                                                  returnToFilm: { setPanel(true) })
+                                .padding(.horizontal, inset).padding(.bottom, inset)
+                                .frame(width: area.width, height: filmHeight)
+                        } else {
+                            contextBar(compact: layout.compact)
+                                .frame(width: area.width, height: layout.styleHeight, alignment: .top)
                         }
-                        ZStack {
-                            if colorPicking { colorHint(compact: layout.compact) }
-                            else if let photo = activeMark, photo.photo != nil { photoBar(photo, compact: layout.compact) }
-                            else if let tool = optionTool { styleBar(tool, compact: layout.compact) }
-                        }
-                        .frame(width: layout.viewport.width, height: layout.styleHeight, alignment: .top)
                     }
                     tools(layout)
                         .disabled(document.original == nil)
@@ -149,6 +164,13 @@ struct ImageEditorView: View {
         .onDisappear { dragSession = nil }
         .onChange(of: document.state.crop) { _, _ in zoom = nil }
         .onChange(of: hasChanges) { _, dirty in onDirty(dirty) }
+        // Observe completed gestures (including undo and redo), not every tick
+        // of a slider or an automatic refresh of a window's wallpaper.
+        .onChange(of: backgroundOrigin?.state.background ?? document.state.background) { old, new in
+            guard rememberBackground else { return }
+            if old.style == .wallpaper, new.style == .wallpaper, old.imagePixels !== new.imagePixels { return }
+            backgroundMemory?.save(new)
+        }
         .onExitCommand {
             if colorPicking { colorPicking = false; colorMessage = nil }
             else if editing != nil { finishText(false) }
@@ -162,26 +184,39 @@ struct ImageEditorView: View {
                 if (error as? CocoaError)?.code != .userCancelled { importIssue = error.localizedDescription }
             }
         }
-        .alert("无法添加图片", isPresented: Binding(get: { importIssue != nil }, set: { if !$0 { importIssue = nil } })) {
-            Button("好", role: .cancel) {}
+        .alert(t("无法添加图片"), isPresented: Binding(get: { importIssue != nil }, set: { if !$0 { importIssue = nil } })) {
+            Button(t("好"), role: .cancel) {}
         } message: {
             Text(importIssue ?? "")
         }
-        .alert("无法生成图片", isPresented: $renderFailed) {
-            Button("好", role: .cancel) {}
+        .alert(t("无法生成图片"), isPresented: $renderFailed) {
+            Button(t("好"), role: .cancel) {}
         } message: {
-            Text("编辑内容已保留。请尝试缩小留白、更改画布比例或裁剪后再次输出。")
+            Text(t("编辑内容已保留。请尝试缩小留白、更改画布比例或裁剪后再次输出。"))
+        }
+    }
+
+    private var hasInspector: Bool { colorPicking || activeMark?.photo != nil || optionTool != nil }
+
+    @ViewBuilder private func contextBar(compact: Bool) -> some View {
+        ZStack {
+            if colorPicking { colorHint(compact: compact) }
+            else if let photo = activeMark, photo.photo != nil { photoBar(photo, compact: compact) }
+            else if let tool = optionTool { styleBar(tool, compact: compact) }
         }
     }
 
     @ViewBuilder private func canvas(area: CGSize, fit: CGFloat) -> some View {
         Group {
             if document.original == nil {
-                ContentUnavailableView("无法打开图片", systemImage: "photo.badge.exclamationmark",
-                                       description: Text("未能读取图像像素，请重新截图。"))
+                ContentUnavailableView {
+                    Label(t("无法打开图片"), systemImage: "photo.badge.exclamationmark")
+                } description: {
+                    Text(t("未能读取图像像素，请重新截图。"))
+                }
             } else {
-                EditorCanvas(document: $document, selected: $selected, brush: brush,
-                             zoom: $zoom, fit: fit, displayScale: displayScale,
+                EditorCanvas(document: $document, selected: $selected, brush: drawingBrush,
+                             zoom: $zoom, fit: fit, displayScale: displayScale, backgroundPanelOpen: showBackground,
                              textDraft: $editing, finishText: finishText, colorPicking: $colorPicking,
                              didPickColor: pickedColor, editText: beginText)
                     .dropDestination(for: URL.self) { urls, _ in
@@ -204,7 +239,7 @@ struct ImageEditorView: View {
                     }
                     .overlay(alignment: .bottom) {
                         if !document.layout.isValid {
-                            Text("画布过大，请减少留白或调整比例")
+                            Text(t("画布过大，请减少留白或调整比例"))
                                 .font(.callout).padding(8).background(.regularMaterial, in: Capsule())
                         }
                     }
@@ -220,13 +255,13 @@ struct ImageEditorView: View {
                 Button { undo() } label: {
                     Image(systemName: "arrow.uturn.backward").frame(width: 36, height: 32)
                 }
-                .help("撤销  ⌘Z").accessibilityLabel("撤销")
+                .help(t("撤销") + "  ⌘Z").accessibilityLabel(t("撤销"))
                 .keyboardShortcut(editing == nil ? KeyboardShortcut("z", modifiers: .command) : nil)
                 .disabled(!document.canUndo && editing == nil)
                 Button { selected = nil; document.redo() } label: {
                     Image(systemName: "arrow.uturn.forward").frame(width: 36, height: 32)
                 }
-                .help("重做  ⇧⌘Z").accessibilityLabel("重做")
+                .help(t("重做") + "  ⇧⌘Z").accessibilityLabel(t("重做"))
                 .keyboardShortcut(editing == nil ? KeyboardShortcut("z", modifiers: [.command, .shift]) : nil)
                 .disabled(!document.canRedo || editing != nil)
                 Divider().frame(height: 18).padding(.horizontal, 5)
@@ -235,7 +270,8 @@ struct ImageEditorView: View {
                     Image(systemName: "photo.on.rectangle").frame(width: 36, height: 32)
                 }
                 .buttonStyle(EditorIconStyle(chosen: showBackground))
-                .accessibilityLabel("背景").help("背景 · 渐变、纯色、壁纸和自选图片")
+                .accessibilityIdentifier("editor.background.open")
+                .accessibilityLabel(t("背景")).help(t("背景 · 渐变、纯色、壁纸和自选图片"))
                 .accessibilityAddTraits(showBackground ? .isSelected : [])
             }
             .buttonStyle(EditorIconStyle())
@@ -244,35 +280,35 @@ struct ImageEditorView: View {
             .background(Color.primary.opacity(0.055), in: Capsule())
             .disabled(document.original == nil || loading)
         } secondary: {
-            Button("仅复制") {
+            Button(t("仅复制")) {
                 if let copyOnly, let result = render() { _ = copyOnly(result) }
             }
             .disabled(copyOnly == nil || document.original == nil || loading)
             .keyboardShortcut(editing == nil ? KeyboardShortcut("c", modifiers: .command) : nil)
-            .help("仅复制图片  ⌘C").accessibilityLabel("仅复制图片")
+            .help(t("仅复制图片") + "  ⌘C").accessibilityLabel(t("仅复制图片"))
         }
     }
 
     private var addMenu: some View {
         Menu {
-            Section("添加截图") {
-                Button("截取区域…", systemImage: "rectangle.dashed") { capture(.area) }
-                Button("截取窗口…", systemImage: "macwindow") { capture(.window) }
-                Button("截取屏幕…", systemImage: "display") { capture(.screen) }
+            Section(t("添加截图")) {
+                Button(t("截取区域…"), systemImage: "rectangle.dashed") { capture(.area) }
+                Button(t("截取窗口…"), systemImage: "macwindow") { capture(.window) }
+                Button(t("截取屏幕…"), systemImage: "display") { capture(.screen) }
             }.disabled(recapture == nil)
             Divider()
-            Button("从文件添加…", systemImage: "folder") {
+            Button(t("从文件添加…"), systemImage: "folder") {
                 finishText(true)
                 selectingFiles = true
             }.keyboardShortcut("o", modifiers: .command)
-            Button("粘贴图片", systemImage: "doc.on.clipboard") {
+            Button(t("粘贴图片"), systemImage: "doc.on.clipboard") {
                 do { load(try ClipboardService.editorInput()) }
                 catch { importIssue = error.localizedDescription }
             }.keyboardShortcut(editing == nil ? KeyboardShortcut("v", modifiers: .command) : nil)
             Divider()
-            Picker("添加方式", selection: $placement) {
+            Picker(t("添加方式"), selection: $placement) {
                 ForEach(PhotoPlacement.allCases, id: \.self) { mode in
-                    Label(mode.rawValue, systemImage: mode.symbol).tag(mode)
+                    Label(t(mode.rawValue), systemImage: mode.symbol).tag(mode)
                 }
             }.pickerStyle(.inline)
         } label: {
@@ -283,7 +319,7 @@ struct ImageEditorView: View {
             .frame(width: 36, height: 32).contentShape(Rectangle())
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(EditorIconStyle()).fixedSize()
-        .accessibilityLabel("添加图片").help("添加图片 · 补截、从文件添加或粘贴")
+        .accessibilityLabel(t("添加图片")).help(t("添加图片 · 补截、从文件添加或粘贴"))
     }
 
     private func capture(_ mode: CaptureMode) {
@@ -331,6 +367,14 @@ struct ImageEditorView: View {
         zoom = nil
     }
 
+    private var rememberBinding: Binding<Bool>? {
+        guard let backgroundMemory else { return nil }
+        return Binding(get: { rememberBackground }, set: { enabled in
+            rememberBackground = enabled
+            backgroundMemory.save(enabled ? document.state.background : nil)
+        })
+    }
+
     private func backgroundInteraction(_ active: Bool) {
         backgroundOrigin = active ? document : nil
     }
@@ -375,13 +419,13 @@ struct ImageEditorView: View {
 
     private func photoBar(_ mark: EditorMark, compact: Bool) -> some View {
         HStack(spacing: compact ? 10 : 14) {
-            Text("图片")
+            Text(t("图片"))
             Text("\(Int(mark.bounds.width.rounded())) × \(Int(mark.bounds.height.rounded())) px")
                 .monospacedDigit().foregroundStyle(KP.muted)
             Divider().frame(height: 20)
-            Button("置顶", systemImage: "square.2.layers.3d.top.filled") { document.reorderPhoto(mark.id, front: true) }
+            Button(t("置顶"), systemImage: "square.2.layers.3d.top.filled") { document.reorderPhoto(mark.id, front: true) }
                 .disabled(document.state.photos.last?.id == mark.id)
-            Button("置底", systemImage: "square.2.layers.3d.bottom.filled") { document.reorderPhoto(mark.id, front: false) }
+            Button(t("置底"), systemImage: "square.2.layers.3d.bottom.filled") { document.reorderPhoto(mark.id, front: false) }
                 .disabled(document.state.photos.first?.id == mark.id)
             Divider().frame(height: 20)
             EditorDeleteMark { document.delete(id: mark.id); selected = nil }
@@ -448,51 +492,53 @@ struct ImageEditorView: View {
         }
         .buttonStyle(EditorIconStyle(chosen: colorPicking))
         .frame(width: size, height: size)
-        .accessibilityLabel("取色")
+        .accessibilityLabel(t("取色"))
         .accessibilityAddTraits(colorPicking ? .isSelected : [])
         .disabled(editing != nil || loading || copyColor == nil)
-        .help(editing != nil ? "请先结束文字编辑再取色" : "取色 · 单击图片复制像素的 sRGB 色值")
+        .help(editing != nil ? t("请先结束文字编辑再取色") : t("取色 · 单击图片复制像素的 sRGB 色值"))
     }
 
     private func colorHint(compact: Bool) -> some View {
         HStack(spacing: 12) {
-            Label("点按像素复制色值", systemImage: "eyedropper")
+            Label(t("点按像素复制色值"), systemImage: "eyedropper")
             Text("sRGB  #RRGGBB").font(.system(size: 12, design: .monospaced)).foregroundStyle(KP.muted)
             Divider().frame(height: 18)
-            Button("取消  Esc") { colorPicking = false; colorMessage = nil }.buttonStyle(.plain)
+            Button(t("取消") + "  Esc") { colorPicking = false; colorMessage = nil }.buttonStyle(.plain)
         }
         .editorBar(compact: compact)
     }
 
     private func pickedColor(_ hex: String?) {
-        guard let hex else { colorMessage = "像素完全透明，未复制"; return }
+        guard let hex else { colorMessage = t("像素完全透明，未复制"); return }
         if canExport(), copyColor?(hex) == true {
-            colorMessage = "已复制 " + hex
+            colorMessage = t("已复制") + " " + hex
         } else {
-            colorMessage = "未能复制色值，请重试"
+            colorMessage = t("未能复制色值，请重试")
         }
     }
 
     private func toolName(_ tool: EditorTool) -> String {
         switch tool {
-        case .mask: RecordingStrings.text("mask.name", table: "Editor")
-        case .magnifier: RecordingStrings.text("magnifier.name", table: "Editor")
-        default: tool.rawValue
+        case .mask: RecordingStrings.text("mask.name", table: "Editor", language: locale.identifier)
+        case .magnifier: RecordingStrings.text("magnifier.name", table: "Editor", language: locale.identifier)
+        default: t(tool.rawValue)
         }
     }
 
     private func toolHint(_ tool: EditorTool) -> String {
         let hint: String
         switch tool {
-        case .magnifier: return RecordingStrings.text("magnifier.hint", table: "Editor")
-        case .crop: return "裁剪 · 拖出需要保留的区域"
-        case .select: return RecordingStrings.text("select.hint", table: "Editor")
-        case .mask: return RecordingStrings.text("mask.hint", table: "Editor")
-        case .number: hint = "编号 · 单击放置连续编号"
-        case .text: hint = "文字 · 在图上输入，拖动边框调整区域，回车换行，⌘↩ 完成"
-        default: hint = tool.rawValue
+        case .magnifier: return RecordingStrings.text("magnifier.hint", table: "Editor", language: locale.identifier)
+        case .crop: return t("裁剪 · 拖出需要保留的区域")
+        case .select: return RecordingStrings.text("select.hint", table: "Editor", language: locale.identifier)
+        case .mask: return RecordingStrings.text("mask.hint", table: "Editor", language: locale.identifier)
+        case .number: hint = t("编号 · 单击放置连续编号")
+        case .highlighter: return RecordingStrings.text("highlighter.hint", table: "Editor", language: locale.identifier)
+        case .highlight: return RecordingStrings.text("highlight.hint", table: "Editor", language: locale.identifier)
+        case .text: hint = t("文字 · 在图上输入，拖动边框调整区域，回车换行，⌘↩ 完成")
+        default: hint = t(tool.rawValue)
         }
-        return hint + "\n直接拖动可移动标注，按住 ⌥ 可在标注上继续绘制"
+        return hint + "\n" + t("直接拖动可移动标注，按住 ⌥ 可在标注上继续绘制")
     }
 
     private var optionTool: EditorTool? {
@@ -511,6 +557,8 @@ struct ImageEditorView: View {
         case .text: return .text
         case .number: return .number
         case .pen: return .pen
+        case .highlighter: return .highlighter
+        case .highlight: return .highlight
         case .solid, .mosaic, .blur: return .mask
         }
     }
@@ -530,11 +578,60 @@ struct ImageEditorView: View {
         })
     }
 
-    private var inkBinding: Binding<EditorInk> {
-        Binding(get: { activeMark?.ink ?? (optionTool == .mask ? brush.coverInk : brush.ink) }, set: { ink in
-            if brush.tool == optionTool {
-                if brush.tool == .mask { brush.coverInk = ink } else { brush.ink = ink }
+    private var spotlight: EditorMark? {
+        document.state.marks.first { $0.kind == .highlight && $0.highlightStyle == .spotlight }
+    }
+
+    // All focus areas share one backdrop. Inherit its current strength even
+    // after undo, or when switching back from a tinted rectangle.
+    private var drawingBrush: EditorBrush {
+        var next = brush
+        if brush.tool == .highlight, brush.highlightStyle == .spotlight, let spotlight {
+            next.highlightOpacity = spotlight.highlightOpacity
+        }
+        return next
+    }
+
+    private var highlightStyle: Binding<EditorHighlightStyle> {
+        Binding(get: { activeMark?.highlightStyle ?? brush.highlightStyle }, set: { mode in
+            guard optionTool == .highlight else { return }
+            if brush.tool == .highlight { brush.highlightStyle = mode }
+            if var mark = activeMark {
+                mark.highlightStyle = mode
+                if mode == .spotlight, let spotlight { mark.highlightOpacity = spotlight.highlightOpacity }
+                document.put(mark)
             }
+        })
+    }
+
+    private func highlightOpacity(for tool: EditorTool) -> Binding<CGFloat> {
+        Binding(get: {
+            if let mark = activeMark { return mark.highlightOpacity }
+            return tool == .highlighter ? brush.highlighterOpacity : drawingBrush.highlightOpacity
+        }, set: { amount in
+            guard optionTool == tool else { return }
+            if brush.tool == tool {
+                if tool == .highlighter { brush.highlighterOpacity = amount }
+                else { brush.highlightOpacity = amount }
+            }
+            let isSpotlight = tool == .highlight && highlightStyle.wrappedValue == .spotlight
+            if var mark = activeMark ?? (isSpotlight ? spotlight : nil) {
+                mark.highlightOpacity = amount
+                document.put(mark)
+            }
+        })
+    }
+
+    private var inkBinding: Binding<EditorInk> {
+        let value: Binding<EditorInk>
+        switch optionTool {
+        case .mask: value = $brush.coverInk
+        case .highlighter: value = $brush.highlighterInk
+        case .highlight: value = $brush.highlightInk
+        default: value = $brush.ink
+        }
+        return Binding(get: { activeMark?.ink ?? value.wrappedValue }, set: { ink in
+            if brush.tool == optionTool { value.wrappedValue = ink }
             if var mark = activeMark {
                 mark.ink = ink
                 if editing != nil { editing = mark } else { document.put(mark) }
@@ -565,7 +662,11 @@ struct ImageEditorView: View {
     }
 
     @ViewBuilder private func styleBar(_ tool: EditorTool, compact: Bool) -> some View {
-        if tool == .mask {
+        if tool == .highlighter || tool == .highlight {
+            EditorHighlightOptions(tool: tool, mode: highlightStyle, ink: inkBinding,
+                                   width: weightBinding($brush.highlighterWidth),
+                                   opacity: highlightOpacity(for: tool), compact: compact, delete: deleteSelection)
+        } else if tool == .mask {
             EditorMaskOptions(mode: maskMode, ink: inkBinding, block: weightBinding($brush.block),
                               blurRadius: weightBinding($brush.blurRadius), compact: compact,
                               delete: deleteSelection)
@@ -576,20 +677,20 @@ struct ImageEditorView: View {
                 EditorPalette(selection: inkBinding)
                 sizeControl(for: tool)
                 if tool == .text {
-                    Toggle("边框", isOn: textBorderBinding)
+                    Toggle(t("边框"), isOn: textBorderBinding)
                         .toggleStyle(.switch).controlSize(.small)
-                        .accessibilityLabel("文字边框").help("用文字颜色绘制外框，复制和导出时保留")
+                        .accessibilityLabel(t("文字边框")).help(t("用文字颜色绘制外框，复制和导出时保留"))
                 }
                 if editing != nil {
                     Divider().frame(height: 22)
                     Button { finishText(false) } label: { Image(systemName: "xmark") }
-                        .buttonStyle(EditorIconStyle()).accessibilityLabel("取消文字").help("取消文字  Esc")
+                        .buttonStyle(EditorIconStyle()).accessibilityLabel(t("取消文字")).help(t("取消文字") + "  Esc")
                     Button { finishText(true) } label: { Image(systemName: "checkmark").foregroundStyle(KP.accent) }
-                        .buttonStyle(EditorIconStyle()).accessibilityLabel("完成文字").help("完成文字  ⌘↩")
+                        .buttonStyle(EditorIconStyle()).accessibilityLabel(t("完成文字")).help(t("完成文字") + "  ⌘↩")
                 } else if let mark = activeMark, let delete = deleteSelection {
                     Divider().frame(height: 22)
                     if mark.label != nil {
-                        Button("编辑文字") { beginText(mark) }.buttonStyle(.plain)
+                        Button(t("编辑文字")) { beginText(mark) }.buttonStyle(.plain)
                     }
                     EditorDeleteMark(action: delete).buttonStyle(EditorIconStyle())
                 }
@@ -607,23 +708,23 @@ struct ImageEditorView: View {
                 else { brush.magnification = ratio }
             })
             let choices = Set(EditorMagnifier.levels.filter { $0 <= limit } + [selection.wrappedValue]).sorted()
-            Picker(RecordingStrings.text("magnifier.factor", table: "Editor"), selection: selection) {
+            Picker(RecordingStrings.text("magnifier.factor", table: "Editor", language: locale.identifier), selection: selection) {
                 ForEach(choices, id: \.self) { factor in
                     Text("\(Double(factor).formatted(.number.precision(.fractionLength(0...2))))×").tag(factor)
                 }
             }
             .fixedSize()
-            .help(RecordingStrings.text(limit < 8 ? "magnifier.fit" : "magnifier.hint", table: "Editor"))
+            .help(RecordingStrings.text(limit < 8 ? "magnifier.fit" : "magnifier.hint", table: "Editor", language: locale.identifier))
         case .text:
-            EditorSizePicker(name: "字号", selection: weightBinding($brush.fontSize),
+            EditorSizePicker(name: t("字号"), selection: weightBinding($brush.fontSize),
                              choices: [12, 14, 16, 18, 22, 26, 32, 40, 48, 64, 80])
         case .number:
             let crop = document.state.crop
             let limit = min(crop.width, crop.height) / document.scale
-            EditorSizePicker(name: "直径", selection: weightBinding($brush.numberSize, limit: limit),
+            EditorSizePicker(name: t("直径"), selection: weightBinding($brush.numberSize, limit: limit),
                              choices: [18, 22, 28, 36, 48, 60], limit: limit)
         case .line, .rect, .arrow, .ellipse, .pen:
-            EditorSizePicker(name: "线宽", selection: weightBinding($brush.width),
+            EditorSizePicker(name: t("线宽"), selection: weightBinding($brush.width),
                              choices: [1, 2, 3, 4, 5, 6, 8, 10, 12])
         default: EmptyView()
         }
@@ -655,7 +756,7 @@ struct ImageEditorView: View {
                 Spacer()
                 // Moving a mark changes the style bar, but the next drag still uses the chosen tool.
                 if brush.tool == .mask, !document.state.marks.isEmpty, !colorPicking, editing == nil {
-                    Text(RecordingStrings.text("mask.overlayHint", table: "Editor"))
+                    Text(RecordingStrings.text("mask.overlayHint", table: "Editor", language: locale.identifier))
                         .font(.system(size: 12))
                         .foregroundStyle(KP.muted)
                 }
@@ -666,17 +767,17 @@ struct ImageEditorView: View {
                         .frame(width: 34, height: 34)
                         .foregroundStyle(Color.primary)
                 }
-                .help("置顶贴图")
-                .accessibilityLabel("置顶贴图")
+                .help(t("置顶贴图"))
+                .accessibilityLabel(t("置顶贴图"))
             }
             .buttonStyle(EditorIconStyle())
-            Label("拖出图片", systemImage: "arrow.up.forward.square")
+            Label(t("拖出图片"), systemImage: "arrow.up.forward.square")
                 .foregroundStyle(KP.muted)
                 .padding(.horizontal, 12)
                 .frame(height: 30)
                 .contentShape(Capsule())
-                .help("拖出编辑后的 PNG 图片 · " + size)
-                .accessibilityLabel("拖出编辑后的图片，" + size)
+                .help(t("拖出编辑后的 PNG 图片") + " · " + size)
+                .accessibilityLabel(t("拖出编辑后的图片") + " · " + size)
                 .onDrag { dragProvider() }
         }
         .disabled(document.original == nil)
@@ -691,28 +792,28 @@ struct ImageEditorView: View {
                 Image(systemName: "minus").frame(width: 27, height: 27).contentShape(Rectangle())
             }
             .disabled(level <= 0.1)
-            .accessibilityLabel("缩小").help("缩小")
+            .accessibilityLabel(t("缩小")).help(t("缩小"))
             Menu {
-                Button("适合窗口") { zoom = nil }
-                Button("实际像素（100%）") { zoom = 1 }
+                Button(t("适合窗口")) { zoom = nil }
+                Button(t("实际像素（100%）")) { zoom = 1 }
                     .keyboardShortcut("1", modifiers: .command)
                 Divider()
                 ForEach(zoomSteps.filter { $0 != 1 }, id: \.self) { step in
                     Button("\(Int(step * 100))%") { zoom = step }
                 }
             } label: {
-                Text(zoom == nil ? "适合窗口" : (level < 0.01 ? "<1%" : "\(Int((level * 100).rounded()))%"))
+                Text(zoom == nil ? t("适合窗口") : (level < 0.01 ? "<1%" : "\(Int((level * 100).rounded()))%"))
                     .font(.system(size: 12, weight: .medium)).monospacedDigit()
                     .frame(minWidth: 37)
             }
             .menuStyle(.borderlessButton).frame(width: 92)
-            .accessibilityLabel("缩放比例")
-            .help(RecordingStrings.text("zoom.hint", table: "Editor"))
+            .accessibilityLabel(t("缩放比例"))
+            .help(RecordingStrings.text("zoom.hint", table: "Editor", language: locale.identifier))
             Button { zoom = zoomSteps.first { $0 > level + 0.001 } } label: {
                 Image(systemName: "plus").frame(width: 27, height: 27).contentShape(Rectangle())
             }
             .disabled(level >= 8)
-            .accessibilityLabel("放大").help("放大")
+            .accessibilityLabel(t("放大")).help(t("放大"))
         }
         .tint(.primary)
         .buttonStyle(EditorIconStyle())
@@ -788,7 +889,66 @@ private extension View {
     }
 }
 
+struct EditorHighlightOptions: View {
+    @Environment(\.locale) private var locale
+    private var t: BackgroundText { BackgroundText(locale) }
+    let tool: EditorTool
+    @Binding var mode: EditorHighlightStyle
+    @Binding var ink: EditorInk
+    @Binding var width: CGFloat
+    @Binding var opacity: CGFloat
+    let compact: Bool
+    var delete: (() -> Void)? = nil
+
+    var body: some View {
+        let spotlight = tool == .highlight && mode == .spotlight
+        let strength = spotlight ? t("压暗程度") : t("不透明度")
+        let levels: [CGFloat] = [0.15, 0.25, 0.35, tool == .highlighter ? 0.42 : 0.45, 0.55, 0.65, 0.75, 0.85]
+        HStack(spacing: compact ? 8 : 10) {
+            if tool == .highlight {
+                Picker(t("区域高亮"), selection: $mode) {
+                    Text(t("聚光")).tag(EditorHighlightStyle.spotlight)
+                    Text(t("色块")).tag(EditorHighlightStyle.tint)
+                }
+                .labelsHidden().pickerStyle(.segmented).frame(width: 142)
+                .accessibilityLabel(t("区域高亮"))
+                .help(t("区域高亮 · 拖动框选，可压暗四周或给框内上色"))
+                Divider().frame(height: 22)
+            }
+            // Keep the mode selector still when switching between spotlight and tint.
+            Group {
+                if spotlight {
+                    Text(t("框内保留原色")).foregroundStyle(.secondary)
+                } else {
+                    EditorPalette(selection: $ink, highlighting: true)
+                }
+            }
+            .frame(width: EditorPalette.highlightWidth)
+            Divider().frame(height: 22)
+            if tool == .highlighter {
+                EditorSizePicker(name: t("线宽"), selection: $width,
+                                 choices: [4, 6, 8, 12, 16, 18, 24, 32, 42, 56, 72, 96])
+            }
+            Text(strength).frame(width: 60, alignment: .trailing)
+            Picker(strength, selection: $opacity) {
+                ForEach(Set(levels + [opacity]).sorted(), id: \.self) { level in
+                    Text(verbatim: "\(Int((level * 100).rounded()))%").tag(level)
+                }
+            }
+            .labelsHidden().frame(width: 76).accessibilityLabel(strength)
+            .help(spotlight ? t("所有聚光区域共用同一压暗程度") : strength)
+            if let delete {
+                Divider().frame(height: 22)
+                EditorDeleteMark(action: delete).buttonStyle(EditorIconStyle())
+            }
+        }
+        .editorBar(compact: compact)
+    }
+}
+
 struct EditorMaskOptions: View {
+    @Environment(\.locale) private var locale
+    private var t: BackgroundText { BackgroundText(locale) }
     @Binding var mode: EditorMaskMode
     @Binding var ink: EditorInk
     @Binding var block: CGFloat
@@ -798,23 +958,23 @@ struct EditorMaskOptions: View {
 
     var body: some View {
         HStack(spacing: compact ? 10 : 14) {
-            Picker("遮盖方式", selection: $mode) {
-                ForEach(EditorMaskMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Picker(t("遮盖方式"), selection: $mode) {
+                ForEach(EditorMaskMode.allCases, id: \.self) { Text(t($0.rawValue)).tag($0) }
             }
             .labelsHidden().pickerStyle(.segmented)
             .frame(width: 234)
-            .accessibilityLabel("遮盖方式")
+            .accessibilityLabel(t("遮盖方式"))
             Divider().frame(height: 22)
             Group {
                 switch mode {
                 case .solid:
                     EditorPalette(selection: $ink)
                 case .mosaic:
-                    EditorSizePicker(name: "色块大小", selection: $block, choices: [6, 10, 14, 20, 28, 40],
-                                     hint: "敏感信息请用不透明遮盖")
+                    EditorSizePicker(name: t("色块大小"), selection: $block, choices: [6, 10, 14, 20, 28, 40],
+                                     hint: t("敏感信息请用不透明遮盖"))
                 case .blur:
-                    EditorSizePicker(name: "模糊半径", selection: $blurRadius, choices: [3, 5, 9, 14, 20],
-                                     hint: "敏感信息请用不透明遮盖")
+                    EditorSizePicker(name: t("模糊半径"), selection: $blurRadius, choices: [3, 5, 9, 14, 20],
+                                     hint: t("敏感信息请用不透明遮盖"))
                 }
             }
             // Keep all three segments stationary while swapping controls.
@@ -829,23 +989,31 @@ struct EditorMaskOptions: View {
 }
 
 private struct EditorDeleteMark: View {
+    @Environment(\.locale) private var locale
+    private var t: BackgroundText { BackgroundText(locale) }
     let action: () -> Void
 
     var body: some View {
         Button(role: .destructive, action: action) { Image(systemName: "trash") }
-            .help("删除标注").accessibilityLabel("删除标注")
+            .help(t("删除标注")).accessibilityLabel(t("删除标注"))
     }
 }
 
 struct EditorPalette: View {
+    @Environment(\.locale) private var locale
+    private var t: BackgroundText { BackgroundText(locale) }
     @Binding var selection: EditorInk
+    var highlighting = false
+    private static let highlights: [EditorInk] = [.yellow, .green, .blue, .purple, .red, .orange]
     private static let gap: CGFloat = 10
+    private static let highlightGap: CGFloat = 5
     private static let swatch: CGFloat = 24
-    static let width = CGFloat(EditorInk.allCases.count) * (swatch + gap) - gap
+    static let width = CGFloat(EditorInk.standard.count) * (swatch + gap) - gap
+    static let highlightWidth = CGFloat(highlights.count) * (swatch + highlightGap) - highlightGap
 
     var body: some View {
-        HStack(spacing: Self.gap) {
-            ForEach(EditorInk.allCases, id: \.self) { ink in
+        HStack(spacing: highlighting ? Self.highlightGap : Self.gap) {
+            ForEach(highlighting ? Self.highlights : EditorInk.standard, id: \.self) { ink in
                 let chosen = selection == ink
                 Button { selection = ink } label: {
                     Circle().fill(Color(nsColor: ink.color))
@@ -855,7 +1023,7 @@ struct EditorPalette: View {
                             if chosen {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(ink == .white ? Color.black : .white)
+                                    .foregroundStyle(ink == .white || ink == .yellow ? Color.black : .white)
                             }
                         }
                         .frame(width: Self.swatch, height: Self.swatch)
@@ -863,8 +1031,8 @@ struct EditorPalette: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(ink.rawValue)
-                .accessibilityLabel(ink.rawValue)
+                .help(t(ink.rawValue))
+                .accessibilityLabel(t(ink.rawValue))
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
         }

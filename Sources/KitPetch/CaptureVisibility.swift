@@ -61,6 +61,7 @@ extension AppController {
     var captureVisibility: CaptureVisibility {
         CaptureVisibility(panels: panels, showDesktopIcons: prefs.showDesktopIconsDuringCapture,
                           assistantWindows: assistant?.windowIDs ?? [],
+                          paletteWindows: capturePalette.lastWindowIDs,
                           currentExclusions: { [weak self] in self?.prefs.excluded ?? [] },
                           currentDesktopIcons: { [weak self] in self?.prefs.showDesktopIconsDuringCapture ?? false })
     }
@@ -88,6 +89,10 @@ struct CaptureVisibility {
     // The launcher is already ordered out. Exclude its windows from the
     // captured frame too, even if ScreenCaptureKit reports a stale snapshot.
     var assistantWindows: Set<CGWindowID> = []
+    // Snapshot both windows before the picker opens. ScreenCaptureKit may
+    // still list the dismissed panel or the hover hint on the first frame.
+    var paletteWindows: Set<CGWindowID> = []
+    var controlWindows: Set<CGWindowID> { assistantWindows.union(paletteWindows) }
     // A delayed selection allows interacting with Settings before acquisition.
     var currentExclusions: () -> Set<String> = { [] }
     var currentDesktopIcons: () -> Bool = { true }
@@ -102,7 +107,7 @@ struct CaptureVisibility {
 
     /// A single-window filter never contains the desktop or its icons.
     func checkWindow(_ id: CGWindowID) throws {
-        guard !assistantWindows.contains(id) else { throw Failure.controls }
+        guard !controlWindows.contains(id) else { throw Failure.controls }
         guard try !panels.hiddenPreviews().contains(id) else { throw Failure.previews }
     }
 
@@ -114,7 +119,7 @@ struct CaptureVisibility {
     }
 
     func mask(display: SCDisplay, content: SCShareableContent, excludeControls: Bool) throws -> Mask {
-        let hidden = try panels.hiddenPreviews().union(assistantWindows)
+        let hidden = try panels.hiddenPreviews().union(controlWindows)
         let desktop: DesktopIconMask?
         if showDesktopIcons {
             desktop = nil

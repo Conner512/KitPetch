@@ -124,6 +124,50 @@ import SwiftUI
     @Published private(set) var tool = Tool.move
     @Published private var brushInk = EditorInk.red
 
+    enum DifferenceState {
+        case off, computing, ready(ComparisonDifference), failed
+    }
+
+    let differenceRegion: ComparisonDifference.Region?
+    @Published private(set) var difference = DifferenceState.off
+    private var differenceTask: Task<Void, Never>?
+    private var cachedDifference: ComparisonDifference?
+
+    deinit { differenceTask?.cancel() }
+
+    func toggleDifference() {
+        switch difference {
+        case .ready, .computing:
+            differenceTask?.cancel()
+            differenceTask = nil
+            difference = .off
+        case .off, .failed:
+            guard let region = differenceRegion, let a = current.document.original,
+                  let b = history.document.original else { return }
+            if let cachedDifference { difference = .ready(cachedDifference); return }
+            difference = .computing
+            differenceTask = Task.detached(priority: .userInitiated) { [weak self] in
+                let result = ComparisonDifference(current: a, history: b, region: region)
+                await self?.finishDifference(result)
+            }
+        }
+    }
+
+    private func finishDifference(_ result: ComparisonDifference?) {
+        guard !Task.isCancelled else { return }
+        differenceTask = nil
+        cachedDifference = result
+        difference = result.map(DifferenceState.ready) ?? .failed
+    }
+
+    func preview(_ side: Side) -> EditorDocument.PreviewOverlay? {
+        guard case let .ready(result) = difference, let mask = result.mask else { return nil }
+        let rect = side == .current ? result.region.current : result.region.history
+        let frame = CGRect(x: rect.minX, y: document(side).state.crop.height - rect.maxY,
+                           width: rect.width, height: rect.height)
+        return EditorDocument.PreviewOverlay(image: mask, frame: frame)
+    }
+
     private var activeMark: EditorMark? {
         let pane = self[active]
         if let draft = pane.draft { return draft }
@@ -163,6 +207,9 @@ import SwiftUI
         } else {
             self.alignment = nil
         }
+        differenceRegion = ComparisonDifference.Region(current: CGSize(width: current.width, height: current.height),
+                                                        history: CGSize(width: old.width, height: old.height),
+                                                        alignment: alignment)
         history = Pane(old)
         self.current = Pane(current)
         if let marks {
@@ -367,7 +414,7 @@ import SwiftUI
         }), selected: Binding(get: { self[side].selected }, set: {
             self.activate(side)
             self[side].selected = $0
-        }), brush: brush, textDraft: Binding(get: { self[side].draft }, set: { self[side].draft = $0 }),
+        }), brush: brush, preview: preview(side), textDraft: Binding(get: { self[side].draft }, set: { self[side].draft = $0 }),
         finishText: { self.finishText(side, commit: $0) }, editText: {
             self.activate(side)
             self[side].selected = nil

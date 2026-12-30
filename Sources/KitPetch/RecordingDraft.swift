@@ -381,7 +381,7 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
         }
     }
 
-    func confirmDismiss(all: Bool) -> Bool {
+    func confirmDismiss(all: Bool, stack: Bool = false) -> Bool {
         guard let owner, !busy else { return false }
         if !all, restoration != nil, !recordingClipboard.isUpdating { return true }
         if !all && recordingClipboard.hasHistory && !recordingClipboard.isUpdating {
@@ -389,7 +389,7 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
                                 button: "关闭预览", secondary: "取消")
         }
         if all || recordingClipboard.isUpdating {
-            return owner.inform(all ? "关闭所有预览？" : "关闭录制预览？",
+            return owner.inform(stack ? "关闭此叠预览？" : all ? "关闭所有预览？" : "关闭录制预览？",
                                 "未保存且未能写入剪贴板历史的录制将无法恢复。",
                                 button: "关闭预览", secondary: "取消", destructive: true)
         }

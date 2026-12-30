@@ -26,11 +26,13 @@ struct KPEditorHeader<Leading: View, Secondary: View>: View {
     let done: () -> Void
     let image: Bool
     var editingText = false
+    @Environment(\.locale) private var locale
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let secondary: () -> Secondary
 
     var body: some View {
         GeometryReader { frame in
+            let t = BackgroundText(locale)
             let narrow = frame.size.width < 730
             let commandWidth: CGFloat = narrow ? 64 : 76
             let commandHeight: CGFloat = compact ? 30 : 34
@@ -41,15 +43,15 @@ struct KPEditorHeader<Leading: View, Secondary: View>: View {
                     Spacer(minLength: 0)
                     secondary()
                         .buttonStyle(CommandStyle(width: commandWidth, height: commandHeight))
-                    Button("另存为…", action: save)
+                    Button(image ? t("另存为…") : "另存为…", action: save)
                         .buttonStyle(CommandStyle(width: narrow ? 82 : 89, height: commandHeight))
                         .keyboardShortcut("s", modifiers: .command)
-                        .help("另存为…  ⌘S")
+                        .help(image ? t("另存为…") + "  ⌘S" : "另存为…  ⌘S")
                         .disabled(!canExport)
-                    Button("完成", action: done)
+                    Button(image ? t("完成") : "完成", action: done)
                         .buttonStyle(CommandStyle(width: commandWidth, height: commandHeight, primary: true))
                         .keyboardShortcut(editingText ? nil : (image ? KeyboardShortcut(.return, modifiers: .command) : .defaultAction))
-                        .help(image ? (editingText ? "完成文字并复制图片" : "完成并复制  ⌘↩") : "应用剪辑并返回浮窗  ↩")
+                        .help(image ? (editingText ? t("完成文字并复制图片") : t("完成并复制") + "  ⌘↩") : "应用剪辑并返回浮窗  ↩")
                         .disabled(!canExport)
                 }
                 .padding(.leading, 96)

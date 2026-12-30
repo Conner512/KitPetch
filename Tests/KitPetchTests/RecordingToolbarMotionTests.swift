@@ -79,7 +79,7 @@ final class RecordingToolbarMotionTests: XCTestCase {
             for width: CGFloat in [360, 860] {
                 let bounds = NSRect(x: 0, y: 0, width: width, height: 580)
                 let state = CaptureProgress(tool: .video, video: format)
-                let picker = RegionSelectionView(size: bounds.size, visible: bounds, scale: 2, state: state)
+                let picker = RegionSelectionView(size: bounds.size, visible: bounds, scale: 2, state: state, labels: .init(language: "zh-Hans"))
                 picker.setSelection(bounds.insetBy(dx: 40, dy: 120))
                 let bar = try XCTUnwrap(picker.recordingToolbar)
                 let initial = bar.content

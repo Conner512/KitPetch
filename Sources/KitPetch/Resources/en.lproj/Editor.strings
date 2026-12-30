@@ -7,3 +7,5 @@
 "magnifier.fit" = "Magnification is limited by the canvas. Select a smaller source or add background space.";
 "select.hint" = "Select · Drag an unmarked area to pan the canvas.\nYou can also move marks while drawing. Double-click text to edit it.";
 "zoom.hint" = "Pinch to zoom · ⌘1 for actual pixels\nTo pan, hold Space and drag with the left mouse button, or drag with the middle button.";
+"highlighter.hint" = "Highlighter · Drag to highlight. Hold ⇧ as you start to draw a horizontal or vertical line.\nDrag a selected stroke to move it. Hold ⌥ to draw over it.";
+"highlight.hint" = "Area Highlight · Drag to dim the surroundings or tint the selection.\nDrag the area to move it or a corner to resize. Hold ⌥ to draw over a mark.";

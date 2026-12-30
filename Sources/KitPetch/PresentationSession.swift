@@ -19,7 +19,7 @@ final class PresentationSession {
         hud.controls.onEndPresentation = { onExit(false) }
         // Carbon also receives Escape while the pointer passes through to another app.
         // Local events cover our own text fields without observing global key input.
-        escapeRegistered = keys.setScreenTextCancel { onExit(false) }
+        escapeRegistered = keys.setScreenTextCancel(hud.controls.onEndPresentation)
         let workspace = NSWorkspace.shared.notificationCenter
         let names = [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.willSleepNotification,
                      NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification]
@@ -33,11 +33,28 @@ final class PresentationSession {
 
     func reveal() { hud.reveal() }
 
+    /// Give both mouse and keyboard ownership to history until its last panel
+    /// closes. The nonactivating ink window must stay visible for existing marks.
+    func historyChanged(_ panel: NSPanel?) {
+        guard !closed else { return }
+        if let panel {
+            hud.usePointer()
+            panel.level = hud.historyLevel
+            // The Carbon binding otherwise consumes Escape before a search
+            // field, multiple selection or Quick Look gets a chance to handle it.
+            keys.setScreenTextCancel(nil)
+            escapeRegistered = false
+        } else {
+            escapeRegistered = keys.setScreenTextCancel(hud.controls.onEndPresentation)
+        }
+    }
+
     func close() {
         guard !closed else { return }
         closed = true
         observers.removeAll()
         keys.setScreenTextCancel(nil)
+        escapeRegistered = false
         hud.controls.onEndPresentation = nil
         hud.close()
     }
@@ -45,7 +62,15 @@ final class PresentationSession {
 
 extension AppController {
     func startPresentation() {
-        if let session = presentationSession { session.reveal(); return }
+        if let session = presentationSession {
+            if panel != nil {
+                guard presentationDepth == 0, panel?.attachedSheet == nil, quickLook?.attachedSheet == nil,
+                      NSApp.modalWindow == nil else { return }
+                closeHistory(animated: false)
+            }
+            session.reveal()
+            return
+        }
         guard !isCapturing, advancedCapture == nil, !screenText.active, let screen else { return }
         let safe = RecordingLayout(display: ShelfGeometry(screen), visible: screen.visibleFrame,
                                    selection: screen.frame).safe
@@ -66,8 +91,10 @@ extension AppController {
     }
 
     func stopPresentation() {
-        let previous = presentationSession
+        guard let previous = presentationSession else { return }
         presentationSession = nil
-        previous?.close()
+        previous.close()
+        panel?.level = .floating
+        quickLook?.level = .floating
     }
 }

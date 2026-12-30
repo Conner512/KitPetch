@@ -2,32 +2,41 @@ import XCTest
 @testable import KitPetch
 
 final class HistoryPanelLayoutTests: XCTestCase {
-    func testShortDockKeepsCardsWithinBothInsets() {
+    @MainActor func testBothPanesFitIncludingCompactDockWidths() {
         for points in 220...2560 {
-            let width = CGFloat(points)
-            let card = HistoryPanelLayout.cardWidth(panelWidth: width)
-            XCTAssertGreaterThanOrEqual(card, 196)
-            let count = HistoryPanelLayout.columns(panelWidth: width)
-            XCTAssertTrue((1...6).contains(count))
-            if count == 1 {
-                XCTAssertLessThanOrEqual(card, 270)
+            let size = CGSize(width: points, height: 440)
+            let layout = HistoryPanelLayout(size: size, header: HistoryPanelView.headerHeight)
+            let width = size.width - 2 * HistoryPanelLayout.inset
+            let height = size.height - HistoryPanelView.headerHeight - HistoryPanelLayout.inset
+            XCTAssertGreaterThanOrEqual(layout.preview.width, 196)
+            XCTAssertGreaterThanOrEqual(layout.list.width, 194)
+            if layout.stacked {
+                XCTAssertEqual(layout.preview.width, width)
+                XCTAssertEqual(layout.list.width, width)
+                XCTAssertEqual(layout.preview.height + HistoryPanelLayout.spacing + layout.list.height, height)
             } else {
-                let occupied = CGFloat(count) * card + CGFloat(count - 1) * HistoryPanelLayout.spacing
-                XCTAssertEqual(occupied + 2 * HistoryPanelLayout.inset, width, accuracy: 0.001)
+                XCTAssertEqual(layout.preview.width + HistoryPanelLayout.spacing + layout.list.width, width)
+                XCTAssertEqual(layout.preview.height, height)
+                XCTAssertEqual(layout.list.height, height)
             }
-            XCTAssertLessThanOrEqual(card + 2 * HistoryPanelLayout.inset, width)
         }
     }
 
-    func testWholeCardsFitAtReviewWidths() {
-        let gap = HistoryPanelLayout.spacing
-        for (width, columns): (CGFloat, CGFloat) in [
-            (2048, 6), (1524, 6), (1440, 6), (1408, 6), (1407, 5), (1200, 5), (1080, 4),
-            (978, 4), (846, 3), (716, 3), (424, 2), (248, 1), (220, 1)
-        ] {
-            let card = HistoryPanelLayout.cardWidth(panelWidth: width)
-            XCTAssertEqual(card * columns + gap * (columns - 1) + 2 * HistoryPanelLayout.inset,
-                           width, accuracy: 0.001)
+    func testShortDockExpandsOnItsOwnDisplayWithoutMovingUp() {
+        for width: CGFloat in [248, 424, 560, 900, 1024, 1440, 2048] {
+            let visible = CGRect(x: -2048, y: -1030, width: width, height: 980)
+            let dock = CGRect(x: visible.maxX - 220, y: -1020, width: 220, height: 440)
+            let panel = HistoryPanelLayout.panelFrame(docked: dock, visible: visible)
+            XCTAssertTrue(visible.contains(panel))
+            XCTAssertEqual(panel.minY, dock.minY)
+            XCTAssertEqual(panel.width, min(960, width - 24))
+        }
+    }
+
+    func testLinksStayTextWithoutNetworkAccess() {
+        XCTAssertTrue(HistoryPanelLayout.isWebLink("https://example.com/docs"))
+        for value in ["hello", "https://example.com/docs\ntext", "https://", "file:///tmp"] {
+            XCTAssertFalse(HistoryPanelLayout.isWebLink(value))
         }
     }
 }

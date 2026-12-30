@@ -62,7 +62,7 @@ extension AppController {
             let privacy = self.captureService.privacy
             let restriction = privacy.restriction(excluding: excluded.union(self.prefs.excluded))
             self.receive(result, on: target, restriction: restriction, composition: self.captureService.windowComposition,
-                         source: privacy.source(preferred: source))
+                         source: privacy.source(preferred: source), isWindow: mode == .window)
         }
     }
 
@@ -84,7 +84,7 @@ extension AppController {
             guard let window, window === self.editor, self.editorReference?.sessionID == reference.sessionID else { return }
             var restriction = self.captureService.privacy.restriction(excluding: excluded.union(self.prefs.excluded))
             restriction?.supplement = true
-            self.focus(window)
+            self.focusEditor(window)
             if let error { self.toast(error, warning: true) }
             guard reference.recordID.map(self.store.accessible) ?? true else { completion(nil, nil); return }
             completion(image, restriction)
@@ -92,21 +92,25 @@ extension AppController {
     }
 
     func receive(_ image: NSImage, on target: NSScreen?, restriction: ShotRestriction?, composition: WindowComposition? = nil,
-                 source: String? = nil) {
+                 source: String? = nil, isWindow: Bool = false,
+                 prepared: ScrollExport? = nil) {
         var copyStatus: ShotCopyStatus?
         var saved: PreviewAttachment.SavedImage?
         var reference = ShotReference(id: nil, restriction: restriction)
         var encoded: Data?
         if prefs.autoCopy || prefs.autoSave {
-            if let png = image.outputPNG() {
+            // A failed worker encode must not be repeated synchronously.
+            if let png = (prepared == nil ? image.outputPNG() : prepared?.png) {
                 encoded = png
                 if prefs.autoCopy {
                     copyStatus = ShotHistory(store: store, preserving: protectedEditorRecord)
                         .copy(png: png, reference: &reference, to: clipboard, preferences: prefs)
                 }
-                if prefs.autoSave { saved = autoSave(png) }
+                if prefs.autoSave { saved = autoSave(png, prepared: prepared) }
             } else { toast("无法转换成 PNG，请在编辑器中重试。", warning: true) }
         }
+        // Reopening an edit or a history item must not add a second frame.
+        let reuseStyle = !isWindow && composition == nil
         let contentRect = composition?.contentRect
         if prefs.comparison.enabled && !reference.excluded {
             comparisons.enqueue(image, reference: reference, source: source, png: encoded, contentRect: contentRect)
@@ -116,12 +120,12 @@ extension AppController {
         if !prefs.showPreview {
             if !outcome.needsOutput { return }
             if editor == nil {
-                _ = edit(image, reference: reference, needsOutput: true, composition: composition)
+                _ = edit(image, reference: reference, needsOutput: true, composition: composition, reuseStyle: reuseStyle)
                 return
             }
         }
         presentShot(image, reference: reference, outcome: outcome, on: target, composition: composition,
-                    saved: saved)
+                    saved: saved, reuseStyle: reuseStyle)
     }
 
     // Initial captures and committed edits use the same overlay and handlers.
@@ -129,7 +133,8 @@ extension AppController {
     func presentShot(_ image: NSImage, reference: ShotReference,
                      outcome: CaptureOutcome, on target: NSScreen?,
                      replacing slot: ImagePanels.EditSlot? = nil, composition: WindowComposition? = nil,
-                     saved: PreviewAttachment.SavedImage? = nil, restoring: RecentPreviews.Item? = nil) {
+                     saved: PreviewAttachment.SavedImage? = nil, restoring: RecentPreviews.Item? = nil,
+                     reuseStyle: Bool = false) {
         let record = reference.recordID.flatMap { id in store.records.first { $0.id == id } }
         if reference.recordID != nil && record == nil { return }
         if let record, !store.isCurrentAndAccessible(record) { return }
@@ -209,17 +214,54 @@ extension AppController {
                     self.toast("无法读取原图，请重试。", warning: true)
                     return false
                 }
-                if action == .edit { return self.edit(image, reference: reference, needsOutput: outcome.needsOutput) }
+                if action == .edit {
+                    return self.edit(image, reference: reference, needsOutput: outcome.needsOutput, reuseStyle: reuseStyle)
+                }
                 self.panels.pin(image, id: reference.pinID)
                 return true
             }
         }
     }
 
+    // A click on the nonactivating preview may finish after the editor has
+    // been ordered front. Keep the editor in that Space and establish both
+    // keyboard and main-window routing for the Window menu.
+    func focusEditor(_ window: NSWindow) {
+        guard editor === window else { return }
+        cancelReopen()
+        if NSApp.isHidden { NSApp.unhide(nil) }
+        let previousKey = NSApp.keyWindow
+        focusRequestedWindow(window)
+        window.orderFrontRegardless()
+        if let sheet = window.attachedSheet {
+            sheet.makeKeyAndOrderFront(nil)
+            return
+        }
+        if window.isKeyWindow && !window.isMainWindow { window.makeMain() }
+        // Never reactivate the app or take focus from a later interaction.
+        DispatchQueue.main.async { [weak self, weak window, weak previousKey] in
+            guard let self, let window, self.editor === window, !self.isCapturing,
+                  self.panel == nil, self.presentationDepth == 0, NSApp.isActive,
+                  NSApp.modalWindow == nil else { return }
+            Self.finishEditorFocus(window, key: NSApp.keyWindow, previousKey: previousKey)
+        }
+    }
+
+    static func finishEditorFocus(_ window: NSWindow, key: NSWindow?, previousKey: NSWindow?) {
+        guard window.isVisible, !window.isMiniaturized, window.isOnActiveSpace,
+              window.attachedSheet == nil else { return }
+        if let key, key !== window {
+            guard key === previousKey, key.styleMask.contains(.nonactivatingPanel),
+                  !key.canBecomeMain else { return }
+        }
+        if !window.isKeyWindow { window.makeKey() }
+        if window.isKeyWindow && !window.isMainWindow { window.makeMain() }
+    }
+
     func edit(_ image: NSImage, reference: ShotReference, needsOutput: Bool = false,
-              composition: WindowComposition? = nil) -> Bool {
+              composition: WindowComposition? = nil, reuseStyle: Bool = false) -> Bool {
         if let existing = editor {
-            if editorReference?.pinID == reference.pinID { focus(existing); return true }
+            if editorReference?.pinID == reference.pinID { focusEditor(existing); return true }
             if editorDirty && !confirmDiscard() { return false }
             existing.close()
         }
@@ -228,7 +270,7 @@ extension AppController {
                                 minimum: NSSize(width: 760, height: 440))
         window.integrateContentWithTitlebar()
         window.acceptsMouseMovedEvents = true
-        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .auxiliary]
         let hadPreview = panels.beginEditing(reference) { [weak self, weak window] record in
             guard let self, let window, self.editor === window,
                   self.editorReference?.sessionID == reference.sessionID,
@@ -237,22 +279,18 @@ extension AppController {
                 self.panels.closePreview(matching: reference)
                 return
             }
-            if NSApp.isHidden { NSApp.unhide(nil) }
-            self.focus(window)
-            // Activation of an accessory app can be deferred by AppKit. Bring
-            // back this window without pinning it over other applications.
-            window.orderFrontRegardless()
-            window.attachedSheet?.makeKeyAndOrderFront(nil)
+            self.focusEditor(window)
         }
         editorReference = reference
         editorDirty = needsOutput
         let host = NSHostingView(rootView: EditorSession(controller: self, store: store, reference: reference,
                                                          image: composition?.original ?? image, needsOutput: needsOutput,
-                                                         hadPreview: hadPreview, background: composition?.background ?? .none))
+                                                         hadPreview: hadPreview, background: composition?.background ?? .none,
+                                                         reuseStyle: reuseStyle))
         host.sizingOptions = []
         window.contentView = host
         editor = window
-        focus(window)
+        focusEditor(window)
         return true
     }
 
@@ -322,11 +360,12 @@ extension AppController {
         return prefs.stillFormat.filename("KitPetch " + format.string(from: Date()))
     }
 
-    private func autoSave(_ png: Data) -> PreviewAttachment.SavedImage? {
+    private func autoSave(_ png: Data, prepared: ScrollExport?) -> PreviewAttachment.SavedImage? {
         do {
             try FileManager.default.createDirectory(at: prefs.directory, withIntermediateDirectories: true)
             let format = prefs.stillFormat
-            let encoded = format.encoded(fromPNG: png)
+            // Settings may have changed while the scroll worker was encoding.
+            let encoded = prepared?.format == format ? prepared?.file : format.encoded(fromPNG: png)
             let fallback = encoded == nil
             let name = fallback ? StillFormat.png.filename(fileName) : fileName
             let url = prefs.directory.appendingPathComponent(name)
@@ -423,6 +462,7 @@ private struct EditorSession: View {
     let needsOutput: Bool
     let hadPreview: Bool
     let background: ShotBackground
+    let reuseStyle: Bool
     @ViewState private var supplement: ShotRestriction?
 
     private var isCurrent: Bool {
@@ -463,6 +503,7 @@ private struct EditorSession: View {
                                 guard isCurrent else { return }
                                 controller.editorDirty = needsOutput || dirty
                             }, background: background,
+                            backgroundMemory: EditorBackgroundMemory(defaults: controller.defaults), reuseStyle: reuseStyle,
                             recapture: { mode, finish in
                                 guard canExport else { return }
                                 controller.captureForEditor(mode, reference: reference) { result, restriction in

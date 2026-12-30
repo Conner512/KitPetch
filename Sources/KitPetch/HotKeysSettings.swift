@@ -63,11 +63,18 @@ struct ShortcutSettings: View {
             if unavailable {
                 Text("未启用").font(SettingsStyle.note).foregroundStyle(KP.accent)
             }
-            if action.standard == nil, !active, keys.isAssigned(action) {
-                Button { keys.clearOptionalShortcut(action) } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(KP.muted)
+            if keys.canReset(action) && !active {
+                let clear = action.standard == nil
+                Button {
+                    lastEdited = action
+                    keys.reset(action)
+                } label: {
+                    Image(systemName: clear ? "xmark.circle.fill" : "arrow.counterclockwise")
+                        .foregroundStyle(KP.muted).frame(width: 22, height: 22).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).help("清除快捷键").accessibilityLabel("清除\(action.title)快捷键")
+                .buttonStyle(.plain).disabled(keys.recording != nil)
+                .help(clear ? "清除快捷键" : "恢复默认快捷键 \(action.standard?.label ?? "")")
+                .accessibilityLabel(clear ? "清除\(action.title)快捷键" : "恢复\(action.title)默认快捷键")
             }
             Button {
                 lastEdited = action

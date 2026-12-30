@@ -21,6 +21,11 @@ struct ScrollViewport {
         center = CGPoint(x: display.minX + source.midX, y: primaryTop - display.maxY + source.midY)
     }
 
+    var globalSource: CGRect {
+        CGRect(x: center.x - source.width / 2, y: center.y - source.height / 2,
+               width: source.width, height: source.height)
+    }
+
     var wheelDelta: Int32 { -Int32(min(160, (source.height / 5).rounded(.down))) }
 }
 
@@ -150,9 +155,17 @@ struct ScrollProgress {
     }
 }
 
+/// The clipboard always receives a lossless PNG. When another file format
+/// is requested, prepare that representation from the same source pixels.
+struct ScrollExport {
+    let png: Data?
+    let format: StillFormat
+    let file: Data?
+}
+
 /// Keep expensive comparisons, stitching and final rendering serial and off the UI thread.
 actor ScrollAssembler {
-    private let stitcher = ScrollStitcher()
+    private var stitcher = ScrollStitcher()
     private var previous: [UInt8]?
     private var waitingSince: TimeInterval?
     private var intermediates: [CGImage] = []
@@ -219,6 +232,29 @@ actor ScrollAssembler {
 
     func output() -> CGImage? { autoreleasepool { stitcher.output() } }
 
+    // Release bridge samples, the matching profile and mutable storage
+    // before compression. Only the provider for the final raster survives.
+    func takeOutput() -> CGImage? {
+        let image = output()
+        resetSampling()
+        stitcher = ScrollStitcher()
+        needsPreview = false
+        lastPreview = -Double.infinity
+        return image
+    }
+
+    func encode(_ image: CGImage, scale: CGFloat, format: StillFormat) -> ScrollExport {
+        let dpi = CGSize(width: scale * 72, height: scale * 72)
+        let png = Task.isCancelled ? nil : autoreleasepool { StillFormat.pngData(image, dpi: dpi) }
+        let file: Data?
+        if format == .png || png == nil || Task.isCancelled {
+            file = format == .png ? png : nil
+        } else {
+            file = autoreleasepool { format.encoded(fromPixels: image, dpi: dpi) }
+        }
+        return ScrollExport(png: png, format: format, file: file)
+    }
+
     // Small animated elements and disappearing scrollbars shouldn't stall capture.
     private static func stable(_ a: [UInt8], _ b: [UInt8], tolerance: Int) -> Bool {
         var changed = 0
@@ -249,7 +285,7 @@ final class ScrollCapture: NSObject {
     private var privacyWatch: ScrollExclusionWatch?
     var unverifiedApps: Set<String> { privacyWatch?.unverified ?? [] }
     private var task: Task<Void, Never>?
-    private var completion: ((NSImage?, String?) -> Void)?
+    private var completion: ((NSImage?, ScrollExport?, String?) -> Void)?
     private var finishing = false
     private var interrupted = false
     private var recovery: CaptureProgress.Recovery?
@@ -262,19 +298,20 @@ final class ScrollCapture: NSObject {
 
     func start(region: CaptureRegion, automatic: Bool, exclusions: Set<String>,
                progress: @escaping (_ height: Int, _ count: Int, _ hint: String, _ preview: CGImage?, _ blocked: Bool) -> Void,
-               completion: @escaping (_ image: NSImage?, _ error: String?) -> Void) {
-        guard task == nil else { completion(nil, "请先结束当前滚动截图。"); return }
+               prepareExport: @escaping () -> StillFormat?,
+               completion: @escaping (_ image: NSImage?, _ prepared: ScrollExport?, _ error: String?) -> Void) {
+        guard task == nil else { completion(nil, nil, "请先结束当前滚动截图。"); return }
         sourceBundleID = nil
         let screen = region.screen
         let native = CGFloat(region.filter.pointPixelScale)
         guard let top = NSScreen.screens.first?.frame.maxY,
               let viewport = ScrollViewport(selection: region.rect, display: screen.frame, primaryTop: top,
                                              scale: CaptureRaster.scale(filter: native, backing: screen.backingScaleFactor)) else {
-            completion(nil, "选区尺寸不适合滚动截图，请调整后重试。")
+            completion(nil, nil, "选区尺寸不适合滚动截图，请调整后重试。")
             return
         }
         privacyWatch = ScrollExclusionWatch(
-            region: viewport.source.offsetBy(dx: screen.frame.minX, dy: top - screen.frame.maxY),
+            region: viewport.globalSource,
             excluding: exclusions, filteredProcesses: region.occlusionCheck?.filteredProcesses ?? [])
         self.completion = completion
         recovery = nil
@@ -320,7 +357,7 @@ final class ScrollCapture: NSObject {
             }
             sourceBundleID = app.bundleIdentifier
             await run(region: region, viewport: viewport, target: start.target, app: app,
-                      automatic: start.automatic, progress: progress)
+                      automatic: start.automatic, progress: progress, prepareExport: prepareExport)
         }
     }
 
@@ -345,7 +382,7 @@ final class ScrollCapture: NSObject {
 
     @objc private func invalidated() { interrupted = true }
 
-    private func complete(_ image: NSImage?, _ message: String?) {
+    private func complete(_ image: NSImage?, _ message: String?, prepared: ScrollExport? = nil) {
         guard let callback = completion else { return }
         completion = nil
         releasePointer()
@@ -353,7 +390,7 @@ final class ScrollCapture: NSObject {
         task = nil
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
-        callback(image, message)
+        callback(image, prepared, message)
     }
 
     private func window(at point: CGPoint) -> ScrollWindow? {
@@ -461,10 +498,15 @@ final class ScrollCapture: NSObject {
 
     private func run(region: CaptureRegion, viewport: ScrollViewport, target: ScrollWindow,
                      app: NSRunningApplication, automatic: Bool,
-                     progress: @escaping (Int, Int, String, CGImage?, Bool) -> Void) async {
+                     progress: @escaping (Int, Int, String, CGImage?, Bool) -> Void,
+                     prepareExport: () -> StillFormat?) async {
         let config = SCStreamConfiguration()
         let grid = StillCaptureGrid(size: viewport.source.size, area: viewport.source, scale: viewport.scale)
         grid.configure(config, wideGamut: region.screen.canRepresent(.p3))
+        let visible = await ScrollAXWindow.visibleArea(at: viewport.center, in: target)
+        guard !Task.isCancelled else { return }
+        let coverage = visible.flatMap { ScrollCoverage(selection: viewport.globalSource, viewport: $0) }
+        let startedAt = ProcessInfo.processInfo.systemUptime
         var assembler = ScrollAssembler()
         var plan = ScrollProgress(automatic: automatic, now: ProcessInfo.processInfo.systemUptime)
         var pace = ScrollPace(viewport: viewport)
@@ -599,19 +641,37 @@ final class ScrollCapture: NSObject {
                 warning = message
                 break capture
             }
-            progress(height, count, plan.hint, preview, plan.blocked)
+            let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+            let hint = coverage?.hint(plan, elapsed: elapsed) ?? plan.hint
+            progress(height, count, hint, preview, plan.blocked)
         }
         guard !Task.isCancelled else { return }
         releasePointer()
-        let output = await assembler.output()
+        let output = await assembler.takeOutput()
+        guard !Task.isCancelled else { return }
+        if warning == nil, !interrupted, count > 1, coverage != nil,
+           let final = await ScrollAXWindow.visibleArea(at: viewport.center, in: target),
+           let crop = ScrollCoverage(selection: viewport.globalSource, viewport: final) {
+            // A collapsing toolbar can change the usable height during
+            // scrolling. Warn only for a gap still present at completion.
+            warning = CaptureLabels()(crop.rawValue)
+        }
+        guard !Task.isCancelled else { return }
+        guard let output else {
+            complete(nil, interrupted ? "桌面或显示器已改变，滚动截图已停止。" : warning ?? "未能生成滚动截图。")
+            return
+        }
+        var prepared: ScrollExport?
+        if let format = prepareExport() {
+            prepared = await assembler.encode(output, scale: viewport.scale, format: format)
+        }
         guard !Task.isCancelled else { return }
         if interrupted { warning = "桌面或显示器已改变，滚动截图已停止。" }
-        guard let output else { complete(nil, warning ?? "未能生成滚动截图。"); return }
         let size = CGSize(width: CGFloat(output.width) / viewport.scale,
                           height: CGFloat(output.height) / viewport.scale)
         if count == 1 {
             warning = (warning ?? "未检测到有效滚动。") + "仅保留首屏。"
         }
-        complete(StillFormat.image(output, logicalSize: size), warning)
+        complete(StillFormat.image(output, logicalSize: size), warning, prepared: prepared)
     }
 }

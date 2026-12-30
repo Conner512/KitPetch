@@ -66,7 +66,6 @@ final class HistoryMergePanelTests: XCTestCase {
 
     @MainActor func testSyntheticMergeClicks() async throws {
         _ = NSApplication.shared
-        try XCTSkipUnless(NSScreen.screens.isEmpty, "仅在无显示器时运行合成点击测试。")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = HistoryStore(directory: dir, days: 30)
@@ -89,10 +88,11 @@ final class HistoryMergePanelTests: XCTestCase {
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let host = NSHostingView(rootView: panel)
+        let host = NSHostingView(rootView: panel.environment(\.locale, Locale(identifier: "zh-Hans")))
         host.sizingOptions = []
         window.contentView = host
-        window.orderFrontRegardless()
+        window.alphaValue = 0
+        window.order(.below, relativeTo: 0)
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(160))
         // Send events directly to this fixture window, never to the desktop.
@@ -108,31 +108,31 @@ final class HistoryMergePanelTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(60))
         }
         try await click(900) // 多选
-        try await click(960) // 空选择
+        try await click(960, 39) // 空选择
         plainText.send()
-        for x: CGFloat in [860, 100, 345, 600, 100, 100] { try await click(x, 140) }
-        try await click(94)  // 切换到文本
-        try await click(320) // 收藏模板不可选
-        try await click(100, 140)
+        for index in [3, 0, 1, 2, 0, 0] { try await click(120, 353 - 62 * CGFloat(index)) }
+        try await click(430)  // 切换到文本
+        try await click(659) // 收藏模板不可选
+        try await click(120, 353)
         XCTAssertTrue(submissions.isEmpty)
-        try await click(960)
+        try await click(960, 39)
         XCTAssertEqual(submissions, [[first, second, third]])
         XCTAssertEqual(store.records, original)
-        try await click(40) // 全部
-        try await click(880) // 取消
+        try await click(375) // 全部
+        try await click(982) // 取消
         try await click(900)
-        try await click(960)
+        try await click(960, 39)
         XCTAssertEqual(submissions.count, 1)
-        try await click(600, 140)
-        try await click(100, 140)
+        try await click(120, 229)
+        try await click(120, 353)
         store.delete(second)
         try await Task.sleep(for: .milliseconds(80))
-        try await click(960) // 失效后不可只提交其余项
-        try await click(960)
+        try await click(960, 39) // 失效后不可只提交其余项
+        try await click(960, 39)
         XCTAssertEqual(submissions.count, 1)
-        try await click(100, 140)
-        try await click(960)
-        try await click(960) // 成功后不可重复提交
+        try await click(120, 353)
+        try await click(960, 39)
+        try await click(960, 39) // 成功后不可重复提交
         XCTAssertEqual(submissions, [[first, second, third], [third]])
     }
 }

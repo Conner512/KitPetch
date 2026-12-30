@@ -43,7 +43,7 @@ final class RecordingMotionProofTests: XCTestCase {
 
     @MainActor private func layers(for format: RecordingFormat, in canvas: CGRect) throws -> Layers {
         let state = CaptureProgress(tool: .video, video: format)
-        let picker = RegionSelectionView(size: canvas.size, visible: canvas, scale: 2, state: state)
+        let picker = RegionSelectionView(size: canvas.size, visible: canvas, scale: 2, state: state, labels: .init(language: "zh-Hans"))
         let window = NSWindow(contentRect: canvas, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }

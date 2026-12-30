@@ -65,6 +65,16 @@ extension EditorDocument {
                 var copy = mark
                 let area = mark.masksMargin ? canvas : crop
                 let limit = (mark.clip ?? area).intersection(area)
+                if mark.kind == .highlight {
+                    // A highlight is just a rectangle, with no hidden bitmap.
+                    // Trim its handles to the visible part so a later resize
+                    // can extend onto the newly added image.
+                    let visible = limit.intersection(mark.bounds)
+                    guard !visible.isEmpty else { return nil }
+                    copy.clip = nil
+                    copy.setFrame(visible)
+                    return copy
+                }
                 let margin = mark.photo != nil ? 0 : 5 * mark.weight
                 let bounds = mark.bounds.insetBy(dx: -margin, dy: -margin)
                 guard limit.intersects(bounds) else { return nil }

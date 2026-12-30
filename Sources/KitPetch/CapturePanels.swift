@@ -383,7 +383,8 @@ final class ImagePanels {
             for index in items.indices.reversed() {
                 let item = items[index]
                 guard index < placements.count else {
-                    disposeWindow(item)
+                    if item.depth < 4 || item.panel != nil { disposeWindow(item) }
+                    item.depth = 4
                     continue
                 }
                 let slot = placements[index]
@@ -475,7 +476,8 @@ final class ImagePanels {
         let closeButton: () -> Void = { [weak self, weak item] in
             guard let item else { return }
             let flags = NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
-            self?.dismissPreview(item.reference.sessionID, all: flags.contains(.option))
+            self?.dismissPreview(item.reference.sessionID, all: flags.contains(.option),
+                                 stack: flags.contains(.shift) && item.state.stackCount > 1)
         }
         let card = CaptureCard(image: item.thumbnail, state: item.state, drag: { [weak self, weak item] in
             guard let self, let item, previews.contains(where: { $0 === item }) else { return nil }
@@ -484,8 +486,8 @@ final class ImagePanels {
                                dismiss: closeButton, restore: { [weak self, weak item] in
             if let recording = item?.recording { recording.edit() }
             else if let item { self?.restoreEditingPreview(item.reference.sessionID) }
-        }, cycle: { [weak self, weak item] in
-            if let item { self?.cycleStack(from: item.reference.sessionID) }
+        }, cycle: { [weak self, weak item] backwards in
+            if let item { self?.cycleStack(from: item.reference.sessionID, backwards: backwards) }
         })
         let host = FloatingHost(rootView: card)
         host.sizingOptions = []
@@ -519,13 +521,18 @@ final class ImagePanels {
         schedule(item)
     }
 
-    func cycleStack(from id: UUID) {
+    func cycleStack(from id: UUID, backwards: Bool = false) {
         guard !capturing, let index = previews.firstIndex(where: { $0.reference.sessionID == id }),
               !previews[index].acting else { return }
         let item = previews[index]
         guard let last = previews.lastIndex(where: { $0.display == item.display }), last > index else { return }
-        previews.remove(at: index)
-        previews.insert(item, at: last)
+        if backwards {
+            let previous = previews.remove(at: last)
+            previews.insert(previous, at: index)
+        } else {
+            previews.remove(at: index)
+            previews.insert(item, at: last)
+        }
         arrange()
     }
 
@@ -576,18 +583,23 @@ final class ImagePanels {
         }
     }
 
-    func dismissPreview(_ id: UUID, all: Bool) {
-        guard !capturing, let item = previews.first(where: { $0.reference.sessionID == id }), !item.acting else { return }
-        guard all || !item.state.editing else { return }
-        let selected = all ? previews : [item]
+    func dismissPreview(_ id: UUID, all: Bool, stack: Bool = false) {
+        guard !capturing, let index = previews.firstIndex(where: { $0.reference.sessionID == id }) else { return }
+        let item = previews[index]
+        guard !item.acting, all || !item.state.editing else { return }
+        // The stack starts at its face. Exclude newer individual slots, other
+        // displays and previews with an active editor or outstanding action.
+        let selected = all ? previews : stack ? previews[index...].filter {
+            $0.display == item.display && !$0.state.editing && !$0.acting && !$0.dragging
+        } : [item]
         let drafts = selected.compactMap(\.recording)
         if let first = drafts.first {
-            guard !drafts.contains(where: { $0.busy }), first.confirmDismiss(all: all) else { return }
+            guard !drafts.contains(where: { $0.busy }), first.confirmDismiss(all: all || stack, stack: stack && !all) else { return }
         }
         // A new result arriving during a discard prompt was never confirmed.
-        if all {
-            let confirmed = Set(selected.map(\.reference.sessionID))
-            remove { confirmed.contains($0.reference.sessionID) }
+        if all || stack {
+            let confirmed = Set(selected.map(ObjectIdentifier.init))
+            remove { confirmed.contains(ObjectIdentifier($0)) && (all || (!$0.state.editing && !$0.acting)) }
         } else if !item.state.editing { remove { $0 === item } }
     }
 
@@ -887,7 +899,7 @@ struct CaptureCard: View {
     let action: (PreviewAction) -> Void
     let dismiss: () -> Void
     private let restore: () -> Void
-    let cycle: () -> Void
+    private let cycle: (Bool) -> Void
 
     private var highlight: (action: PreviewAction, pressed: Bool)?
 
@@ -906,13 +918,13 @@ struct CaptureCard: View {
         state.recording = recording
         state.playback = playback
         state.togglePlayback = { [weak playback] in playback?.toggle() }
-        self.init(image: image, state: state, drag: drag, action: action, dismiss: dismiss, restore: {}, cycle: {})
+        self.init(image: image, state: state, drag: drag, action: action, dismiss: dismiss, restore: {}, cycle: { _ in })
         self.highlight = highlight
     }
 
     fileprivate init(image: NSImage, state: CaptureCardState, drag: (() -> PreviewDragSource?)?,
                      action: @escaping (PreviewAction) -> Void, dismiss: @escaping () -> Void,
-                     restore: @escaping () -> Void, cycle: @escaping () -> Void) {
+                     restore: @escaping () -> Void, cycle: @escaping (Bool) -> Void) {
         self.baseImage = image
         self.state = state
         self.drag = drag
@@ -1067,21 +1079,30 @@ struct CaptureCard: View {
                                 .accessibilityLabel("查看二维码").help("查看二维码")
                         }
                         // Editing disables hover actions, but the other cards are still accessible.
-                        if state.stackCount > 1 && (state.hovered || state.editing) {
-                            Button(action: cycle) {
-                                Label(String(state.stackCount), systemImage: "square.stack")
-                                    .font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                                    .padding(.horizontal, 10).frame(height: 32)
-                                    .modifier(PreviewPlate()).contentShape(Capsule())
-                            }.buttonStyle(.plain)
-                                .accessibilityLabel("共 \(state.stackCount) 项，查看下一项")
-                                .help("点按切换叠放的预览")
+                        if state.stackCount > 1 {
+                            HStack(spacing: 0) {
+                                if state.hovered || state.editing {
+                                    Button { cycle(true) } label: {
+                                        Image(systemName: "chevron.left")
+                                            .frame(width: 26, height: 32).contentShape(Rectangle())
+                                    }.accessibilityLabel("上一项").help("上一项")
+                                }
+                                Button { cycle(false) } label: {
+                                    HStack(spacing: 4) {
+                                        if !state.hovered && !state.editing { Image(systemName: "square.stack") }
+                                        Text(String(state.stackCount)).monospacedDigit()
+                                        if state.hovered || state.editing { Image(systemName: "chevron.right") }
+                                    }.padding(.trailing, 9).padding(.leading, state.hovered || state.editing ? 0 : 9)
+                                        .frame(height: state.hovered || state.editing ? 32 : 24).contentShape(Rectangle())
+                                }.accessibilityLabel("共 \(state.stackCount) 项，查看下一项").help("下一项")
+                            }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).modifier(PreviewPlate())
                         }
                     }.padding(8)
                 }
                 .accessibilityActions {
                     if state.stackCount > 1 {
-                        Button("共 \(state.stackCount) 项，查看下一项", action: cycle)
+                        Button("上一项") { cycle(true) }
+                        Button("共 \(state.stackCount) 项，查看下一项") { cycle(false) }
                     }
                 }
                 .animation(reducedMotion ? nil : .easeOut(duration: 0.12), value: state.hovered)
@@ -1185,8 +1206,8 @@ struct CaptureCard: View {
             Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
         }
         .buttonStyle(PreviewToolStyle(side: side))
-        .accessibilityLabel("关闭预览，按住 ⌥ 点击可关闭全部")
-        .help("关闭预览，按住 ⌥ 点击可关闭全部 (⌘W)")
+        .accessibilityLabel(state.stackCount > 1 ? "关闭预览，按住 ⇧ 关闭此叠，按住 ⌥ 关闭全部" : "关闭预览，按住 ⌥ 点击可关闭全部")
+        .help(state.stackCount > 1 ? "关闭预览 (⌘W) · ⇧ 点按关闭此叠 · ⌥ 点按关闭全部" : "关闭预览，按住 ⌥ 点击可关闭全部 (⌘W)")
     }
 
     private func tool<Symbol: View>(_ command: PreviewAction, _ name: String, shortcut: String, side: CGFloat = 34,

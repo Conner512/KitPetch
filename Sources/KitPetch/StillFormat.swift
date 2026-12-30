@@ -123,6 +123,14 @@ enum StillFormat: String, CaseIterable, Codable {
         return best
     }
 
+    /// A flattened long capture already has an immutable raster. Reuse it
+    /// for auto-save rather than decoding its full-size clipboard PNG again.
+    func encoded(fromPixels image: CGImage, dpi: CGSize) -> Data? {
+        if self == .png { return Self.pngData(image, dpi: dpi) }
+        return encode(image, density: [kCGImagePropertyDPIWidth: dpi.width,
+                                       kCGImagePropertyDPIHeight: dpi.height], quality: 1)
+    }
+
     private func encode(_ image: CGImage, density: [CFString: Any]?, quality: Double) -> Data? {
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(output, contentType.identifier as CFString, 1, nil)

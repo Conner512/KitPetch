@@ -36,8 +36,8 @@ final class CapturePaletteWindowTests: XCTestCase {
         }
         check(26, 49, "关闭")
         check(10, 49, "关闭按钮留白")
-        check(150, 49, "按钮间隙")
-        for (tool, center) in zip(CaptureTool.allCases, [104, 197, 290, 383, 476] as [CGFloat]) {
+        check(138, 43, "按钮间隙")
+        for (tool, center) in zip(CaptureTool.allCases, [98, 178, 258, 338, 418] as [CGFloat]) {
             check(center, 42, tool.title)
             check(center, 49, tool.title)
             check(center, 68, tool.title)

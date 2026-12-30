@@ -202,9 +202,25 @@ final class ScrollStitcher {
         // empty scanline into a competing landmark.
         private static let noiseFloor = 5
 
+        // An exact match may skip the stroke veto only *after* the color
+        // pass has resolved reverse motion and competing offsets. A repeated
+        // row pattern alone is never evidence of a unique displacement.
+        private func identical(to old: Profile, displacement: Int) -> Bool {
+            let offset = displacement * cols * MemoryLayout<Color>.stride
+            return rgb.withUnsafeBytes { a in
+                old.rgb.withUnsafeBytes { b in
+                    guard let left = a.baseAddress, let right = b.baseAddress,
+                          offset >= 0, offset < a.count, a.count == b.count else { return false }
+                    return memcmp(left, right.advanced(by: offset), a.count - offset) == 0
+                }
+            }
+        }
+
         func match(_ old: Profile) -> Match {
+            if identical(to: old, displacement: 0) { return .same }
             let primary = matchColors(old)
             if case .same = primary { return primary }
+            if case let .aligned(d, _) = primary, identical(to: old, displacement: d) { return primary }
             guard rows >= 96, cols >= 36 else { return primary }
             // The central section is independent of pinned headers, footers
             // and scroll indicators. A flat region changing color in place
@@ -395,25 +411,34 @@ final class ScrollStitcher {
             // appended below the document, even if a repeating row lines up.
             var candidates = [(shift: Int, support: Int)]()
             let reach = min(rows - minimum, last - first)
+            // Anchors are sorted by row. As d advances both ends of the
+            // eligible range move left, so each boundary crosses at most
+            // 160 anchors over the entire search. Stop scoring an offset
+            // once too many votes are already lost for it to qualify.
+            var lower = anchors.count, upper = anchors.count
             for d in -reach...reach where d != 0 {
                 // Three votes from the edge of a clipped icon can score 100%
                 // and displace a well-supported shorter movement. Filter these
                 // jumps before ranking, in both directions.
                 if abs(d) > rows / 2, last - first + 1 - abs(d) < rows / 8 { continue }
-                var votes = 0, eligible = 0
-                for a in anchors {
-                    let y = a.y + d
-                    guard y >= first, y <= last else { continue }
-                    eligible += 1
-                    let i = y * cols + a.x
-                    if diff(a.center, old.rgb[i]) > a.tolerance { continue }
-                    if diff(a.before, old.rgb[i - cols]) > a.tolerance ||
-                        diff(a.after, old.rgb[i + cols]) > a.tolerance ||
-                        diff(a.left, old.rgb[i - 2]) > a.tolerance ||
-                        diff(a.right, old.rgb[i + 2]) > a.tolerance { continue }
-                    votes += 1
+                while lower > 0 && anchors[lower - 1].y + d >= first { lower -= 1 }
+                while upper > lower && anchors[upper - 1].y + d > last { upper -= 1 }
+                let eligible = upper - lower
+                guard eligible >= 3 else { continue }
+                let needed = max(3, (eligible + 1) / 2)
+                var votes = 0
+                for index in lower..<upper {
+                    let a = anchors[index]
+                    let i = (a.y + d) * cols + a.x
+                    if diff(a.center, old.rgb[i]) <= a.tolerance &&
+                        diff(a.before, old.rgb[i - cols]) <= a.tolerance &&
+                        diff(a.after, old.rgb[i + cols]) <= a.tolerance &&
+                        diff(a.left, old.rgb[i - 2]) <= a.tolerance &&
+                        diff(a.right, old.rgb[i + 2]) <= a.tolerance {
+                        votes += 1
+                    } else if votes + upper - index - 1 < needed { break }
                 }
-                guard votes >= 3, votes * 2 >= eligible else { continue }
+                guard votes >= needed else { continue }
                 candidates.append((d, votes * 100 / eligible))
             }
 

@@ -63,6 +63,8 @@ extension AppController {
     }
 
     func showSettings(_ section: SettingsSection? = nil) {
+        cancelReopen()
+        guard !isCapturing && !capturePalette.isVisible && !screenText.active else { return }
         presentationSession?.hud.usePointer()
         guard prefs.onboarded else { showWelcome(); return }
         closeHistory()
@@ -87,9 +89,7 @@ extension AppController {
         }
         guard let settings else { return }
         if NSApp.isHidden { NSApp.unhide(nil) }
-        if settings.isMiniaturized { settings.deminiaturize(nil) }
-        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
-        settings.makeKeyAndOrderFront(nil)
+        focusRequestedWindow(settings)
         // Activation can be deferred for an accessory app. Raise just this
         // window at its existing level, without making it always-on-top.
         settings.orderFrontRegardless()

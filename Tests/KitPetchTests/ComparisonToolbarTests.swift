@@ -190,13 +190,13 @@ final class ComparisonToolbarTests: XCTestCase {
             let view = try XCTUnwrap(popover.contentView)
             let swatches = try render(view, "ComparisonPalette" + name)
             let scale = CGFloat(swatches.pixelsWide) / view.bounds.width
-            let step = (EditorPalette.width - 24) / CGFloat(EditorInk.allCases.count - 1)
-            for (i, ink) in EditorInk.allCases.enumerated() {
+            let step = (EditorPalette.width - 24) / CGFloat(EditorInk.standard.count - 1)
+            for (i, ink) in EditorInk.standard.enumerated() {
                 let x = view.bounds.midX + CGFloat(i - 3) * step
                 XCTAssertTrue(matches(swatches, x: Int(x * scale),
                     y: Int((view.bounds.midY - 6) * scale), ink: ink), ink.rawValue)
             }
-            let index = try XCTUnwrap(EditorInk.allCases.firstIndex(of: choice))
+            let index = try XCTUnwrap(EditorInk.standard.firstIndex(of: choice))
             try await click(popover, at: CGPoint(x: view.bounds.midX + CGFloat(index - 3) * step, y: view.bounds.midY))
             XCTAssertEqual(pair.ink, choice)
             XCTAssertEqual(canvas.document.state.marks.first?.ink, choice)

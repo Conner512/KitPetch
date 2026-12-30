@@ -9,6 +9,33 @@ final class HistoryDismissal {
     private weak var panel: NSPanel?
     private var observers = Set<AnyCancellable>()
     private weak var trackingMenu: NSMenu?
+    private var opening = false
+    private weak var previousKey: NSWindow?
+    private var dismissPending = false
+
+    // App activation and the space transition may finish in either order.
+    // Repair only this opening, never re-activate the app after an outside click.
+    func beginFocus() {
+        opening = true
+        previousKey = NSApp.keyWindow
+        for delay in [0.08, 0.32] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.activationFinished()
+                if delay >= 0.32 { self?.opening = false }
+            }
+        }
+    }
+
+    func activationFinished() {
+        guard opening, NSApp.isActive, let panel, panel.isVisible, panel.isOnActiveSpace,
+              !dismissPending, canDismiss, owner?.quickLook == nil else { return }
+        let current = NSApp.keyWindow
+        if current == nil || current === previousKey || owner?.presentationSession?.hud.ink.isPassiveCanvas(current) == true {
+            panel.makeKey()
+        }
+        if panel.isKeyWindow || NSApp.keyWindow?.canBecomeKey == true { opening = false }
+    }
+
 
     init(owner: AppController, panel: NSPanel) {
         self.owner = owner
@@ -57,26 +84,39 @@ final class HistoryDismissal {
 
     func localClick(in window: NSWindow?, at point: NSPoint) {
         guard let owner, let panel else { return }
-        if window === panel || window == nil {
+        // An event queued while the pen owned the screen can still name the
+        // transparent canvas after switching to the pointer. Only treat it as
+        // inside if its screen position hits the visible history content.
+        let passiveCanvas = owner.presentationSession?.hud.ink.isPassiveCanvas(window) == true
+        if window === panel || window == nil || passiveCanvas {
             // During entry the viewport also covers empty space above the cards.
-            let location = window == nil ? panel.convertPoint(fromScreen: point) : point
+            let location = window === panel ? point : panel.convertPoint(fromScreen: window?.convertPoint(toScreen: point) ?? point)
             if let host = owner.historyMotion.host(in: panel),
-               host.bounds.intersection(host.visibleRect).contains(host.convert(location, from: nil)) { return }
+               host.bounds.intersection(host.visibleRect).contains(host.convert(location, from: nil)) {
+                if !panel.isKeyWindow && panel.isVisible && canDismiss && !dismissPending && owner.quickLook == nil {
+                    panel.makeKey()
+                }
+                return
+            }
         } else if belongsToHistory(window) { return }
         outsideClick()
     }
 
     func outsideClick() {
         guard canDismiss else { return }
+        opening = false
+        dismissPending = true
         // Let AppKit dispatch the original click. A shortcut may already have
         // replaced the panel or a button may have opened a sheet by then.
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.canDismiss else { return }
-            self.owner?.closeHistory()
+            guard let self else { return }
+            self.dismissPending = false
+            if self.canDismiss { self.owner?.closeHistory() }
         }
     }
 
     func resignedKey() {
+        opening = false
         guard canDismiss else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self, self.canDismiss, self.panel?.isKeyWindow == false,

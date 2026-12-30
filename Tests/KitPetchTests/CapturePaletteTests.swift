@@ -22,11 +22,11 @@ final class CapturePaletteTests: XCTestCase {
 
     @MainActor func testCompactStripPreservesTileSizeAndColumnWhenMovingVertically() {
         let compact = PaletteLayout(in: CGRect(x: -460, y: 0, width: 460, height: 700))
-        XCTAssertEqual(compact.frame.size, CGSize(width: 354, height: 180))
+        XCTAssertEqual(compact.frame.size, CGSize(width: 305, height: 158))
         XCTAssertEqual(compact.columns, 3)
         XCTAssertEqual(compact.scale, 1)
         let regular = PaletteLayout(in: CGRect(x: 0, y: 0, width: 720, height: 700))
-        XCTAssertEqual(regular.frame.size, CGSize(width: 530, height: 98))
+        XCTAssertEqual(regular.frame.size, CGSize(width: 465, height: 86))
         XCTAssertEqual(regular.columns, 5)
         let state = PaletteSelection(columns: compact.columns)
         state.highlighted = .window
@@ -84,7 +84,7 @@ final class CapturePaletteTests: XCTestCase {
             let state = PaletteSelection(columns: compact ? 3 : PaletteLayout.regularColumns)
             state.highlighted = dark ? .video : .scroll
             // ImageRenderer cannot sample the desktop behind a live glass panel.
-            let surface = RoundedRectangle(cornerRadius: 29, style: .continuous)
+            let surface = RoundedRectangle(cornerRadius: 26, style: .continuous)
             let proof = CapturePaletteStrip(selection: state, choose: { _ in })
                 .background(Color(white: dark ? 0.12 : 1).opacity(0.86), in: surface)
                 .overlay(surface.strokeBorder(.white.opacity(dark ? 0.2 : 0.9), lineWidth: 1))

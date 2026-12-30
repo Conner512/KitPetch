@@ -5,6 +5,17 @@ import QuartzCore
 /// Decoration must not mask the controls or intercept their clicks when
 /// the toolbar moves from the selection surface into its own panel.
 private final class CaptureBarBackground: NSView {
+    let tone = NSView()
+    weak var effect: NSVisualEffectView?
+
+    func apply(recording: Bool, solid: Bool) {
+        effect?.material = recording ? .hudWindow : .popover
+        let color = recording ? NSColor(srgbRed: 0.105, green: 0.14, blue: 0.21, alpha: 1) : .windowBackgroundColor
+        tone.layer?.backgroundColor = color.withAlphaComponent(solid ? 1 : recording ? 0.78 : 0.34).cgColor
+        layer?.borderWidth = solid ? 1.5 : 0.8
+        layer?.borderColor = NSColor.white.withAlphaComponent(solid ? 0.6 : 0.25).cgColor
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
@@ -13,15 +24,21 @@ enum CaptureBarStyle {
     static func configure(_ bar: NSView, compact: Bool, recording: Bool) {
         if recording { bar.appearance = NSAppearance(named: .darkAqua) }
         let radius: CGFloat = compact ? 24 : 32
+        let workspace = NSWorkspace.shared
+        let solid = workspace.accessibilityDisplayShouldReduceTransparency ||
+                    workspace.accessibilityDisplayShouldIncreaseContrast
+        // Selection and live controls share the very same material. Replacing
+        // it on a fast start would restart the backdrop during the crossfade.
+        if let existing = bar.subviews.first as? CaptureBarBackground {
+            existing.apply(recording: recording, solid: solid)
+            return
+        }
         let surface = CaptureBarBackground(frame: bar.bounds)
         surface.autoresizingMask = [.width, .height]
         surface.wantsLayer = true
         surface.layer?.cornerRadius = radius
         surface.layer?.cornerCurve = .continuous
         surface.layer?.masksToBounds = true
-        let workspace = NSWorkspace.shared
-        let solid = workspace.accessibilityDisplayShouldReduceTransparency ||
-                    workspace.accessibilityDisplayShouldIncreaseContrast
         let material: NSView
         if #available(macOS 26, *), !solid {
             let glass = NSGlassEffectView(frame: surface.bounds)
@@ -30,7 +47,7 @@ enum CaptureBarStyle {
             material = glass
         } else {
             let effect = NSVisualEffectView(frame: surface.bounds)
-            effect.material = recording ? .hudWindow : .popover
+            surface.effect = effect
             effect.blendingMode = .behindWindow
             effect.state = .active
             material = effect
@@ -39,16 +56,11 @@ enum CaptureBarStyle {
         surface.addSubview(material)
         // The backing survives compositing changes, including the first live
         // frame in a nonactivating panel. It never covers the control stacks.
-        let tone = NSView(frame: surface.bounds)
-        tone.autoresizingMask = [.width, .height]
-        tone.wantsLayer = true
-        let color = recording ? NSColor(srgbRed: 0.105, green: 0.14, blue: 0.21, alpha: 1) : .windowBackgroundColor
-        // A light window behind the glass must still leave enough contrast
-        // for the white timer and the smaller pause label.
-        tone.layer?.backgroundColor = color.withAlphaComponent(solid ? 1 : recording ? 0.78 : 0.34).cgColor
-        surface.addSubview(tone)
-        surface.layer?.borderWidth = solid ? 1.5 : 0.8
-        surface.layer?.borderColor = NSColor.white.withAlphaComponent(solid ? 0.6 : 0.25).cgColor
+        surface.tone.frame = surface.bounds
+        surface.tone.autoresizingMask = [.width, .height]
+        surface.tone.wantsLayer = true
+        surface.addSubview(surface.tone)
+        surface.apply(recording: recording, solid: solid)
         bar.addSubview(surface, positioned: .below, relativeTo: nil)
     }
 
@@ -122,6 +134,7 @@ final class RecordingToolbarContent: NSView {
 @MainActor
 final class RecordingToolbar: NSView {
     private let progress: CaptureProgress
+    private let labels: CaptureLabels
     private let compact: Bool
     private let format = NSSegmentedControl(labels: RecordingFormat.allCases.map(\.title),
                                             trackingMode: .selectOne, target: nil, action: nil)
@@ -142,7 +155,8 @@ final class RecordingToolbar: NSView {
     private var formats: AnyCancellable?
     private(set) var position = CGRect.zero
 
-    init(state: CaptureProgress, availableWidth: CGFloat) {
+    init(state: CaptureProgress, availableWidth: CGFloat, labels: CaptureLabels = .init()) {
+        self.labels = labels
         self.progress = state
         compact = availableWidth < 642
         let size = CGSize(width: min(620, availableWidth - 16), height: compact ? 102 : 66)
@@ -152,9 +166,9 @@ final class RecordingToolbar: NSView {
         addSubview(content)
         let second = content.second
         let limit = NSTextField(labelWithString: "")
-        mute.image = NSImage(systemSymbolName: "mic.slash", accessibilityDescription: "不录音")
+        mute.image = NSImage(systemSymbolName: "mic.slash", accessibilityDescription: labels("silent"))
         mute.contentTintColor = .secondaryLabelColor
-        mute.toolTip = "不录制声音"
+        mute.toolTip = labels("silentHint")
         limit.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         limit.textColor = .secondaryLabelColor
         second.addArrangedSubview(mute)
@@ -163,19 +177,19 @@ final class RecordingToolbar: NSView {
         format.segmentStyle = .rounded
         format.target = self
         format.action = #selector(changeFormat)
-        format.setAccessibilityLabel("录制格式")
-        format.toolTip = "选择本次录制的格式"
+        format.setAccessibilityLabel(labels("format"))
+        format.toolTip = labels("formatHint")
         for index in RecordingFormat.allCases.indices {
-            format.setWidth(compact ? 36 : 40, forSegment: index)
+            format.setWidth(compact ? 34 : 40, forSegment: index)
         }
         formats = state.$format.sink { [weak self, weak limit] value in
             guard let index = RecordingFormat.allCases.firstIndex(of: value) else { return }
             self?.format.selectedSegment = index
-            limit?.stringValue = "最长 " + CaptureProgress.clock(value.durationLimit)
+            limit?.stringValue = labels("limit") + " " + CaptureProgress.clock(value.durationLimit)
         }
-        grip.image = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: "拖动工具栏")
+        grip.image = NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: labels("drag"))
         grip.contentTintColor = .secondaryLabelColor
-        grip.toolTip = "拖动工具栏"
+        grip.toolTip = labels("drag")
         dimensions.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         dimensions.textColor = .secondaryLabelColor
         status.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -200,13 +214,14 @@ final class RecordingToolbar: NSView {
 
     func configure(hint: NSTextField, fields: NSStackView, full: NSButton, cancel: NSButton, start: NSButton) {
         let first = content.first, actions = content.actions
+        first.spacing = compact ? 5 : 7
         full.imagePosition = .imageOnly
         full.title = ""
         full.bezelStyle = .rounded
         full.controlSize = .large
         full.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        start.title = "开始录制"
-        start.toolTip = "录制所选区域，不录制声音"
+        start.title = labels("start")
+        start.toolTip = labels("startHint")
         for button in [cancel, start] {
             button.bezelStyle = .rounded
             button.controlSize = .large
@@ -232,8 +247,8 @@ final class RecordingToolbar: NSView {
         position = frame.offsetBy(dx: screenOrigin.x, dy: screenOrigin.y)
         let output = (try? RecordingSize(points: pixels, scale: 1, format: progress.format))?.pixels ?? pixels
         dimensions.stringValue = "\(Int(output.width)) × \(Int(output.height))"
-        dimensions.toolTip = output == pixels ? "原始像素尺寸" :
-            "选区 \(Int(pixels.width)) × \(Int(pixels.height)) px，输出 \(dimensions.stringValue) px"
+        dimensions.toolTip = output == pixels ? labels("sourceSize") :
+            String(format: labels("resize"), Int(pixels.width), Int(pixels.height), dimensions.stringValue)
         window?.makeFirstResponder(nil)
         content.retire()
         removeFromSuperview()
@@ -241,6 +256,9 @@ final class RecordingToolbar: NSView {
 
     func bind(_ strip: CaptureStrip, animated: Bool) {
         guard commands == nil else { return }
+        // The picker follows the current system theme. Live actions use the
+        // dark recording surface to keep white controls legible over any app.
+        CaptureBarStyle.configure(self, compact: compact, recording: true)
         commands = strip
         formats = nil
         animatesChanges = animated
@@ -272,7 +290,8 @@ final class RecordingToolbar: NSView {
         timer.widthAnchor.constraint(equalToConstant: compact ? 72 : 102).isActive = true
         timer.font = .monospacedDigitSystemFont(ofSize: compact ? 17 : 20, weight: .semibold)
         timer.textColor = .labelColor
-        timer.toolTip = "无声录制，最长 " + CaptureProgress.clock(progress.format.durationLimit)
+        timer.toolTip = RecordingStrings.text("limit", language: labels.language,
+                                              progress.format.title, CaptureProgress.clock(progress.format.durationLimit))
         actions.addArrangedSubview(pause)
         actions.addArrangedSubview(stop)
         for view in [indicator, status, pause, stop] as [NSView] { view.wantsLayer = true }
@@ -311,10 +330,10 @@ final class RecordingToolbar: NSView {
             }
         }
         switch phase {
-        case .selecting, .starting: status.stringValue = "准备录制…"
-        case .running: status.stringValue = "录制中"
-        case .paused: status.stringValue = "已暂停"
-        case .saving: status.stringValue = "正在生成预览…"
+        case .selecting, .starting: status.stringValue = labels("preparing")
+        case .running: status.stringValue = labels("running")
+        case .paused: status.stringValue = labels("paused")
+        case .saving: status.stringValue = labels("saving")
         }
         indicator.image = NSImage(systemSymbolName: paused ? "pause.fill" : active ? "circle.fill" : "clock",
                                   accessibilityDescription: nil)
@@ -331,10 +350,10 @@ final class RecordingToolbar: NSView {
             pause.layer?.add(fade, forKey: "recording.ready")
         }
         let font = NSFont.systemFont(ofSize: 14, weight: .semibold)
-        pause.attributedTitle = NSAttributedString(string: paused ? "继续录制" : "暂停录制",
+        pause.attributedTitle = NSAttributedString(string: labels(paused ? "resume" : "pause"),
             attributes: [.foregroundColor: NSColor.white, .font: font])
         if prior == nil || prior == .starting || prior == .selecting {
-            stop.attributedTitle = NSAttributedString(string: active ? "结束录制" : "取消",
+            stop.attributedTitle = NSAttributedString(string: labels(active ? "stop" : "cancel"),
                 attributes: [.foregroundColor: NSColor.black, .font: font])
             stop.image = active ? NSImage(systemSymbolName: "stop.fill", accessibilityDescription: nil) : nil
         }

@@ -13,6 +13,23 @@ extension AppController {
         window.makeKeyAndOrderFront(nil)
     }
 
+    // A nonactivating preview can temporarily make NSApp appear active.
+    // Only an explicit request for a normal window should complete this
+    // handoff. Never activate on palette cancellation or in a delayed retry.
+    func focusRequestedWindow(_ window: NSWindow) {
+        let fromPanel = NSApp.isActive && NSApp.keyWindow?.styleMask.contains(.nonactivatingPanel) == true
+        if !fromPanel && window !== settings {
+            focus(window)
+            return
+        }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        // Ordering the window can end the panel's temporary activation.
+        if !NSApp.isActive && window.isVisible && !window.isMiniaturized {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
     func mainWindow(title: String, width: CGFloat, height: CGFloat, minimum: NSSize? = nil) -> NSWindow {
         let frame = screen?.visibleFrame ?? .init(x: 0, y: 0, width: 1280, height: 800)
         let size = NSSize(width: min(width, frame.width - 12), height: min(height, frame.height - 38))
@@ -100,12 +117,13 @@ extension AppController {
         DispatchQueue.main.asyncAfter(deadline: .now() + (warning || file != nil ? 5 : 1.8), execute: item)
     }
 
-    func togglePanel() {
+    func togglePanel(on display: NSScreen? = nil) {
         guard panel == nil else { closeHistory(); return }
-        guard let screen else { return }
+        guard let screen = display ?? screen else { return }
         historyTarget = clipboard.rememberTarget(captureFocus: prefs.pasteDestination == .activeApp)
         store.purge()
-        let rect = DockGeometry.panelFrame(on: screen, height: HistoryPanelView.idealHeight)
+        let docked = DockGeometry.panelFrame(on: screen, height: HistoryPanelView.idealHeight)
+        let rect = HistoryPanelLayout.panelFrame(docked: docked, visible: screen.visibleFrame)
         let w = KeyPanel(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
         w.isOpaque = false
@@ -114,11 +132,15 @@ extension AppController {
         w.hidesOnDeactivate = false
         w.hasShadow = true
         w.delegate = self
-        w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        w.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .auxiliary]
         panel = w
         historyDismissal?.watchClicks()
         refreshPanel()
-        historyMotion.present(w, on: screen) { self.focus(w) }
+        historyDismissal?.beginFocus()
+        historyMotion.present(w, on: screen) {
+            self.focus(w)
+            if NSApp.mainWindow == nil { w.makeMain() }
+        }
     }
 
     func refreshPanel() {
@@ -138,7 +160,7 @@ extension AppController {
                                     mergeText: { [weak self, weak panel] records in
                                         guard let self, let panel, self.panel === panel else { return false }
                                         return self.mergeHistoryText(records)
-                                    }) { [weak self] action, id in
+                                    }, playback: historyPlayback) { [weak self] action, id in
             self?.perform(action, id: id)
         }
         if let host = historyMotion.host(in: panel) as? NSHostingView<HistoryPanelView> {
@@ -162,6 +184,10 @@ extension AppController {
         panels.removeInvalidPreviews { store.isCurrentAndAccessible($0) }
         // A redacted copy can replace the image without changing its UUID.
         // Validate the exact version the user opened, including the sequence.
+        if let item = historyPlayback.current, !store.isCurrentAndAccessible(item) ||
+            (store.ownsRecording(item.id) && store.managedRecordingURL(for: item) == nil) {
+            historyPlayback.stop()
+        }
         if let quickItem, !store.isCurrentAndAccessible(quickItem) { quickLook?.close() }
         if let editorRecord, !store.records.contains(where: { $0.id == editorRecord }) {
             editor?.close()
@@ -331,7 +357,8 @@ extension AppController {
     }
 
     func showQuickLook(_ content: ClipContent, id: UUID) {
-        guard let panel, store.accessible(id),
+        // Managed recordings belong to the inspector, never to a child panel.
+        guard let panel, store.accessible(id), !store.ownsRecording(id),
               let item = store.record(id) else { return }
         quickLook?.close()
         historyMotion.settle(panel)
@@ -342,18 +369,15 @@ extension AppController {
                           width: width, height: height)
         let w = KeyPanel(contentRect: rect, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         w.isReleasedWhenClosed = false
-        let recording: HistoryRecording?
-        if case .files(let urls) = content {
-            recording = store.ownsRecording(id) ? HistoryRecording(item: item, urls: urls, store: store) : nil
-            w.title = recording?.title ?? (item.isVideo ? "视频位置" : "文件位置")
+        if case .files = content {
+            w.title = item.isVideo ? "视频位置" : "文件位置"
         } else {
-            recording = nil
             w.title = "内容预览"
         }
         w.delegate = self
-        w.level = .floating
+        w.level = panel.level
         w.contentMinSize = .init(width: 300, height: 200)
-        let host = NSHostingView(rootView: HistoryPreview(content: content, recording: recording, store: store,
+        let host = NSHostingView(rootView: HistoryPreview(content: content,
                                                          videos: item.isVideo,
                                                          reveal: { [weak self] index in
             guard let self, self.store.isCurrentAndAccessible(item),
@@ -400,8 +424,6 @@ struct FeedbackBar: View {
 
 private struct HistoryPreview: View {
     let content: ClipContent
-    let recording: HistoryRecording?
-    let store: HistoryStore
     let videos: Bool
     let reveal: (Int) -> Void
     let dismiss: () -> Void
@@ -409,11 +431,7 @@ private struct HistoryPreview: View {
         Group {
             switch content {
             case .files(let urls):
-                if let recording {
-                    HistoryRecordingPreview(recording: recording, store: store)
-                } else {
-                    FileSelectionPreview(urls: urls, videos: videos, reveal: reveal)
-                }
+                FileSelectionPreview(urls: urls, videos: videos, reveal: reveal)
             case .text(let text):
                 ScrollView {
                     Text(verbatim: text).font(.system(size: 16)).lineSpacing(5)

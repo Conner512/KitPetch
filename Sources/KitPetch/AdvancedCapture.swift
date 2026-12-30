@@ -185,12 +185,18 @@ final class AdvancedCapture {
             guard let self, current, state.phase == .running else { return }
             state.hint = hint
             state.scrollBlocked = blocked
-            state.scrollSize = frames == 0 ? "" : "\(height) px  ·  \(frames) 帧"
+            state.scrollSize = frames == 0 ? "" :
+                RecordingStrings.text(frames == 1 ? "oneFrame" : "frameCount", table: "Capture", height, frames)
             if let preview {
                 state.scrollThumbnail = preview
                 scrollPreview.update(image: preview, height: height, count: frames)
             }
-        }, completion: { [weak self] image, message in
+        }, prepareExport: { [weak self] in
+            guard let self, current, let owner else { return nil }
+            if state.phase == .running { saving() }
+            if owner.prefs.autoSave { return owner.prefs.stillFormat }
+            return owner.prefs.autoCopy ? .png : nil
+        }, completion: { [weak self] image, prepared, message in
             guard let self, current, let controller = self.owner else { return }
             if image != nil {
                 do { try region.desktopMask?.validate() }
@@ -205,7 +211,7 @@ final class AdvancedCapture {
                                                   scrollTarget: target, unverifiedScrollApps: scroll.unverifiedApps)
             close()
             if let image {
-                controller.receive(image, on: region.screen, restriction: restriction, source: target)
+                controller.receive(image, on: region.screen, restriction: restriction, source: target, prepared: prepared)
             }
             if let message { controller.toast(message, warning: true) }
         })

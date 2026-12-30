@@ -389,13 +389,13 @@ final class HistoryTextSelectionTests: XCTestCase {
                 panel.makeKey()
                 panel.contentView?.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(160))
-                let width = HistoryPanelLayout.cardWidth(panelWidth: size.width)
-                func card(_ index: Int) -> CGFloat {
-                    HistoryPanelLayout.inset + (width + HistoryPanelLayout.spacing) * CGFloat(index) + width / 2
-                }
                 let headerY = size.height - HistoryPanelView.headerHeight / 2
-                for (x, y): (CGFloat, CGFloat) in [(900, headerY), (card(2), 140), (card(0), 140),
-                                                  (card(1), 140), (960, headerY)] {
+                func row(_ index: Int) -> CGFloat {
+                    size.height - HistoryPanelView.headerHeight - HistoryPanelLayout.rowHeight / 2
+                        - CGFloat(index) * (HistoryPanelLayout.rowHeight + HistoryPanelLayout.rowSpacing)
+                }
+                for (x, y): (CGFloat, CGFloat) in [(900, headerY), (120, row(2)), (120, row(0)),
+                                                  (120, row(1)), (960, 39)] {
                     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                         let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: y),
                             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,

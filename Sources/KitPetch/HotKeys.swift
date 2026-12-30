@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import Combine
 
 enum ShortcutAction: String, CaseIterable, Codable {
     case area, window, screen, history, plainText, allInOne, screenText, scroll, video, restorePreview
@@ -207,6 +208,7 @@ struct KeyChord: Codable, Hashable {
     private let defaults: UserDefaults
     private let registry: HotKeyRegistry
     private var running = false
+    private var wakeObservation: AnyCancellable?
     private var foreground: ForegroundShortcuts?
     private var escape: (() -> Void)?
     private var trackingMenu = false
@@ -283,6 +285,7 @@ struct KeyChord: Codable, Hashable {
 
     func stop() {
         running = false
+        wakeObservation = nil
         foreground = nil
         trackingMenu = false
         appActive = false
@@ -416,6 +419,39 @@ struct KeyChord: Codable, Hashable {
         var candidate = chords
         candidate[action] = nil
         apply(candidate)
+    }
+
+    func canReset(_ action: ShortcutAction) -> Bool {
+        chords[action] != action.standard
+    }
+
+    func reset(_ action: ShortcutAction) {
+        guard canReset(action) else { return }
+        endRecording()
+        // Check both user-defined duplicates and system reservations as usual.
+        if let chord = action.standard { assign(chord, to: action) }
+        else { clearOptionalShortcut(action) }
+    }
+
+    func observeWake(in center: NotificationCenter, active: @escaping () -> Bool,
+                     didRefresh: @escaping () -> Void) {
+        let wake = [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                    NSWorkspace.sessionDidBecomeActiveNotification]
+        // One unlock may emit all three notifications. Sample activation only
+        // after the burst, when the destination application has settled.
+        wakeObservation = Publishers.MergeMany(wake.map { center.publisher(for: $0) })
+            .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.running else { return }
+                self.refreshAfterWake(active: active())
+                didRefresh()
+            }
+    }
+
+    func refreshAfterWake(active: Bool) {
+        guard running else { return }
+        appActive = active
+        register()
     }
 
     func reset() {

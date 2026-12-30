@@ -29,7 +29,7 @@ final class FilePanelTests: XCTestCase {
         }
     }
 
-    @MainActor func testVideoFilterKeepsMixedFilesAndGIFsOutAndPreservesVideoGroups() throws {
+    @MainActor func testGIFsRemainInFilesAndAlsoAppearInVideosAlongsideMovieGroups() throws {
         XCTAssertEqual(HistoryFilter.allCases, [.all, .text, .image, .file, .video])
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -44,7 +44,7 @@ final class FilePanelTests: XCTestCase {
         let mixed = try XCTUnwrap(store.add(.files([mp4, gif]), source: "Finder"))
         let animation = try XCTUnwrap(store.add(.files([gif]), source: "Finder"))
         let directory = try XCTUnwrap(store.add(.files([folder]), source: "Finder"))
-        XCTAssertEqual(store.records.filter(HistoryFilter.video.includes).map(\.id), [group, single])
+        XCTAssertEqual(store.records.filter(HistoryFilter.video.includes).map(\.id), [animation, mixed, group, single])
         XCTAssertEqual(store.records.filter(HistoryFilter.file.includes).map(\.id), [directory, animation, mixed])
         XCTAssertEqual(store.content(group), .files([mov, mp4]))
         XCTAssertEqual(store.content(mixed), .files([mp4, gif]))
@@ -55,23 +55,21 @@ final class FilePanelTests: XCTestCase {
         }.map(\.id), [group])
         for item in store.records where item.isVideo {
             XCTAssertEqual(HistoryAction.primary(for: item), .copy)
-            XCTAssertEqual(HistoryAction.previewTitle(for: item, in: store), "查看位置")
+            XCTAssertEqual(HistoryAction.previewTitle(for: item, in: store), item.id == single ? "播放" : "查看位置")
             XCTAssertFalse(store.ownsRecording(item.id))
             XCTAssertNil(store.managedRecordingURL(for: item))
-            XCTAssertNil(HistoryRecording(item: item, urls: [mp4], store: store))
+            let card = HistoryRecording(item: item, urls: [mp4], store: store)
+            XCTAssertEqual(card != nil, item.id == single)
+            XCTAssertFalse(card?.canPreview(in: store) ?? false)
         }
     }
 
     func testFileCardStaysInsideShortDock() {
         for width: CGFloat in [220, 250, 259, 260, 423, 424, 500, 589, 590, 819, 820, 1200] {
-            let card = HistoryPanelLayout.cardWidth(panelWidth: width)
-            XCTAssertGreaterThanOrEqual(card, 196)
-            XCTAssertLessThanOrEqual(card + HistoryPanelLayout.inset * 2, width)
-            if width < HistoryPanelLayout.menuThreshold {
-                XCTAssertLessThanOrEqual(card, 270)
-            } else {
-                XCTAssertLessThanOrEqual(card * 2 + HistoryPanelLayout.spacing + 2 * HistoryPanelLayout.inset, width)
-            }
+            let layout = HistoryPanelLayout(size: CGSize(width: width, height: 440), header: 58)
+            XCTAssertGreaterThanOrEqual(layout.preview.width, 196)
+            XCTAssertLessThanOrEqual(layout.preview.width + HistoryPanelLayout.inset * 2, width)
+            XCTAssertGreaterThanOrEqual(layout.preview.height, 240)
         }
     }
 }

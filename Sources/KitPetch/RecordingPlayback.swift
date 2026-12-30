@@ -25,22 +25,35 @@ final class RecordingPlayback: ObservableObject {
 
     func toggle() {
         if playing { pause(); return }
-        if finishing != nil { stop() }
-        if transport == nil {
-            failed = false
-            lastFrame = nil
-            let player = RecordingTransport(clip: clip, range: range)
-            // With no connected display use the transport's frame decoder.
-            // It also handles GIFs and serves as the native player's fallback.
-            if clip.format != .gif && !NSScreen.screens.isEmpty { player.open() }
-            activity = player.$playing.removeDuplicates().dropFirst().sink { [weak self] active in
-                guard let self else { return }
-                self.playing = active
-                if !active && !self.pausing { self.finish() }
-            }
-            transport = player
-        }
+        ensureTransport()
         transport?.toggle()
+    }
+
+    /// A paused seek, including one after natural completion, must present
+    /// that frame without starting playback or triggering end-of-range logic.
+    func seek(to seconds: TimeInterval) {
+        guard seconds.isFinite else { return }
+        ensureTransport()
+        pausing = true
+        transport?.move(.playhead, to: min(range.upperBound, max(range.lowerBound, seconds)))
+        pausing = false
+    }
+
+    private func ensureTransport() {
+        if finishing != nil { stop() }
+        guard transport == nil else { return }
+        failed = false
+        lastFrame = nil
+        let player = RecordingTransport(clip: clip, range: range)
+        // With no connected display use the transport's frame decoder.
+        // It also handles GIFs and serves as the native player's fallback.
+        if clip.format != .gif && !NSScreen.screens.isEmpty { player.open() }
+        activity = player.$playing.removeDuplicates().dropFirst().sink { [weak self] active in
+            guard let self else { return }
+            self.playing = active
+            if !active && !self.pausing { self.finish() }
+        }
+        transport = player
     }
 
     func pause() {
@@ -139,7 +152,14 @@ private struct PlayingFrames: View {
                     .onReceive(player.$selection) { selection in
                         // A seek may expose the original first frame briefly.
                         // Wait until AVPlayer actually plays the chosen range.
-                        guard !ready, movie.rate > 0 else { return }
+                        guard !ready else { return }
+                        // A seek from the completed state creates a fresh
+                        // paused player. It will not tick until playback resumes.
+                        if !player.playing, selection.position > selection.range.lowerBound {
+                            ready = true
+                            return
+                        }
+                        guard movie.rate > 0 else { return }
                         let t = movie.currentTime().seconds
                         ready = t >= selection.range.lowerBound - 1.0 / 60000 &&
                             t < selection.range.upperBound
