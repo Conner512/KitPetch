@@ -9,7 +9,7 @@ struct ImageEditorLayout {
     static let groups: [[EditorTool]] = [
         [.select, .crop],
         [.rect, .filledRect, .ellipse, .line, .arrow],
-        [.text, .number, .pen, .mask, .magnifier]
+        [.text, .number, .highlighter, .highlight, .pen, .mask, .magnifier]
     ]
 
     let compact: Bool
@@ -215,7 +215,7 @@ struct ImageEditorView: View {
                     Text(t("未能读取图像像素，请重新截图。"))
                 }
             } else {
-                EditorCanvas(document: $document, selected: $selected, brush: brush,
+                EditorCanvas(document: $document, selected: $selected, brush: drawingBrush,
                              zoom: $zoom, fit: fit, displayScale: displayScale, backgroundPanelOpen: showBackground,
                              textDraft: $editing, finishText: finishText, colorPicking: $colorPicking,
                              didPickColor: pickedColor, editText: beginText)
@@ -533,6 +533,8 @@ struct ImageEditorView: View {
         case .select: return RecordingStrings.text("select.hint", table: "Editor", language: locale.identifier)
         case .mask: return RecordingStrings.text("mask.hint", table: "Editor", language: locale.identifier)
         case .number: hint = t("编号 · 单击放置连续编号")
+        case .highlighter: return RecordingStrings.text("highlighter.hint", table: "Editor", language: locale.identifier)
+        case .highlight: return RecordingStrings.text("highlight.hint", table: "Editor", language: locale.identifier)
         case .text: hint = t("文字 · 在图上输入，拖动边框调整区域，回车换行，⌘↩ 完成")
         default: hint = t(tool.rawValue)
         }
@@ -555,6 +557,8 @@ struct ImageEditorView: View {
         case .text: return .text
         case .number: return .number
         case .pen: return .pen
+        case .highlighter: return .highlighter
+        case .highlight: return .highlight
         case .solid, .mosaic, .blur: return .mask
         }
     }
@@ -574,11 +578,60 @@ struct ImageEditorView: View {
         })
     }
 
-    private var inkBinding: Binding<EditorInk> {
-        Binding(get: { activeMark?.ink ?? (optionTool == .mask ? brush.coverInk : brush.ink) }, set: { ink in
-            if brush.tool == optionTool {
-                if brush.tool == .mask { brush.coverInk = ink } else { brush.ink = ink }
+    private var spotlight: EditorMark? {
+        document.state.marks.first { $0.kind == .highlight && $0.highlightStyle == .spotlight }
+    }
+
+    // All focus areas share one backdrop. Inherit its current strength even
+    // after undo, or when switching back from a tinted rectangle.
+    private var drawingBrush: EditorBrush {
+        var next = brush
+        if brush.tool == .highlight, brush.highlightStyle == .spotlight, let spotlight {
+            next.highlightOpacity = spotlight.highlightOpacity
+        }
+        return next
+    }
+
+    private var highlightStyle: Binding<EditorHighlightStyle> {
+        Binding(get: { activeMark?.highlightStyle ?? brush.highlightStyle }, set: { mode in
+            guard optionTool == .highlight else { return }
+            if brush.tool == .highlight { brush.highlightStyle = mode }
+            if var mark = activeMark {
+                mark.highlightStyle = mode
+                if mode == .spotlight, let spotlight { mark.highlightOpacity = spotlight.highlightOpacity }
+                document.put(mark)
             }
+        })
+    }
+
+    private func highlightOpacity(for tool: EditorTool) -> Binding<CGFloat> {
+        Binding(get: {
+            if let mark = activeMark { return mark.highlightOpacity }
+            return tool == .highlighter ? brush.highlighterOpacity : drawingBrush.highlightOpacity
+        }, set: { amount in
+            guard optionTool == tool else { return }
+            if brush.tool == tool {
+                if tool == .highlighter { brush.highlighterOpacity = amount }
+                else { brush.highlightOpacity = amount }
+            }
+            let isSpotlight = tool == .highlight && highlightStyle.wrappedValue == .spotlight
+            if var mark = activeMark ?? (isSpotlight ? spotlight : nil) {
+                mark.highlightOpacity = amount
+                document.put(mark)
+            }
+        })
+    }
+
+    private var inkBinding: Binding<EditorInk> {
+        let value: Binding<EditorInk>
+        switch optionTool {
+        case .mask: value = $brush.coverInk
+        case .highlighter: value = $brush.highlighterInk
+        case .highlight: value = $brush.highlightInk
+        default: value = $brush.ink
+        }
+        return Binding(get: { activeMark?.ink ?? value.wrappedValue }, set: { ink in
+            if brush.tool == optionTool { value.wrappedValue = ink }
             if var mark = activeMark {
                 mark.ink = ink
                 if editing != nil { editing = mark } else { document.put(mark) }
@@ -609,7 +662,11 @@ struct ImageEditorView: View {
     }
 
     @ViewBuilder private func styleBar(_ tool: EditorTool, compact: Bool) -> some View {
-        if tool == .mask {
+        if tool == .highlighter || tool == .highlight {
+            EditorHighlightOptions(tool: tool, mode: highlightStyle, ink: inkBinding,
+                                   width: weightBinding($brush.highlighterWidth),
+                                   opacity: highlightOpacity(for: tool), compact: compact, delete: deleteSelection)
+        } else if tool == .mask {
             EditorMaskOptions(mode: maskMode, ink: inkBinding, block: weightBinding($brush.block),
                               blurRadius: weightBinding($brush.blurRadius), compact: compact,
                               delete: deleteSelection)
@@ -832,6 +889,63 @@ private extension View {
     }
 }
 
+struct EditorHighlightOptions: View {
+    @Environment(\.locale) private var locale
+    private var t: BackgroundText { BackgroundText(locale) }
+    let tool: EditorTool
+    @Binding var mode: EditorHighlightStyle
+    @Binding var ink: EditorInk
+    @Binding var width: CGFloat
+    @Binding var opacity: CGFloat
+    let compact: Bool
+    var delete: (() -> Void)? = nil
+
+    var body: some View {
+        let spotlight = tool == .highlight && mode == .spotlight
+        let strength = spotlight ? t("压暗程度") : t("不透明度")
+        let levels: [CGFloat] = [0.15, 0.25, 0.35, tool == .highlighter ? 0.42 : 0.45, 0.55, 0.65, 0.75, 0.85]
+        HStack(spacing: compact ? 8 : 10) {
+            if tool == .highlight {
+                Picker(t("区域高亮"), selection: $mode) {
+                    Text(t("聚光")).tag(EditorHighlightStyle.spotlight)
+                    Text(t("色块")).tag(EditorHighlightStyle.tint)
+                }
+                .labelsHidden().pickerStyle(.segmented).frame(width: 142)
+                .accessibilityLabel(t("区域高亮"))
+                .help(t("区域高亮 · 拖动框选，可压暗四周或给框内上色"))
+                Divider().frame(height: 22)
+            }
+            // Keep the mode selector still when switching between spotlight and tint.
+            Group {
+                if spotlight {
+                    Text(t("框内保留原色")).foregroundStyle(.secondary)
+                } else {
+                    EditorPalette(selection: $ink, highlighting: true)
+                }
+            }
+            .frame(width: EditorPalette.highlightWidth)
+            Divider().frame(height: 22)
+            if tool == .highlighter {
+                EditorSizePicker(name: t("线宽"), selection: $width,
+                                 choices: [4, 6, 8, 12, 16, 18, 24, 32, 42, 56, 72, 96])
+            }
+            Text(strength).frame(width: 60, alignment: .trailing)
+            Picker(strength, selection: $opacity) {
+                ForEach(Set(levels + [opacity]).sorted(), id: \.self) { level in
+                    Text(verbatim: "\(Int((level * 100).rounded()))%").tag(level)
+                }
+            }
+            .labelsHidden().frame(width: 76).accessibilityLabel(strength)
+            .help(spotlight ? t("所有聚光区域共用同一压暗程度") : strength)
+            if let delete {
+                Divider().frame(height: 22)
+                EditorDeleteMark(action: delete).buttonStyle(EditorIconStyle())
+            }
+        }
+        .editorBar(compact: compact)
+    }
+}
+
 struct EditorMaskOptions: View {
     @Environment(\.locale) private var locale
     private var t: BackgroundText { BackgroundText(locale) }
@@ -889,13 +1003,17 @@ struct EditorPalette: View {
     @Environment(\.locale) private var locale
     private var t: BackgroundText { BackgroundText(locale) }
     @Binding var selection: EditorInk
+    var highlighting = false
+    private static let highlights: [EditorInk] = [.yellow, .green, .blue, .purple, .red, .orange]
     private static let gap: CGFloat = 10
+    private static let highlightGap: CGFloat = 5
     private static let swatch: CGFloat = 24
-    static let width = CGFloat(EditorInk.allCases.count) * (swatch + gap) - gap
+    static let width = CGFloat(EditorInk.standard.count) * (swatch + gap) - gap
+    static let highlightWidth = CGFloat(highlights.count) * (swatch + highlightGap) - highlightGap
 
     var body: some View {
-        HStack(spacing: Self.gap) {
-            ForEach(EditorInk.allCases, id: \.self) { ink in
+        HStack(spacing: highlighting ? Self.highlightGap : Self.gap) {
+            ForEach(highlighting ? Self.highlights : EditorInk.standard, id: \.self) { ink in
                 let chosen = selection == ink
                 Button { selection = ink } label: {
                     Circle().fill(Color(nsColor: ink.color))
@@ -905,7 +1023,7 @@ struct EditorPalette: View {
                             if chosen {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(ink == .white ? Color.black : .white)
+                                    .foregroundStyle(ink == .white || ink == .yellow ? Color.black : .white)
                             }
                         }
                         .frame(width: Self.swatch, height: Self.swatch)

@@ -25,6 +25,12 @@ struct EditorBrush {
     var blurRadius: CGFloat = 9
     var numberSize: CGFloat = 28
     var magnification: CGFloat = 2
+    var highlighterInk: EditorInk = .yellow
+    var highlightInk: EditorInk = .yellow
+    var highlighterWidth: CGFloat = 18
+    var highlighterOpacity: CGFloat = 0.42
+    var highlightOpacity: CGFloat = 0.45
+    var highlightStyle: EditorHighlightStyle = .spotlight
 
     func mark(at point: CGPoint, scale: CGFloat, number: Int = 1) -> EditorMark? {
         let kind: EditorMark.Kind
@@ -37,6 +43,12 @@ struct EditorBrush {
         case .ellipse: kind = .ellipse
         case .line: kind = .line
         case .pen: kind = .pen([])
+        case .highlighter:
+            return EditorMark(kind: .highlighter([]), a: point, b: point, ink: highlighterInk,
+                              weight: highlighterWidth * scale, highlightOpacity: highlighterOpacity)
+        case .highlight:
+            return EditorMark(kind: .highlight, a: point, b: point, ink: highlightInk, weight: 1,
+                              highlightStyle: highlightStyle, highlightOpacity: highlightOpacity)
         case .magnifier:
             kind = .magnifier(EditorMagnifier(origin: point, factor: magnification))
             value = 1.25
@@ -103,6 +115,7 @@ final class EditorSurface: NSView {
     private var handle: Int?
     private var inlineResizeFrame: CGRect?
     private var penSamples: [CGPoint] = []
+    private var straightHighlight = false
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -151,13 +164,23 @@ final class EditorSurface: NSView {
         guard !frame.isEmpty, bounds.insetBy(dx: -11, dy: -11).contains(point) else { return nil }
         let state = stage.document.state
         let selected = stage.selected
-        let active = state.marks.first { $0.id == selected }
+        // Drawing over text or redactions must not move them. Likewise,
+        // starting a redaction on a highlight must still draw a mask.
+        func canGrab(_ mark: EditorMark) -> Bool {
+            switch stage.brush.tool {
+            case .select: return true
+            case .highlighter: return mark.isHighlighter
+            case .highlight: return mark.kind == .highlight
+            default: return !mark.isHighlighter && mark.kind != .highlight
+            }
+        }
+        let active = state.marks.first { $0.id == selected && canGrab($0) }
         let selection = active.map { EditorSelection($0, crop: state.crop, frame: frame, canvas: bounds) }
         if let active, let handle = selection?.handle(at: point) { return (active, handle) }
 
         let pixel = location(point, in: stage.document.canvas, frame: bounds)
         let tolerance = 5 * state.crop.width / frame.width
-        for mark in state.layers.reversed() {
+        for mark in state.layers.reversed() where canGrab(mark) {
             if mark.id == selected, selection?.onOutline(point) == true { return (mark, nil) }
             // Starting a mask on a callout or magnifying an existing
             // redaction must not accidentally drag it out of place.
@@ -308,6 +331,7 @@ final class EditorSurface: NSView {
         }
         guard var mark = stage.brush.mark(at: start, scale: stage.document.scale) else { return nil }
         if stage.brush.tool == .pen { mark.kind = .pen(penSamples) }
+        if stage.brush.tool == .highlighter { mark.kind = .highlighter(penSamples) }
         mark.b = current
         if mark.magnifier != nil {
             let source = mark.bounds.intersection(stage.document.state.crop)
@@ -419,6 +443,7 @@ final class EditorSurface: NSView {
                 return
             }
         }
+        straightHighlight = moving == nil && stage.brush.tool == .highlighter && event.modifierFlags.contains(.shift)
         start = dragPoint(hit, stage: stage)
         current = start
     }
@@ -442,7 +467,13 @@ final class EditorSurface: NSView {
     }
 
     private func advance(to point: CGPoint, tool: EditorTool) {
-        if moving == nil, tool == .pen, let previous = current, previous != (penSamples.last ?? start), previous != point {
+        if straightHighlight, let start {
+            current = abs(point.x - start.x) >= abs(point.y - start.y)
+                ? CGPoint(x: point.x, y: start.y) : CGPoint(x: start.x, y: point.y)
+            return
+        }
+        if moving == nil, tool == .pen || tool == .highlighter, let previous = current,
+           previous != (penSamples.last ?? start), previous != point {
             penSamples.append(previous)
         }
         current = point
@@ -480,7 +511,7 @@ final class EditorSurface: NSView {
         default:
             guard let mark = pending(stage) else { return }
             switch mark.kind {
-            case .number, .pen: break // A click places a badge or a round dot.
+            case .number, .pen, .highlighter: break // A click places a badge or a round dot.
             case .arrow, .line: guard hypot(dx, dy) >= 1 else { return }
             default: guard abs(dx) >= 0.5, abs(dy) >= 0.5 else { return }
             }
@@ -497,6 +528,7 @@ final class EditorSurface: NSView {
         inlineResizeFrame = nil
         current = nil
         penSamples.removeAll()
+        straightHighlight = false
         needsDisplay = true
     }
 
@@ -537,13 +569,7 @@ final class EditorSurface: NSView {
         let frame = contentFrame
         let sx = bounds.width / size.width, sy = bounds.height / size.height
         guard sx > 0, sy > 0 else { return }
-        if inlineResizeFrame == nil, let mark = pending(stage) {
-            if let i = state.marks.firstIndex(where: { $0.id == mark.id }) {
-                state.marks[i] = mark
-            } else {
-                state.marks.append(mark)
-            }
-        }
+        if inlineResizeFrame == nil, let mark = pending(stage) { state.put(mark) }
         ctx.saveGState()
         ctx.scaleBy(x: sx, y: sy)
         // Compare in device pixels, not AppKit points. Retina at 100%

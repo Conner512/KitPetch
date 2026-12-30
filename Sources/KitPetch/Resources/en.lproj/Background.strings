@@ -146,3 +146,13 @@
 "添加图片 · 补截、从文件添加或粘贴" = "Add a capture, import from a file, or paste an image";
 "记住样式" = "Remember";
 "下次编辑新截图时沿用背景和布局。不保存图片或壁纸，不覆盖窗口截图样式。" = "Reuse the background and layout for new captures. Images and wallpapers are never stored. Window captures keep their own style.";
+"荧光笔" = "Highlighter";
+"区域高亮" = "Area Highlight";
+"聚光" = "Spotlight";
+"色块" = "Tint";
+"压暗程度" = "Dimming";
+"不透明度" = "Opacity";
+"黄色" = "Yellow";
+"区域高亮 · 拖动框选，可压暗四周或给框内上色" = "Area Highlight · Drag to dim the surrounding area or tint the selection";
+"所有聚光区域共用同一压暗程度" = "Dimming applies to all spotlights";
+"框内保留原色" = "Keep original colors";

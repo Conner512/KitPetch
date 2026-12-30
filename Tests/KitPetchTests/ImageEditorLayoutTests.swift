@@ -16,10 +16,47 @@ final class ImageEditorLayoutTests: XCTestCase {
             let controls = rows.flatMap { $0 }
             XCTAssertEqual(controls.filter { $0 == .pickColor }.count, 1)
             XCTAssertEqual(controls.filter { $0 != .pickColor }, allTools.map(ImageEditorLayout.Control.tool))
-            XCTAssertEqual(rows.count, height < 620 ? 7 : 13)
+            XCTAssertEqual(rows.count, height < 620 ? 8 : 15)
             let railHeight = CGFloat(rows.count) * layout.buttonSize + 24 + 2 * 11
             XCTAssertLessThan(railHeight, layout.viewport.height + layout.styleHeight)
             XCTAssertGreaterThan(layout.viewport.width, 600)
+            XCTAssertGreaterThanOrEqual(layout.buttonSize, 28)
+            for tool in [EditorTool.highlighter, .highlight] {
+                XCTAssertNotNil(layout.controlPoint(.tool(tool)))
+            }
+        }
+    }
+
+    @MainActor func testHighlightInspectorsFitNarrowestCanvasAndKeepStyleSelectorStable() {
+        _ = NSApplication.shared
+        for language in ["zh-Hans", "en"] {
+            let locale = Locale(identifier: language)
+            let label = BackgroundText(locale)
+            XCTAssertEqual(label(EditorTool.highlighter.rawValue), language == "en" ? "Highlighter" : "荧光笔")
+            XCTAssertEqual(label(EditorTool.highlight.rawValue), language == "en" ? "Area Highlight" : "区域高亮")
+            XCTAssertEqual(label(EditorInk.yellow.rawValue), language == "en" ? "Yellow" : "黄色")
+            XCTAssertTrue(RecordingStrings.text("highlighter.hint", table: "Editor", language: language).contains("⇧"))
+            XCTAssertTrue(RecordingStrings.text("highlight.hint", table: "Editor", language: language).contains("⌥"))
+            for height: CGFloat in [440, 720] {
+                let layout = ImageEditorLayout(size: CGSize(width: 760, height: height))
+                for selected in [false, true] {
+                    var focusSize: CGSize?
+                    for (tool, style) in [(EditorTool.highlighter, EditorHighlightStyle.tint),
+                                          (.highlight, .spotlight), (.highlight, .tint)] {
+                        let bar = EditorHighlightOptions(tool: tool, mode: .constant(style), ink: .constant(.yellow),
+                                                         width: .constant(18), opacity: .constant(0.42),
+                                                         compact: layout.compact, delete: selected ? {} : nil)
+                        let size = NSHostingView(rootView: bar.environment(\.locale, locale)).fittingSize
+                        // Compact background panel adds 8pt outer and 9pt inner padding on each side.
+                        XCTAssertLessThanOrEqual(size.width, layout.viewport.width - 34)
+                        XCTAssertLessThanOrEqual(size.height, layout.styleHeight)
+                        if tool == .highlight {
+                            if let focusSize { XCTAssertEqual(size, focusSize) }
+                            focusSize = size
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -92,18 +129,20 @@ final class ImageEditorLayoutTests: XCTestCase {
     }
 }
 
-// Centre of a control in the non-compact, one-column rail of a private
+// Centre of a control in the one- or two-column rail of a private
 // test window. The spacing includes the two group dividers.
 extension ImageEditorLayout {
     func controlPoint(_ control: Control) -> CGPoint? {
-        guard !compact else { return nil }
         let groups = Self.groups.map { rows($0) }
         let count = groups.reduce(0) { $0 + $1.count }
         let total = CGFloat(count) * buttonSize + CGFloat(groups.count - 1) * 11
         var y = footerHeight + (viewport.height + styleHeight + total - buttonSize) / 2
         for group in groups {
             for row in group {
-                if row.contains(control) { return CGPoint(x: 10 + viewport.width + railWidth / 2, y: y) }
+                if let column = row.firstIndex(of: control) {
+                    let offset = CGFloat(column) - CGFloat(row.count - 1) / 2
+                    return CGPoint(x: 10 + viewport.width + railWidth / 2 + offset * buttonSize, y: y)
+                }
                 y -= buttonSize
             }
             y -= 11

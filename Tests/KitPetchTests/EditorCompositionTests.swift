@@ -30,6 +30,34 @@ final class EditorCompositionTests: XCTestCase {
         try XCTUnwrap(bitmap.colorAt(x: x, y: bitmap.pixelsHigh - y - 1)?.usingColorSpace(.sRGB))
     }
 
+    func testCroppedHighlightCanBeExtendedOntoJoinedImage() throws {
+        for style in EditorHighlightStyle.allCases {
+            var doc = try base()
+            let original = EditorMark(kind: .highlight, a: CGPoint(x: 70, y: 50), b: CGPoint(x: 20, y: 10),
+                                      ink: .red, weight: 1, highlightStyle: style, highlightOpacity: 0.55)
+            doc.put(original)
+            doc.crop(to: CGRect(x: 0, y: 0, width: 40, height: 60))
+            try doc.insert([photo(.white, 40, 60)], placement: .right)
+            var region = try XCTUnwrap(doc.state.marks.first { $0.id == original.id })
+            XCTAssertEqual(region.bounds, CGRect(x: 20, y: 10, width: 20, height: 40))
+            let before = try pixel(exported(doc), 55, 30)
+            region.b.x = 65
+            doc.put(region)
+            let after = try pixel(exported(doc), 55, 30)
+            if style == .spotlight {
+                XCTAssertLessThan(before.redComponent, 0.8)
+                XCTAssertGreaterThan(after.redComponent, 0.95)
+            } else {
+                XCTAssertGreaterThan(before.greenComponent, 0.95)
+                XCTAssertLessThan(after.greenComponent, 0.8)
+            }
+            doc.undo()
+            XCTAssertEqual(try pixel(exported(doc), 55, 30), before)
+            doc.undo()
+            XCTAssertEqual(doc.state.marks, [original])
+        }
+    }
+
     func testOverlayBatchIsOneEditAndReorderingAffectsTheExport() throws {
         var doc = try base()
         let initial = doc.state

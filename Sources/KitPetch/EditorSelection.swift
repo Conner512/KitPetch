@@ -59,7 +59,7 @@ struct EditorSelection {
             outline = CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil)
         }
         switch mark.kind {
-        case .number, .pen:
+        case .number, .pen, .highlighter:
             handles = []
         default:
             // Preserve the start/end order even for a rectangle drawn backwards.

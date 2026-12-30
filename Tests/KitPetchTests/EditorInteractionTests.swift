@@ -31,6 +31,51 @@ final class EditorInteractionTests: XCTestCase {
         view.mouseUp(with: try mouse(.leftMouseUp, b))
     }
 
+    func testStraightHighlighterAndMaskDoNotDisplaceEachOther() throws {
+        let view = surface(.highlighter)
+        let stage = try XCTUnwrap(view.stage)
+        let start = CGPoint(x: 60, y: 70)
+        let mask = EditorMark(kind: .solid, a: start, b: CGPoint(x: 90, y: 100), ink: .black, weight: 1)
+        stage.document.put(mask)
+        stage.selected = mask.id
+        let end = CGPoint(x: 260, y: 88)
+        view.mouseDown(with: try mouse(.leftMouseDown, start, modifiers: [.shift]))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: 90, y: 120)))
+        view.mouseUp(with: try mouse(.leftMouseUp, end))
+        let line = try XCTUnwrap(stage.document.state.marks.last)
+        XCTAssertEqual(line.kind, .highlighter([]))
+        XCTAssertEqual(line.b.y, start.y, accuracy: 0.01)
+        XCTAssertEqual(line.b.x, end.x, accuracy: 0.01)
+        XCTAssertEqual(stage.document.state.marks, [mask, line])
+        view.stage?.brush.tool = .mask
+        try drag(view, CGPoint(x: 150, y: 70), CGPoint(x: 190, y: 110))
+        XCTAssertEqual(stage.document.state.marks.count, 3)
+        XCTAssertEqual(Array(stage.document.state.marks.prefix(2)), [mask, line])
+        XCTAssertTrue(stage.document.state.marks.last?.isMask == true)
+    }
+
+    func testRegionResizesMovesAndSupportsOptionOverlappingDrag() throws {
+        let view = surface(.highlight)
+        let stage = try XCTUnwrap(view.stage)
+        try drag(view, CGPoint(x: 40, y: 50), CGPoint(x: 200, y: 150))
+        let first = try XCTUnwrap(stage.document.state.marks.first)
+        XCTAssertTrue(first.isSpotlight)
+        try drag(view, CGPoint(x: 203, y: 153), CGPoint(x: 253, y: 173))
+        try drag(view, CGPoint(x: 120, y: 100), CGPoint(x: 130, y: 105))
+        let moved = try XCTUnwrap(stage.document.state.marks.first)
+        XCTAssertEqual(moved.id, first.id)
+        XCTAssertEqual(moved.bounds, CGRect(x: 50, y: 55, width: 210, height: 120))
+        let end = CGPoint(x: 320, y: 215)
+        view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 170, y: 110), modifiers: [.option]))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, end))
+        view.mouseUp(with: try mouse(.leftMouseUp, end))
+        XCTAssertEqual(stage.document.state.marks.count, 2)
+        stage.document.undo()
+        XCTAssertEqual(stage.document.state.marks, [moved])
+        stage.document.redo()
+        XCTAssertEqual(stage.document.state.marks.count, 2)
+    }
+
     func testFirstDragInNewScreenshotEditorDrawsAnOutlineRectangle() async throws {
         _ = NSApplication.shared
         let frame = CGRect(x: 0, y: 0, width: 1060, height: 720)

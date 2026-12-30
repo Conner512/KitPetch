@@ -5,6 +5,7 @@ enum EditorTool: String, CaseIterable {
     case select = "选择", rect = "矩形", filledRect = "实心矩形", ellipse = "椭圆"
     case line = "直线", arrow = "箭头", text = "文字", mask = "遮盖"
     case number = "编号", pen = "画笔", crop = "裁剪", magnifier = "局部放大"
+    case highlighter = "荧光笔", highlight = "区域高亮"
 
     var symbol: String {
         switch self {
@@ -19,6 +20,8 @@ enum EditorTool: String, CaseIterable {
         case .mask: "square.grid.3x3.fill"
         case .number: "1.circle.fill"
         case .pen: "pencil.tip"
+        case .highlighter: "highlighter"
+        case .highlight: "inset.filled.rectangle"
         case .crop: "crop"
         case .magnifier: "plus.magnifyingglass"
         }
@@ -27,12 +30,16 @@ enum EditorTool: String, CaseIterable {
 
 enum EditorInk: String, CaseIterable {
     case red = "红色", orange = "橙色", green = "绿色", blue = "蓝色", purple = "紫色", black = "黑色", white = "白色"
+    case yellow = "黄色"
+
+    static let standard: [EditorInk] = [.red, .orange, .green, .blue, .purple, .black, .white]
 
     var color: NSColor {
         let rgb: Int
         switch self {
         case .red: rgb = 0xED4139
         case .orange: rgb = 0xFF962C
+        case .yellow: rgb = 0xFFDC00
         case .green: rgb = 0x2BA66F
         case .blue: rgb = 0x1978EC
         case .purple: rgb = 0x975CE5
@@ -72,6 +79,7 @@ struct EditorTextBorder {
 struct EditorMark: Identifiable, Equatable {
     enum Kind: Equatable {
         case rect, filledRect, ellipse, line, arrow, solid, mosaic, blur
+        case highlighter([CGPoint]), highlight
         case text(String), number(Int), pen([CGPoint]), image(EditorPhoto), magnifier(EditorMagnifier)
     }
 
@@ -93,6 +101,8 @@ struct EditorMark: Identifiable, Equatable {
     // A redaction deliberately placed over a callout in the padding
     // survives later photo joins or deletion of the callout.
     var masksMargin = false
+    var highlightStyle: EditorHighlightStyle = .spotlight
+    var highlightOpacity: CGFloat = 0.45
 
     var photo: EditorPhoto? {
         if case .image(let photo) = kind { return photo }
@@ -137,7 +147,7 @@ struct EditorMark: Identifiable, Equatable {
         switch kind {
         case .number:
             return CGRect(x: a.x - weight / 2, y: a.y - weight / 2, width: weight, height: weight)
-        case .pen:
+        case .pen, .highlighter:
             let box = strokePath?.boundingBoxOfPath ?? CGRect(origin: a, size: .zero)
             return box.insetBy(dx: -weight / 2, dy: -weight / 2)
         default:
@@ -166,7 +176,7 @@ struct EditorMark: Identifiable, Equatable {
                 path.addLine(to: CGPoint(x: b.x - cos(angle + offset) * head,
                                          y: b.y - sin(angle + offset) * head))
             }
-        case .pen(let samples):
+        case .pen(let samples), .highlighter(let samples):
             path.move(to: a)
             for sample in samples { path.addLine(to: sample) }
             path.addLine(to: b)
@@ -175,11 +185,19 @@ struct EditorMark: Identifiable, Equatable {
         return path
     }
 
+    fileprivate var isDot: Bool {
+        guard a == b else { return false }
+        switch kind {
+        case .pen(let samples), .highlighter(let samples): return samples.isEmpty
+        default: return false
+        }
+    }
+
     func contains(_ point: CGPoint, tolerance: CGFloat) -> Bool {
         if let clip, !clip.contains(point) { return false }
         if magnifiedFrame?.insetBy(dx: -tolerance, dy: -tolerance).contains(point) == true { return true }
         if case .number = kind { return hypot(point.x - a.x, point.y - a.y) <= weight / 2 + tolerance }
-        if case .pen(let samples) = kind, samples.isEmpty && a == b {
+        if isDot {
             return hypot(point.x - a.x, point.y - a.y) <= weight / 2 + tolerance
         }
         if let path = strokePath {
@@ -195,8 +213,11 @@ struct EditorMark: Identifiable, Equatable {
         a.y += delta.y
         b.x += delta.x
         b.y += delta.y
-        if case .pen(let samples) = kind {
-            kind = .pen(samples.map { CGPoint(x: $0.x + delta.x, y: $0.y + delta.y) })
+        func shifted(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + delta.x, y: p.y + delta.y) }
+        switch kind {
+        case .pen(let points): kind = .pen(points.map(shifted))
+        case .highlighter(let points): kind = .highlighter(points.map(shifted))
+        default: break
         }
     }
 }
@@ -329,13 +350,7 @@ struct EditorDocument {
     mutating func put(_ mark: EditorMark) {
         guard var mark = mark.fittedMagnifier(crop: state.crop, canvas: canvas) else { return }
         if mark.isMask, !state.crop.contains(mark.bounds), state.hasCanvasOverlays { mark.masksMargin = true }
-        commit { state in
-            if let i = state.marks.firstIndex(where: { $0.id == mark.id }) {
-                state.marks[i] = mark
-            } else {
-                state.marks.append(mark)
-            }
-        }
+        commit { $0.put(mark) }
     }
 
     mutating func delete(id: UUID) {
@@ -414,6 +429,7 @@ struct EditorDocument {
                     body.restoreGState()
                 }
             } annotations: { body in
+                state.drawSpotlights(in: body)
                 drawMarks(ordinary, in: body, state: state, original: original, photos: photos, area: state.crop)
             }
         }
@@ -475,8 +491,16 @@ struct EditorDocument {
             ctx.setLineJoin(.round)
             switch mark.kind {
             case .image, .magnifier: break // Drawn in their own passes.
-            case .rect, .ellipse, .line, .arrow, .pen:
-                if case .pen(let samples) = mark.kind, samples.isEmpty && mark.a == mark.b {
+            case .highlight:
+                if mark.highlightStyle == .tint {
+                    ctx.setAlpha(mark.highlightOpacity)
+                    ctx.fill(mark.bounds)
+                }
+            case .rect, .ellipse, .line, .arrow, .pen, .highlighter:
+                // One stroke operation keeps bends and retraced segments at
+                // the same opacity. Separate passes can still build up colour.
+                if case .highlighter = mark.kind { ctx.setAlpha(mark.highlightOpacity) }
+                if mark.isDot {
                     ctx.fillEllipse(in: mark.bounds)
                 } else if let path = mark.strokePath {
                     ctx.addPath(path)
@@ -525,7 +549,7 @@ struct EditorDocument {
 
     private func drawNumber(_ index: Int, mark: EditorMark, in ctx: CGContext) {
         let size = mark.weight
-        let darkText = [.white, .orange, .green].contains(mark.ink)
+        let darkText = [.white, .orange, .yellow, .green].contains(mark.ink)
         let contrast = darkText ? NSColor.black : NSColor.white
         ctx.fillEllipse(in: mark.bounds)
         ctx.setStrokeColor(contrast.withAlphaComponent(0.85).cgColor)
