@@ -12,7 +12,7 @@
 | 04 | 悬停和键盘 | 保留左右循环、双行上下、回车和空格确认，短标签另配中英文完整提示 | CapturePaletteTests、FogToolbarTests、CapturePaletteInteractionTests 验证按键与提示。真实鼠标悬停、VoiceOver 待读屏验证 |
 | 05 | 首击与关闭 | 非激活面板带微弱底衬，间隙无动作，提示窗被动。保留左侧关闭、Esc、外点、失焦、换屏、空间变更和睡眠关闭 | 离屏派发验证首击、间隙、Esc 和重开。WindowServer 命中测试因无桌面跳过，换空间和睡眠仅核对代码 |
 | 06 | 多屏选区 | RegionPanel 每屏独立输入，可从菜单栏或 Dock 起拖，手势裁至起始屏，切换选框清旧框 | MenuBarSelectionTests、RegionPickerTests 验证模拟边界。未连接多倍率实屏 |
-| 07 | 重选与调整 | 保留移动、八点、四边、⌥ 重选、像素对齐及 2 / 32 pt 最小边长 | RegionPickerTests、RecentCaptureRegionTests 验证反拖、移动、缩放和尺寸 |
+| 07 | 重选与调整 | 点截图栏左端框选按钮清除选框，保留延时。支持移动、八点、四边、⌥ 重选、像素对齐及 2 / 32 pt 最小边长 | RegionPickerTests、RecentCaptureRegionTests 验证反拖、移动、缩放和尺寸 |
 | 08 | 明暗与命中 | 保留框外 40% 黑色、框内 1% 灰色接收点击、拖动实时尺寸、运行时分离遮罩和边线。工具条间隙不重选 | ActiveMaskTests、ScrollOutlineTests、FogToolbarTests 验证像素、被动性和误点 |
 | 09 | 像素与提交 | 无框禁用、正整数校验、左上锚定、越界内移、输入时不跳位，录制回车不启动 | RegionPickerTests、RecentCaptureRegionTests 验证有效和异常尺寸、回车提交 |
 | 10 | 最近选框 | 保留显示器身份、尺寸、倍率与旋转匹配，仅区域截图和默认区域录制共用，取消不写入 | RecentCaptureRegionTests 使用独立合成记录验证恢复和取消 |

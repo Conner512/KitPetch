@@ -53,6 +53,11 @@ final class RecentCaptureRegionTests: XCTestCase {
         return view.subviews.flatMap { buttons($0) }
     }
 
+    private func fields(_ view: NSView) -> [NSTextField] {
+        if let field = view as? NSTextField, field.isEditable { return [field] }
+        return view.subviews.flatMap { fields($0) }
+    }
+
     private func drag(_ view: RegionSelectionView, from start: CGPoint, to end: CGPoint,
                       flags: NSEvent.ModifierFlags = []) throws {
         let panel = try XCTUnwrap(view.window)
@@ -117,6 +122,9 @@ final class RecentCaptureRegionTests: XCTestCase {
 
         let another = open(.area)
         XCTAssertTrue(another.hasSelection)
+        try XCTUnwrap(buttons(another).first { $0.accessibilityLabel() == "重新框选" }).performClick(nil)
+        XCTAssertFalse(another.hasSelection)
+        XCTAssertEqual(RecentCaptureRegion.load(from: defaults)?.rect, recorded)
         try drag(another, from: .zero, to: CGPoint(x: 200, y: 200))
         panel.cancelOperation(nil)
         XCTAssertTrue(canceled)
@@ -160,6 +168,67 @@ final class RecentCaptureRegionTests: XCTestCase {
             XCTAssertEqual(full.accessibilityLabel(), "重新框选")
             XCTAssertEqual(state.phase, .selecting)
             XCTAssertEqual(state.format, format)
+        }
+    }
+
+    func testStillViewfinderClearsSelectionAndRedrawsInsideOldBounds() throws {
+        _ = NSApplication.shared
+        for (width, language) in [(320, "zh-Hans"), (534, "en"), (1440, "zh-Hans")] {
+            let labels = CaptureLabels(language: language)
+            let bounds = CGRect(x: 0, y: 0, width: width, height: 800)
+            let panel = RegionPanel(displayFrame: bounds, screen: nil)
+            defer { panel.close() }
+            let view = RegionSelectionView(size: bounds.size, visible: bounds, scale: 2,
+                                           state: CaptureProgress(tool: .area, video: .mp4), labels: labels)
+            panel.contentView = view
+            let reset = try XCTUnwrap(buttons(view).first { $0.accessibilityLabel() == labels("reset") })
+            let confirm = try XCTUnwrap(buttons(view).first { $0.title == labels("capture") })
+            XCTAssertEqual(reset.toolTip, labels("resetHint"))
+            XCTAssertFalse(reset.isEnabled)
+            var results = [CGRect]()
+            view.onConfirm = { rect, action in
+                XCTAssertEqual(action, .captureStill)
+                results.append(rect)
+            }
+            view.onCancel = { XCTFail("Reselecting must keep the picker open") }
+            for previous in [bounds.insetBy(dx: 30, dy: 140), bounds] {
+                view.setSelection(previous)
+                view.layoutSubtreeIfNeeded()
+                let delay = try XCTUnwrap(view.bar.findDelayButton)
+                try delay.pick(.five)
+                XCTAssertTrue(reset.isEnabled)
+                XCTAssertTrue(confirm.isEnabled)
+                if previous == bounds {
+                    // Reselect must still work with an invalid, unfinished width edit.
+                    let field = try XCTUnwrap(fields(view.bar).first)
+                    XCTAssertTrue(panel.makeFirstResponder(field))
+                    let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+                    editor.selectAll(nil)
+                    editor.insertText("0", replacementRange: editor.selectedRange())
+                    XCTAssertFalse(confirm.isEnabled)
+                    XCTAssertTrue(reset.isEnabled)
+                }
+                let point = reset.convert(CGPoint(x: reset.bounds.midX, y: reset.bounds.midY), to: view)
+                XCTAssertTrue(view.hitTest(point) === reset)
+                reset.performClick(nil)
+                XCTAssertTrue(panel.firstResponder === view)
+                XCTAssertFalse(view.hasSelection)
+                XCTAssertFalse(reset.isEnabled)
+                XCTAssertFalse(confirm.isEnabled)
+                XCTAssertTrue(delay.isHiddenOrHasHiddenAncestor || delay.superview == nil)
+                view.pressReturn()
+                XCTAssertTrue(results.isEmpty)
+
+                // These points are inside the old rectangle. No Option key is held.
+                try drag(view, from: CGPoint(x: 75, y: 310), to: CGPoint(x: 225, y: 475))
+                XCTAssertTrue(results.isEmpty)
+                XCTAssertTrue(confirm.isEnabled)
+                XCTAssertTrue(reset.isEnabled)
+                XCTAssertEqual(view.captureDelay, .five)
+                view.pressReturn()
+                XCTAssertEqual(results, [CGRect(x: 75, y: 310, width: 150, height: 165)])
+                results.removeAll()
+            }
         }
     }
 
@@ -226,10 +295,6 @@ final class RecentCaptureRegionTests: XCTestCase {
                 context: nil, characters: characters, charactersIgnoringModifiers: characters,
                 isARepeat: repeating, keyCode: key))
             panel.sendEvent(event)
-        }
-        func fields(_ view: NSView) -> [NSTextField] {
-            if let field = view as? NSTextField, field.isEditable { return [field] }
-            return view.subviews.flatMap { fields($0) }
         }
         for key: UInt16 in [36, 76] {
             for tool: CaptureTool in [.area, .video] {

@@ -5,20 +5,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.7 Beta 4 · 修复演示中的剪贴板操作和截图编辑器焦点</title>
-      <sparkle:version>80</sparkle:version>
+      <title>KitPetch 0.7.7 Beta 5 · 修复区域截图工具栏重新框选</title>
+      <sparkle:version>81</sparkle:version>
       <sparkle:shortVersionString>0.7.7</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.7 Beta 4（构建 80）
+      <description sparkle:format="plain-text"><![CDATA[KitPetch 0.7.7 Beta 5（构建 81）
 
-• 演示中打开剪贴板后，点击分类或拖动视频进度条不再意外关闭面板。按空格可播放或暂停。退出预览和剪贴板后，再按 Esc 可结束演示。
-• 在全屏应用中从截图浮窗打开编辑器时，修复 ⌘W 偶尔失效的问题。未保存的编辑仍会弹出确认框。
+• 修复区域截图工具栏最左侧的框选图标点击无效。点一下即可清除当前选框，直接拖动重画。
+• 重新框选保留本次延时。清框后按回车不会误截，取消也不会改写上次确认的范围。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.4/KitPetch-0.7.7-beta.4.dmg" type="application/octet-stream" length="7942557" sparkle:edSignature="At3mC4nZenjABzJv3W+fnegwHsPBGqlyGjM6lJbl3C6oD8pb932kjd0TxVFfVP1YRZjHPNsjodg/n0VkVTqPBQ=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.5/KitPetch-0.7.7-beta.5.dmg" type="application/octet-stream" length="7943273" sparkle:edSignature="8uciJlIA+5Otd7FSph7Wam5VigZTmUUV6umzBVWITRMa1lECeLxXInHw2ZgCm3/ov5W+PS7CKgxppQvomTxwDg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: GGzjliOeSbfL0voTbsELCpvR3owLoJLNJBVQ36PWpv0W8bOD58j+txPw3rCtRQWkMdPU99MXjgFk98mM4vooDg==
-length: 1601
+edSignature: YbaebBUIisnBXZ6iMvVmfA6MBkDcNs3pjAtpo/+/CnJuCDVqcNGWvno5xEPFiiYoGg6GuBx60iAeahmRBmKhCw==
+length: 1503
 -->

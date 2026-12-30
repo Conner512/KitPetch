@@ -318,6 +318,7 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
     private let hint = NSTextField(labelWithString: "")
     private let primary = NSButton()
     private let alternate = NSButton()
+    private var reselectButton: NSButton?
     private lazy var delayButton = AreaDelayButton()
     var captureDelay: AreaDelay { isStill ? delayButton.delay : .immediate }
     private lazy var full = NSButton(image: NSImage(systemSymbolName: "arrow.up.left.and.arrow.down.right",
@@ -423,10 +424,26 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
                 : controls.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -17),
             controls.centerYAnchor.constraint(equalTo: bar.centerYAnchor, constant: narrow ? 20 : 0)
         ])
-        let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: tool.icon, accessibilityDescription: labels.title(tool))
-        icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
-        stack.addArrangedSubview(icon)
+        if isStill {
+            let label = labels("reset")
+            let reset = NSButton(title: "", target: self, action: #selector(reselect))
+            reset.image = NSImage(systemSymbolName: tool.icon, accessibilityDescription: label)?
+                .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
+            reset.imagePosition = .imageOnly
+            reset.isBordered = false
+            reset.contentTintColor = .labelColor
+            reset.setAccessibilityLabel(label)
+            reset.toolTip = labels("resetHint")
+            reset.widthAnchor.constraint(equalToConstant: 32).isActive = true
+            reset.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            stack.addArrangedSubview(reset)
+            reselectButton = reset
+        } else {
+            let icon = NSImageView()
+            icon.image = NSImage(systemSymbolName: tool.icon, accessibilityDescription: labels.title(tool))
+            icon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 16, weight: .medium)
+            stack.addArrangedSubview(icon)
+        }
         stack.addArrangedSubview(hint)
         stack.addArrangedSubview(dimensions)
         let buttonWidth: CGFloat = narrow ? 76 : 84
@@ -569,7 +586,10 @@ final class RegionSelectionView: NSView, NSTextFieldDelegate {
         updateRecordingExtentButton()
         window?.invalidateCursorRects(for: self)
         hint.isHidden = rect != nil
-        if isStill { delayButton.isHidden = rect == nil }
+        if isStill {
+            delayButton.isHidden = rect == nil
+            reselectButton?.isEnabled = rect != nil
+        }
         dimensions.isHidden = rect == nil
         primary.isHidden = false
         primary.isEnabled = rect != nil
