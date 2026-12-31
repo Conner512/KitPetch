@@ -5,21 +5,23 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>KitPetch</title>
     <sparkle:bundleIdentifier>com.conner.kitpetch</sparkle:bundleIdentifier>
     <item>
-      <title>KitPetch 0.7.7 Beta 7 · 修复悬浮预览进入窗口时的键盘焦点</title>
-      <sparkle:version>83</sparkle:version>
-      <sparkle:shortVersionString>0.7.7</sparkle:shortVersionString>
+      <title>KitPetch 0.7.8 Beta 1 · 统一录屏按钮并优化预览关闭提示</title>
+      <sparkle:version>85</sparkle:version>
+      <sparkle:shortVersionString>0.7.8</sparkle:shortVersionString>
       <sparkle:channel>beta</sparkle:channel>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <description sparkle:format="plain-text"><![CDATA[0.7.7 Beta 7（Build 83）
+      <description sparkle:format="plain-text"><![CDATA[0.7.8 Beta 1（Build 85）
 
-修复从悬浮预览打开设置、截图对照或截图编辑器时，窗口已显示却无法接收键盘操作的问题。取消截图工具栏后再进入这些窗口，也可以正常使用 ⌘W 关闭窗口。
+录屏选区的“开始录制”和“取消”按钮现在都为 72 × 28 pt。
 
-系统文字识别仍可能混淆 O 与 0、I 与 1。复制编号等重要信息时请核对原图。
+关闭截图或录屏时，只有存在未保存的修改才会询问。取消关闭可继续编辑，放弃修改会保留已保存的文件和历史。批量关闭会检查整组预览，刚录完就关闭也不会中断首次入库。
+
+需要长期保留的录制，请先另存为。未入库且未导出的原片关闭后没有恢复入口。
 ]]></description>
-      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.7-beta.7/KitPetch-0.7.7-beta.7.dmg" type="application/octet-stream" length="7969802" sparkle:edSignature="mQZnt7pwVpK99uIBH9WSy5Th6TZeBC9w4ukreN33dyngIotpoJjjEzseS2XfqD56okpApJI7meUq27yV/7UxCg=="></enclosure>
+      <enclosure url="https://github.com/Conner512/KitPetch/releases/download/v0.7.8-beta.1/KitPetch-0.7.8-beta.1.dmg" type="application/octet-stream" length="7979247" sparkle:edSignature="8iZaINBo1xGm6u5sQZ9dF7RSiU31TJNv8lqzMst6LhxP6C2SE1zNP6diW+4Ml6ZPXczu0KMW1XkwuHTPNh2wCg=="></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: +IvAMc3ZfaKpoH6lFPgGmKSQGeMd3uDbAMcJsgDyISUGrz5lvae2ZM8qU9/GIagzFONVpIPyDtrKQu/LWgRXCA==
-length: 1579
+edSignature: GQf0t4w9gss1tWq534lS8xo2fY/PYGuNHSvqKBJT0LxdGgIFriQ97Tws6eUdzyFJiwZDgM21yeWVWGmx21oiCg==
+length: 1686
 -->
