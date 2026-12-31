@@ -81,6 +81,7 @@ final class ImagePanels {
         var dragging: Bool { dragSource != nil }
         var acting = false
         var showingMenu = false
+        var waitingToDismiss = false
         var depth = 0
         var deadline: TimeInterval?
         var remaining: TimeInterval?
@@ -110,6 +111,14 @@ final class ImagePanels {
     }
 
     private var previews: [Preview] = []
+    // A closed, unbacked recording may be the only copy. Keep its existing
+    // private lease until shutdown without publishing it to history or Recents.
+    private var unsavedOriginals: [RecordingScratch] = []
+
+    func keepOriginalForSession(_ source: RecordingScratch) {
+        unsavedOriginals.append(source)
+    }
+
     let recent = RecentPreviews()
     private let qrPreview = QRPreviewController()
 
@@ -190,7 +199,9 @@ final class ImagePanels {
     @Published private(set) var collapsedPins: [AssistantPin] = []
     private var interruptedFlights: Set<CGWindowID> = []
     var hasCollapsedPins: Bool { !collapsedPins.isEmpty }
-    var hasPendingPreview: Bool { previews.contains { $0.state.outcome.needsOutput } }
+    var hasPendingPreview: Bool {
+        previews.contains { $0.state.outcome.needsOutput || $0.recording?.hasUnsavedEdits == true }
+    }
     var previewIDs: [UUID] { previews.map(\.reference.sessionID) }
 
     var hasBusyRecording: Bool { previews.contains { $0.recording?.busy == true } }
@@ -592,19 +603,44 @@ final class ImagePanels {
         let selected = all ? previews : stack ? previews[index...].filter {
             $0.display == item.display && !$0.state.editing && !$0.acting && !$0.dragging
         } : [item]
+        dismiss(selected, all: all)
+    }
+
+    private func dismiss(_ selected: [Preview], all: Bool) {
+        guard !selected.isEmpty, !selected.contains(where: { $0.waitingToDismiss }) else { return }
         let drafts = selected.compactMap(\.recording)
-        if let first = drafts.first {
-            guard !drafts.contains(where: { $0.busy }), first.confirmDismiss(all: all || stack, stack: stack && !all) else { return }
+        guard !drafts.contains(where: { $0.busy }) else { return }
+        // Done is already writing this revision. Resolve its real outcome
+        // before asking about lost work. Never include a later arrival.
+        let writing = drafts.filter { $0.recordingClipboard.writingHistory }
+        if !writing.isEmpty {
+            let editing = Set(selected.filter { $0.state.editing }.map(ObjectIdentifier.init))
+            selected.forEach { $0.waitingToDismiss = true }
+            Task { [weak self] in
+                for draft in writing { await draft.recordingClipboard.waitForUpdate() }
+                selected.forEach { $0.waitingToDismiss = false }
+                guard let self, !capturing else { return }
+                let remaining = selected.filter { item in
+                    self.previews.contains { $0 === item } && !item.acting && !item.dragging &&
+                    (!item.state.editing || editing.contains(ObjectIdentifier(item)))
+                }
+                dismiss(remaining, all: all)
+            }
+            return
         }
+        // A clean front card says nothing about the cards underneath it.
+        // Ask once before removing any member, and never retire an export.
+        if let dirty = drafts.first(where: { $0.hasUnsavedEdits }),
+           !dirty.confirmDismiss(multiple: selected.count > 1) { return }
+        guard !drafts.contains(where: { $0.busy }) else { return }
         // A new result arriving during a discard prompt was never confirmed.
-        if all || stack {
-            let confirmed = Set(selected.map(ObjectIdentifier.init))
-            remove { confirmed.contains(ObjectIdentifier($0)) && (all || (!$0.state.editing && !$0.acting)) }
-        } else if !item.state.editing { remove { $0 === item } }
+        let confirmed = Set(selected.map(ObjectIdentifier.init))
+        remove(userDismissed: true) { confirmed.contains(ObjectIdentifier($0)) && (all || (!$0.state.editing && !$0.acting)) }
     }
 
     func closeAllPreviews() {
         recent.dismiss()
+        unsavedOriginals.removeAll()
         remove { _ in true }
     }
 
@@ -626,7 +662,7 @@ final class ImagePanels {
         setHover(false, for: item)
     }
 
-    private func remove(where predicate: (Preview) -> Bool, reflow: Bool = true) {
+    private func remove(userDismissed: Bool = false, where predicate: (Preview) -> Bool, reflow: Bool = true) {
         let retired = previews.filter(predicate)
         guard !retired.isEmpty else { return }
         let ids = Set(retired.map(\.reference.sessionID))
@@ -635,7 +671,7 @@ final class ImagePanels {
             item.qrTask?.cancel()
             item.state.showCodes = nil
             if item.showingCodes { qrPreview.close() }
-            item.recording?.retire()
+            item.recording?.retire(userDismissed: userDismissed)
             item.recording = nil
             disposeWindow(item)
             stopTimer(item)

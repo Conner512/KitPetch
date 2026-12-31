@@ -55,7 +55,8 @@ extension AppController {
 
     @discardableResult
     func inform(_ title: String, _ body: String, button: String = "好", secondary: String? = nil,
-                destructive: Bool = false) -> Bool {
+                destructive: Bool = false,
+                present: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }) -> Bool {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = body
@@ -66,7 +67,13 @@ extension AppController {
             cancel.keyEquivalent = "\u{1b}"
             if destructive { action.keyEquivalent = ""; cancel.keyEquivalent = "\r" }
         }
-        return runModal { alert.runModal() } == .alertFirstButtonReturn
+        return runModal { present(alert) } == .alertFirstButtonReturn
+    }
+
+    func confirmDiscardEdits(multiple: Bool = false) -> Bool {
+        inform(multiple ? "放弃所选预览中未保存的修改？" : "放弃未保存的修改？",
+               "选择“取消”可返回并保存。已保存的文件和历史记录不会被删除。",
+               button: "放弃修改", secondary: "取消", destructive: true, present: presentEditAlert)
     }
 
     func confirmDiscard() -> Bool {

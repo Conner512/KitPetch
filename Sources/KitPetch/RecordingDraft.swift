@@ -103,6 +103,27 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
     private var posterLoad: Task<Void, Never>?
     private var editWhenReady = false
     private var choosing = false
+    private var readEditorEdits: (() -> RecordingEditor.Edits)?
+    private var savedEdits: RecordingEditor.Edits?
+    private var exportedOriginal = false
+
+    // Closing an editor returns to the card, so only changes made since
+    // opening this particular editor can be lost at that boundary.
+    var editorHasChanges: Bool {
+        guard let readEditorEdits, let selection, let frameEdit else { return false }
+        let edits = readEditorEdits()
+        return edits.range != selection || edits.frameEdit != frameEdit
+    }
+
+    // Done applies the cut to the card. It may also have published a new
+    // history revision, or just prepared a private drag file.
+    var hasUnsavedEdits: Bool {
+        if editorHasChanges { return true }
+        guard let clip, let selection, let frameEdit,
+              selection != clip.fullRange || !frameEdit.isIdentity else { return false }
+        return savedEdits != RecordingEditor.Edits(range: selection, frameEdit: frameEdit)
+            && !recordingClipboard.currentInHistory
+    }
     var busy: Bool { choosing || info.phase == .exporting }
     var placeholder: NSImage {
         let image = NSImage(size: CapturePreviewLayout.size)
@@ -250,12 +271,15 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
             self?.chooseDestination(edits.range, frameEdit: edits.frameEdit)
         }, cancel: { [weak self] in
             guard let self, !self.busy else { return }
-            self.editor?.close()
+            self.editor?.performClose(nil)
+        }, bindEdits: { [weak self, weak window] read in
+            guard let self, let window, self.editor === window else { return }
+            self.readEditorEdits = read
         })
+        editor = window
         let host = NSHostingView(rootView: view)
         host.sizingOptions = []
         window.contentView = host
-        editor = window
         update(.ready)
         owner.focus(window)
     }
@@ -267,10 +291,14 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
         return scratch
     }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool { !busy }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard sender === editor, !busy else { return false }
+        return !editorHasChanges || owner?.confirmDiscardEdits() == true
+    }
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === editor else { return }
+        readEditorEdits = nil
         editor = nil
         window.contentView = nil
         update(info.phase)
@@ -365,8 +393,11 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
         update(.exporting)
         defer { update(previous) }
         if let clip {
-            try await clip.export(range: range ?? selection ?? clip.fullRange, frameEdit: frameEdit ?? self.frameEdit,
+            let edits = RecordingEditor.Edits(range: range ?? selection ?? clip.fullRange,
+                                              frameEdit: frameEdit ?? self.frameEdit ?? RecordingFrameEdit(sourceSize: clip.size))
+            try await clip.export(range: edits.range, frameEdit: edits.frameEdit,
                                   to: url, replacingExisting: replacingExisting)
+            savedEdits = edits
             recordingClipboard.saved(to: url)
         } else {
             // A decoder error may leave a usable original. Only copy to a new
@@ -378,27 +409,33 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
             try await Task.detached(priority: .userInitiated) {
                 try FileManager.default.copyItem(at: source.url, to: url)
             }.value
+            exportedOriginal = true
         }
     }
 
-    func confirmDismiss(all: Bool, stack: Bool = false) -> Bool {
+    func confirmDismiss(multiple: Bool) -> Bool {
         guard let owner, !busy else { return false }
-        if !all, restoration != nil, !recordingClipboard.isUpdating { return true }
-        if !all && recordingClipboard.hasHistory && !recordingClipboard.isUpdating {
-            return owner.inform("关闭录制预览？", "仍可从剪贴板历史中查看。历史清理后副本会被删除，需要长期保留请另存为。",
-                                button: "关闭预览", secondary: "取消")
-        }
-        if all || recordingClipboard.isUpdating {
-            return owner.inform(stack ? "关闭此叠预览？" : all ? "关闭所有预览？" : "关闭录制预览？",
-                                "未保存且未能写入剪贴板历史的录制将无法恢复。",
-                                button: "关闭预览", secondary: "取消", destructive: true)
-        }
-        return owner.inform("丢弃这段录制？",
-                            "录制还没有保存，关闭后将无法恢复。",
-                            button: "丢弃", secondary: "取消", destructive: true)
+        return !hasUnsavedEdits || owner.confirmDiscardEdits(multiple: multiple)
     }
 
-    func retire() {
+    func retire(userDismissed: Bool = false) {
+        if userDismissed, let owner, let source, !source.isBorrowed {
+            if let loading, clip == nil {
+                // Closing the card immediately must not cancel initial history
+                // admission or open a queued editor after the card disappears.
+                editWhenReady = false
+                owner.pendingRecordingUpdates += 1
+                Task { [self, weak owner] in
+                    await loading.value
+                    owner?.pendingRecordingUpdates -= 1
+                    retire(userDismissed: true)
+                }
+                return
+            }
+            if recordingClipboard.needsOriginalLease, savedEdits == nil, !exportedOriginal {
+                owner.panels.keepOriginalForSession(source)
+            }
+        }
         recordingClipboard.retire()
         loading?.cancel()
         posterLoad?.cancel()
@@ -406,6 +443,7 @@ final class RecordingDraft: NSObject, NSWindowDelegate {
         playback = nil
         source = nil
         clip = nil
+        readEditorEdits = nil
         editor?.close()
         editor = nil
     }

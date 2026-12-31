@@ -250,7 +250,7 @@ final class RecordingTransport: ObservableObject {
 @MainActor
 struct RecordingEditor: View {
     @StateObject private var transport: RecordingTransport
-    struct Edits {
+    struct Edits: Equatable {
         let range: ClosedRange<TimeInterval>
         let frameEdit: RecordingFrameEdit
     }
@@ -259,10 +259,12 @@ struct RecordingEditor: View {
     let done: (Edits) -> Void
     let save: (Edits) -> Void
     let cancel: () -> Void
+    let bindEdits: (@escaping () -> Edits) -> Void
 
     init(clip: RecordingClip, range: ClosedRange<TimeInterval>,
          frameEdit: RecordingFrameEdit? = nil, cropping: Bool = false,
-         done: @escaping (Edits) -> Void, save: @escaping (Edits) -> Void, cancel: @escaping () -> Void) {
+         done: @escaping (Edits) -> Void, save: @escaping (Edits) -> Void, cancel: @escaping () -> Void,
+         bindEdits: @escaping (@escaping () -> Edits) -> Void = { _ in }) {
         _transport = StateObject(wrappedValue: RecordingTransport(clip: clip, range: range))
         _sizing = RecordingState(initialValue: RecordingSizing(frameEdit ?? RecordingFrameEdit(sourceSize: clip.size),
                                                               format: clip.format))
@@ -270,6 +272,7 @@ struct RecordingEditor: View {
         self.done = done
         self.save = save
         self.cancel = cancel
+        self.bindEdits = bindEdits
     }
 
     private var edits: Edits { Edits(range: current.range, frameEdit: sizing.edit) }
@@ -303,7 +306,13 @@ struct RecordingEditor: View {
         .font(.system(size: 13)).foregroundStyle(.primary)
         .background(KP.background).tint(KP.accent)
         .ignoresSafeArea(.container, edges: .top)
-        .onAppear { transport.open() }
+        .onAppear {
+            // Read only exportable changes, synchronously even on an immediate
+            // Cmd-W. Playback, playhead, crop controls and invalid text are UI.
+            let player = transport, size = $sizing
+            bindEdits { Edits(range: player.selection.range, frameEdit: size.wrappedValue.edit) }
+            transport.open()
+        }
         .task { await transport.thumbnails() }
         .onDisappear { transport.close() }
     }

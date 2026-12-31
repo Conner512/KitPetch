@@ -88,6 +88,88 @@ final class FogToolbarTests: XCTestCase {
         }
     }
 
+    func testRecordingActionSizesHitAreasAndSelectionStates() throws {
+        _ = NSApplication.shared
+        for (language, appearance) in [("zh-Hans", NSAppearance.Name.aqua), ("en", .darkAqua)] {
+            let labels = CaptureLabels(language: language)
+            for width: CGFloat in [320, 641, 642, 1280] {
+                let frame = CGRect(x: 0, y: 0, width: width, height: 552)
+                let panel = RegionPanel(displayFrame: frame, screen: nil)
+                defer { panel.close() }
+                panel.appearance = NSAppearance(named: appearance)
+                let state = CaptureProgress(tool: .video, video: .mp4)
+                let view = RegionSelectionView(size: frame.size, visible: frame, scale: 2, state: state, labels: labels)
+                panel.contentView = view
+                let bar = try XCTUnwrap(view.recordingToolbar)
+                let buttons = bar.content.actions.arrangedSubviews.compactMap { $0 as? NSButton }
+                XCTAssertEqual(buttons.map(\.title), [labels("cancel"), labels("start")])
+                let cancel = try XCTUnwrap(buttons.first), start = try XCTUnwrap(buttons.last)
+                var cancelled = 0, started: [CGRect] = []
+                view.onCancel = { cancelled += 1 }
+                view.onConfirm = { rect, action in
+                    XCTAssertEqual(action, .startRecording)
+                    started.append(rect)
+                }
+                view.layoutSubtreeIfNeeded()
+                XCTAssertFalse(start.isEnabled)
+                XCTAssertTrue(cancel.isEnabled)
+                XCTAssertEqual(start.bounds.size, cancel.bounds.size, "\(language) \(width)")
+                XCTAssertEqual(start.bounds.size, CGSize(width: 72, height: 28))
+                let size = start.bounds.size
+                for (i, format) in RecordingFormat.allCases.enumerated() {
+                    state.selectFormat(format)
+                    let rect = i == 0 ? frame : frame.insetBy(dx: 48, dy: 110)
+                    view.setSelection(rect)
+                    view.layoutSubtreeIfNeeded()
+                    XCTAssertFalse(bar.content.second.frame.intersects(bar.content.actions.frame))
+                    XCTAssertEqual(start.frame.midY, cancel.frame.midY)
+                    XCTAssertLessThan(cancel.frame.maxX, start.frame.minX)
+                    for button in buttons {
+                        XCTAssertTrue(button.isEnabled)
+                        XCTAssertFalse(button.isBordered)
+                        XCTAssertEqual(button.bounds.size, size)
+                        XCTAssertEqual(button.layer?.cornerRadius, size.height / 2)
+                        XCTAssertLessThan(button.attributedTitle.size().width, size.width)
+                        let box = button.convert(button.bounds, to: view)
+                        XCTAssertTrue(bar.frame.contains(box))
+                        // Probe both sides of each edge from the selection surface.
+                        func hits(_ x: CGFloat, _ y: CGFloat) -> Bool {
+                            guard let hit = view.hitTest(CGPoint(x: x, y: y)) else { return false }
+                            return hit === button || hit.isDescendant(of: button)
+                        }
+                        XCTAssertTrue(hits(box.midX, box.midY))
+                        for offset: CGFloat in [1, -1] {
+                            XCTAssertEqual(hits(box.minX + offset, box.midY), offset > 0)
+                            XCTAssertEqual(hits(box.maxX - offset, box.midY), offset > 0)
+                            XCTAssertEqual(hits(box.midX, box.minY + offset), offset > 0)
+                            XCTAssertEqual(hits(box.midX, box.maxY - offset), offset > 0)
+                        }
+                    }
+                    if i == 1, width == 320 || width == 1280,
+                       let path = ProcessInfo.processInfo.environment["KITPETCH_LAYOUT_DIR"] {
+                        let rep = try XCTUnwrap(bar.bitmapImageRepForCachingDisplay(in: bar.bounds))
+                        bar.cacheDisplay(in: bar.bounds, to: rep)
+                        let name = "RecordingActions-\(language)-\(Int(width)).png"
+                        let file = URL(fileURLWithPath: path).appendingPathComponent(name)
+                        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: file)
+                    }
+                    view.pressReturn()
+                    XCTAssertTrue(started.isEmpty)
+                    start.performClick(nil)
+                    XCTAssertEqual(started, [rect])
+                    XCTAssertEqual(state.format, format)
+                    started.removeAll()
+                    view.clear()
+                    XCTAssertFalse(start.isEnabled)
+                }
+                cancel.performClick(nil)
+                XCTAssertEqual(cancelled, 1)
+                XCTAssertTrue(started.isEmpty)
+            }
+        }
+    }
+
     func testEnglishRecordingRetainsGlassAndLiveButtonTargets() throws {
         _ = NSApplication.shared
         for width: CGFloat in [320, 642, 1280] {

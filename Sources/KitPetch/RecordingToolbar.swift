@@ -66,10 +66,10 @@ enum CaptureBarStyle {
 
     // Non-key panels dim the standard accent bezel. Use the same readable
     // capsule during selection and while the recorded app owns focus.
-    static func capsule(_ button: NSButton, width: CGFloat, fill: NSColor, text: NSColor) {
+    static func capsule(_ button: NSButton, width: CGFloat, height: CGFloat = 34, fill: NSColor, text: NSColor) {
         button.isBordered = false
         button.wantsLayer = true
-        button.layer?.cornerRadius = 17
+        button.layer?.cornerRadius = height / 2
         button.layer?.backgroundColor = fill.cgColor
         button.contentTintColor = text
         button.alignment = .center
@@ -78,7 +78,7 @@ enum CaptureBarStyle {
             .foregroundColor: text, .font: NSFont.systemFont(ofSize: 14, weight: .semibold)
         ])
         button.widthAnchor.constraint(equalToConstant: width).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        button.heightAnchor.constraint(equalToConstant: height).isActive = true
     }
 }
 
@@ -222,12 +222,14 @@ final class RecordingToolbar: NSView {
         full.widthAnchor.constraint(equalToConstant: 32).isActive = true
         start.title = labels("start")
         start.toolTip = labels("startHint")
+        // Match the compact full-screen control. Size the buttons themselves
+        // so the blue fill and the hit target cover the same footprint.
         for button in [cancel, start] {
-            button.bezelStyle = .rounded
-            button.controlSize = .large
+            CaptureBarStyle.capsule(button, width: 72, height: 28,
+                                    fill: button === start ? .systemBlue : .quaternaryLabelColor,
+                                    text: button === start ? .white : .labelColor)
             actions.addArrangedSubview(button)
         }
-        CaptureBarStyle.capsule(start, width: 86, fill: .systemBlue, text: .white)
         first.addArrangedSubview(hint)
         first.addArrangedSubview(fields)
         first.addArrangedSubview(full)

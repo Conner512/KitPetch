@@ -262,7 +262,7 @@ extension AppController {
               composition: WindowComposition? = nil, reuseStyle: Bool = false) -> Bool {
         if let existing = editor {
             if editorReference?.pinID == reference.pinID { focusEditor(existing); return true }
-            if editorDirty && !confirmDiscard() { return false }
+            if editorDirty && !confirmDiscardEdits() { return false }
             existing.close()
         }
         if let id = reference.recordID, !store.accessible(id) { return false }
@@ -282,9 +282,11 @@ extension AppController {
             self.focusEditor(window)
         }
         editorReference = reference
-        editorDirty = needsOutput
+        editorDirtyCheck = nil
+        editorDirty = false
+        editorNeedsOutput = needsOutput
         let host = NSHostingView(rootView: EditorSession(controller: self, store: store, reference: reference,
-                                                         image: composition?.original ?? image, needsOutput: needsOutput,
+                                                         image: composition?.original ?? image,
                                                          hadPreview: hadPreview, background: composition?.background ?? .none,
                                                          reuseStyle: reuseStyle))
         host.sizingOptions = []
@@ -459,7 +461,6 @@ private struct EditorSession: View {
     @ObservedObject var store: HistoryStore
     let reference: ShotReference
     let image: NSImage
-    let needsOutput: Bool
     let hadPreview: Bool
     let background: ShotBackground
     let reuseStyle: Bool
@@ -499,9 +500,8 @@ private struct EditorSession: View {
                             },
                             canExport: { canExport },
                             onDirty: { dirty in
-                                // Undoing all edits still leaves a never-copied screenshot to protect.
                                 guard isCurrent else { return }
-                                controller.editorDirty = needsOutput || dirty
+                                controller.editorDirty = dirty
                             }, background: background,
                             backgroundMemory: EditorBackgroundMemory(defaults: controller.defaults), reuseStyle: reuseStyle,
                             recapture: { mode, finish in
@@ -514,6 +514,8 @@ private struct EditorSession: View {
                             copyColor: { hex in
                                 canExport && controller.copySampledColor(hex, reference: reference,
                                                                          containsExcludedSource: supplement != nil)
+                            }, bindDirtyCheck: { check in
+                                if isCurrent { controller.editorDirtyCheck = check }
                             })
                 .opacity(unavailable ? 0 : 1)
                 .accessibilityHidden(unavailable)

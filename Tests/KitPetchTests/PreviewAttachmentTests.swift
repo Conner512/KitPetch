@@ -5,7 +5,7 @@ import XCTest
 protocol PreviewFixtures: XCTestCase {}
 
 extension PreviewFixtures {
-    @MainActor func owner(history: Bool) throws -> (AppController, WorkflowBoard) {
+    @MainActor func owner(history: Bool, screens: [NSScreen] = []) throws -> (AppController, WorkflowBoard) {
         let name = "KitPetch.DragTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
@@ -23,7 +23,7 @@ extension PreviewFixtures {
         let board = WorkflowBoard()
         let clipboard = ClipboardService(board: board, foreground: { nil }, destination: { nil })
         let owner = AppController(defaults: defaults, store: store, clipboard: clipboard,
-                                  panels: ImagePanels(availableScreens: { [] }))
+                                  panels: ImagePanels(availableScreens: { screens }))
         owner.onToast = { _ in }
         return (owner, board)
     }

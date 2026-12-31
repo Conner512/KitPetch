@@ -38,6 +38,11 @@ final class RecordingClipboard {
     }
 
     var isUpdating: Bool { rendering != nil }
+    var writingHistory: Bool { isUpdating && shouldRecord }
+    // An explicit deletion must stay deleted. A stale private revision
+    // removed by our own failed render, however, leaves no backing file.
+    private var removedStaleHistory = false
+    var needsOriginalLease: Bool { history == nil || removedStaleHistory }
 
     // History files can be removed or replaced while the receiver is reading.
     // Retain the exact scratch file we exported for this revision instead.
@@ -52,6 +57,13 @@ final class RecordingClipboard {
         if !history.managed { return FileManager.default.fileExists(atPath: history.url.path) }
         guard let item = owner.store.records.first(where: { $0.id == history.id }) else { return false }
         return owner.store.managedRecordingURL(for: item) == history.url
+    }
+
+    // A previous revision can still be readable during a render or after
+    // a failed publish. Only the file backing the current edit counts.
+    var currentInHistory: Bool {
+        guard !isUpdating, let history, current?.url == history.url else { return false }
+        return hasHistory
     }
 
     // Keep an existing entry in sync, like still-image edits. A deleted
@@ -199,7 +211,8 @@ final class RecordingClipboard {
             // A stale copy may expose pixels the user deliberately removed.
             // Never remove a saved destination, or any path ourselves.
             owner.store.delete(history.id)
-            warning += hasHistory ? "历史中仍有旧版，请手动删除。" : "已移除历史中的旧版。"
+            removedStaleHistory = !hasHistory
+            warning += !removedStaleHistory ? "历史中仍有旧版，请手动删除。" : "已移除历史中的旧版。"
         }
         owner.toast(warning, warning: true)
     }

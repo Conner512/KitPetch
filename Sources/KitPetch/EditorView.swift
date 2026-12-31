@@ -57,6 +57,7 @@ struct ImageEditorView: View {
     let copyOnly: ((NSImage) -> Bool)?
     let canExport: () -> Bool
     let onDirty: (Bool) -> Void
+    private let bindDirtyCheck: (@escaping () -> Bool) -> Void
     typealias Recapture = (CaptureMode, @escaping (NSImage?) -> Void) -> Void
     let recapture: Recapture?
     let copyColor: ((String) -> Bool)?
@@ -88,12 +89,14 @@ struct ImageEditorView: View {
          onDirty: @escaping (Bool) -> Void = { _ in }, background: ShotBackground = .none,
          backgroundMemory: EditorBackgroundMemory? = nil, reuseStyle: Bool = false,
          recapture: Recapture? = nil, backgroundPanelOpen: Bool = false,
-         copyColor: ((String) -> Bool)? = nil) {
+         copyColor: ((String) -> Bool)? = nil,
+         bindDirtyCheck: @escaping (@escaping () -> Bool) -> Void = { _ in }) {
         self.output = output
         self.cancel = cancel
         self.copyOnly = copyOnly
         self.canExport = canExport
         self.onDirty = onDirty
+        self.bindDirtyCheck = bindDirtyCheck
         self.recapture = recapture
         self.copyColor = copyColor
         self.backgroundMemory = backgroundMemory
@@ -106,11 +109,11 @@ struct ImageEditorView: View {
     }
 
     private var activeMark: EditorMark? { editing ?? document.state.marks.first { $0.id == selected } }
-    private var hasChanges: Bool {
+    private static func hasChanges(_ document: EditorDocument, draft: EditorMark?) -> Bool {
         if document.isModified { return true }
-        guard let draft = editing else { return false }
-        if let original = document.state.marks.first(where: { $0.id == draft.id }) { return original != draft }
-        return draft.label?.string.isEmpty == false
+        guard let draft, case .text(let value) = draft.kind else { return false }
+        // finishText ignores an empty or whitespace-only draft.
+        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     private let zoomSteps: [CGFloat] = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8]
 
@@ -160,10 +163,16 @@ struct ImageEditorView: View {
         .frame(minWidth: 760, minHeight: 440)
         .tint(KP.accent)
         .background(KP.background)
-        .onAppear { dragSession = UUID() }
+        .onAppear {
+            dragSession = UUID()
+            // A close event can arrive before SwiftUI dispatches onChange.
+            // Read both live bindings without retaining the session's callbacks.
+            let shot = $document, draft = $editing
+            bindDirtyCheck { Self.hasChanges(shot.wrappedValue, draft: draft.wrappedValue) }
+        }
         .onDisappear { dragSession = nil }
         .onChange(of: document.state.crop) { _, _ in zoom = nil }
-        .onChange(of: hasChanges) { _, dirty in onDirty(dirty) }
+        .onChange(of: Self.hasChanges(document, draft: editing)) { _, dirty in onDirty(dirty) }
         // Observe completed gestures (including undo and redo), not every tick
         // of a slider or an automatic refresh of a window's wallpaper.
         .onChange(of: backgroundOrigin?.state.background ?? document.state.background) { old, new in

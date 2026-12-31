@@ -430,7 +430,7 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate, @preconc
 extension AppController {
     var readyForUpdateRestart: Bool {
         !isCapturing && !isPresenting && advancedCapture == nil && pendingStillExports == 0 && pendingRecordingUpdates == 0
-            && !panels.hasBusyRecording && !panels.hasPendingPreview && !editorDirty
+            && !panels.hasBusyRecording && !panels.hasPendingPreview && !editorNeedsOutput && !editorDirty
             && comparisons.session?.hasAnnotations != true && presentationDepth == 0
     }
 }

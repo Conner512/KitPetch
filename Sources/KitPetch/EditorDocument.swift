@@ -259,8 +259,27 @@ struct EditorDocument {
     private(set) var state: State
     private var past: [State] = []
     private var future: [State] = []
-    private var droppedUndoStates = false
-    var isModified: Bool { droppedUndoStates || canUndo }
+    private let initial: State
+
+    // Undo history can outlive a change (draw then delete), or be pruned
+    // under the bitmap budget. Compare the current edit to the opened shot.
+    var isModified: Bool {
+        guard state.crop == initial.crop, state.marks.isEmpty,
+              state.originalClip?.contains(initial.crop) != false else { return true }
+        let current = state.background
+        var baseline = initial.background
+        guard current.style == baseline.style else { return true }
+        // Removing a background keeps the last slider settings for reuse.
+        if current.style == .none { return false }
+        // Wallpaper can refresh on focus or when changing displays. Its
+        // selected style and adjustments count, not the desktop frame itself.
+        if current.style == .wallpaper {
+            let blur = baseline.blur
+            baseline.useSource(from: current)
+            baseline.blur = blur
+        }
+        return current != baseline
+    }
 
     // Shared across document value copies, never retained by undo states.
     private let blurCache = NSCache<NSString, CGImage>()
@@ -276,10 +295,12 @@ struct EditorDocument {
         density = CGSize(width: image.size.width > 0 ? size.width / image.size.width : 1,
                          height: image.size.height > 0 ? size.height / image.size.height : 1)
         scale = max(1, density.width)
-        state = State(crop: CGRect(origin: .zero, size: size), background: background)
+        var opening = State(crop: CGRect(origin: .zero, size: size), background: background)
         if background == .none, let remembered, remembered.layout(content: size, scale: scale).isValid {
-            state.background = remembered
+            opening.background = remembered
         }
+        initial = opening
+        state = opening
     }
 
     var layout: ShotBackground.Layout {
@@ -334,7 +355,6 @@ struct EditorDocument {
                 let retired = min(index + 1, past.count - 1)
                 if retired > 0 {
                     past.removeFirst(retired)
-                    droppedUndoStates = true
                 }
                 break
             }

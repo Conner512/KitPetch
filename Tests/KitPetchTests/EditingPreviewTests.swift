@@ -85,16 +85,18 @@ final class EditingPreviewTests: XCTestCase {
         let window = try XCTUnwrap(controller.editor)
         let host = try XCTUnwrap(window.contentView)
         window.orderOut(nil)
-        XCTAssertTrue(controller.editorDirty)
+        XCTAssertFalse(controller.editorDirty)
+        XCTAssertTrue(controller.editorNeedsOutput)
+        XCTAssertFalse(controller.readyForUpdateRestart)
         controller.panels.restoreEditingPreview(original.sessionID)
         XCTAssertTrue(controller.editor === window)
         XCTAssertTrue(window.contentView === host)
-        XCTAssertTrue(controller.editorDirty)
+        XCTAssertFalse(controller.editorDirty)
         XCTAssertEqual(controller.panels.editingPreviewID, original.sessionID)
         XCTAssertTrue(store.records.isEmpty)
         XCTAssertEqual(window.level, .normal)
-        controller.editorDirty = false
-        window.close()
+        window.performClose(nil)
+        XCTAssertFalse(controller.editorNeedsOutput)
         XCTAssertNil(controller.panels.editingPreviewID)
     }
 

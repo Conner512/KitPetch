@@ -117,7 +117,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     var quickItem: ClipRecord?
     var historyTarget: String?
     var editor: NSWindow?
-    var editorDirty = false
+    // A pending original still needs quit/restart protection. It is not an
+    // edit. At close time SwiftUI may not have delivered onChange yet.
+    var editorNeedsOutput = false
+    var editorDirtyCheck: (() -> Bool)?
+    private var reportedEditorDirty = false
+    var editorDirty: Bool {
+        get { editorDirtyCheck?() ?? reportedEditorDirty }
+        set { reportedEditorDirty = newValue }
+    }
     var editorReference: ShotReference?
     var editorRecord: UUID? { editorReference?.recordID }
     var settings: NSWindow?
@@ -137,6 +145,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @Published var section = SettingsSection.general
     @Published var settingsSearch = ""
     @Published var showingSettingsHelp = false
+    var presentEditAlert: @MainActor (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
     var onToast: ((String) -> Void)?
     var toastPanel: NSPanel?
     var hideToast: DispatchWorkItem?
@@ -336,7 +345,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             toast("录制正在导出，完成后再退出。", warning: true)
             return .terminateCancel
         }
-        if (editorDirty || panels.hasPendingPreview) && !confirmDiscard() { return .terminateCancel }
+        if (editorDirty || editorNeedsOutput || panels.hasPendingPreview) && !confirmDiscard() { return .terminateCancel }
         if comparisons.hasPendingWrites {
             Task { @MainActor [comparisons] in
                 await comparisons.finishPendingWrites()
@@ -369,7 +378,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        sender !== editor || !editorDirty || confirmDiscard()
+        sender !== editor || !editorDirty || confirmDiscardEdits()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -393,6 +402,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let reference = editorReference
             editor = nil
             editorReference = nil
+            editorDirtyCheck = nil
+            editorNeedsOutput = false
             editorDirty = false
             if let reference {
                 // A completed edit already retired the old pixels. On cancel,
